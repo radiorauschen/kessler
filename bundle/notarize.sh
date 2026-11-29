@@ -25,6 +25,8 @@ for arg in "$@"; do
 ./bundle/notarize.sh --build     build it first (make-app.sh --share)
 ./bundle/notarize.sh --no-upload leave the dmg on this mac only
                                  (also KESSLER_UPLOAD=0)
+KESSLER_REQUIRE_DMG_BACKGROUND=1  stop instead of shipping a dmg without
+                                 the background picture
 
 needs KESSLER_SIGN_IDENTITY ("Developer ID Application: …") and a notary
 profile (xcrun notarytool store-credentials kessler-notary …;
@@ -147,6 +149,10 @@ ditto "$APP" "$STAGE/$NAME.app"
 ln -s /Applications "$STAGE/Applications"
 source "$ROOT/bundle/dmg-dress.sh"
 if ! dmg_dressed "$STAGE" "$DMG" "$WORK/dmg-work"; then
+  # A release should not quietly ship a plain disk image: with the switch set,
+  # stop here before anything is signed, notarized or uploaded.
+  [[ "${KESSLER_REQUIRE_DMG_BACKGROUND:-}" == "1" ]] &&
+    fail "dmg ohne bild — abgebrochen (KESSLER_REQUIRE_DMG_BACKGROUND=1)"
   say "  (dmg ohne bild: swift, tiffutil oder der finder waren nicht zu haben)"
   rm -rf "$DMG" "$STAGE/.background"
   hdiutil create -volname "$NAME $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null ||

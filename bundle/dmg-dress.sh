@@ -25,7 +25,21 @@ dmg_dressed() {
   [[ -n "$mounted" ]] || { echo "  dmg: image liess sich nicht einhängen"; return 1; }
   local disk="${mounted##*/}"
   echo "  dmg: der finder richtet das fenster ein…"
-  osascript >/dev/null <<APPLESCRIPT
+  # hdiutil attach kehrt zurück, sobald das volume eingehängt ist — der Finder
+  # erfährt davon erst etwas später (über diskarbitration). Ist der mac gerade
+  # beschäftigt (frisch signierte/notarisierte app: spotlight, gatekeeper
+  # schauen hinein), kennt er die disk beim ersten befehl noch nicht und
+  # antwortet -1728 („kann nicht gelesen werden“). Also warten, bis er sie
+  # kennt, und das einrichten notfalls wiederholen.
+  local i known=
+  for i in $(seq 1 40); do
+    if [[ "$(osascript -e "tell application \"Finder\" to exists disk \"$disk\"" 2>/dev/null)" == "true" ]]; then
+      known=1; break
+    fi
+    sleep 0.5
+  done
+  [[ -n "$known" ]] || echo "  dmg: der finder sieht „$disk“ nach 20 s noch nicht — versuche es trotzdem"
+  cat > "$work/dress.applescript" <<APPLESCRIPT
 tell application "Finder"
   tell disk "$disk"
     open
@@ -48,10 +62,30 @@ tell application "Finder"
   end tell
 end tell
 APPLESCRIPT
-  local dressed=$?
+  local dressed=1 err= try
+  for try in 1 2 3; do
+    err="$(osascript "$work/dress.applescript" 2>&1 >/dev/null)" && { dressed=0; break; }
+    [[ -n "$err" ]] && echo "$err"
+    # -1743: keine erlaubnis — da hilft kein neuer versuch.
+    grep -q -e '-1743' <<<"$err" && break
+    [[ $try -lt 3 ]] && { echo "  dmg: der finder hat nicht mitgemacht — neuer versuch ($((try + 1))/3)…"; sleep 3; }
+  done
+  # Der Finder schreibt .DS_Store (die fenstereinstellung mit dem bild) erst
+  # verzögert: kurz warten, bis sie auf der disk ist, sonst geht die dmg ohne bild auf.
+  if [[ $dressed -eq 0 ]]; then
+    for i in $(seq 1 20); do [[ -f "$mounted/.DS_Store" ]] && break; sleep 0.5; done
+    [[ -f "$mounted/.DS_Store" ]] || { echo "  dmg: der finder hat keine .DS_Store geschrieben"; dressed=1; }
+  fi
   sync
   hdiutil detach "$mounted" -quiet || hdiutil detach "$mounted" -force -quiet
-  [[ $dressed -eq 0 ]] || { echo "  dmg: der finder liess sich nicht steuern (systemeinstellungen → datenschutz → automation: terminal → finder erlauben)"; return 1; }
+  if [[ $dressed -ne 0 ]]; then
+    if grep -q -e '-1743' <<<"$err"; then
+      echo "  dmg: der finder liess sich nicht steuern (systemeinstellungen → datenschutz → automation: terminal → finder erlauben)"
+    else
+      echo "  dmg: der finder hat das fenster nicht eingerichtet (keine frage der erlaubnis — siehe die meldung darüber)"
+    fi
+    return 1
+  fi
   rm -f "$out"
   hdiutil convert "$work/rw.dmg" -format UDZO -o "$out" >/dev/null || return 1
   rm -rf "$work"
