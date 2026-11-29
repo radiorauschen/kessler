@@ -483,7 +483,11 @@ pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette:
             app.focus = Column::Albums;
         }
     }
-    taken.response.rect
+    let column = taken.response.rect;
+    if app.focus == Column::Artists && ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|at| !column.contains(at))) {
+        app.untouched = true;
+    }
+    column
 }
 
 /// What happened to the lists' names.

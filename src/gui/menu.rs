@@ -935,13 +935,18 @@ fn music_folders(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     }
 
     let picking = app.is_picking();
-    let add = if picking {
+    let add = if picking && app.path_form.is_some() {
+        tr!("ordner eintippen")
+    } else if picking {
         tr!("wartet auf den dialog…")
     } else {
         tr!("ordner hinzufügen…")
     };
     if row(ui, "", add, !picking, palette).clicked() {
         app.ask_for_folder();
+    }
+    if picking {
+        path_fields(app, ui, palette);
     }
 
     if let Some(index) = forget {
@@ -1400,6 +1405,103 @@ fn general_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         }
     });
 
+    ui.add_space(row_height());
+    heading(ui, tr!("abgleich"), palette);
+    let sync_on = app.sync_on();
+    if toggle(ui, tr!("aktivieren"), sync_on, AN_AUS, palette).clicked() {
+        app.config.ui.sync_on = Some(!sync_on);
+        app.save_config();
+    }
+    if sync_on {
+        sync_rows(app, ui, palette);
+    } else {
+        explanation(ui, tr!("gemerkte sender, gefolgte podcasts, wo die folgen stehen und gemerkte lieder mit kessler auf dem iphone und anderen rechnern abgleichen — über einen ordner, ohne konto."), palette);
+    }
+
+    ui.add_space(row_height());
+    heading(ui, tr!("aufs iphone"), palette);
+    let phone_on = app.to_phone_on();
+    if toggle(ui, tr!("aktivieren"), phone_on, AN_AUS, palette).clicked() {
+        app.config.ui.to_phone_on = Some(!phone_on);
+        if phone_on {
+            app.phone.wlan.clear();
+        }
+        app.save_config();
+    }
+    if phone_on {
+        to_phone_rows(app, ui, palette);
+    } else {
+        explanation(ui, tr!("titel, alben oder künstler:innen per rechtsklick an kessler auf dem iphone geben — über den abgleich-ordner oder im wlan."), palette);
+    }
+    after_phone(app, ui, palette);
+}
+
+/// The abgleich's folder, the look by hand and what it does, once switched on.
+fn sync_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    let picking = app.picking_sync_folder();
+    let folder = app.config.sync_folder.clone();
+    let said = if picking && app.path_form.is_some() {
+        tr!("ordner eintippen").to_string()
+    } else if picking {
+        tr!("wartet auf den dialog…").to_string()
+    } else {
+        match &folder {
+            Some(dir) => dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            None => tr!("wählen…").to_string(),
+        }
+    };
+    if row(ui, tr!("ordner"), &said, !picking, palette).clicked() {
+        app.ask_for_sync_folder();
+    }
+    if picking {
+        path_fields(app, ui, palette);
+    }
+    if folder.is_some() {
+        set_in(ui, |ui| {
+            let said = app.sync_said();
+            if row(ui, tr!("abgleichen"), &said, !app.syncing(), palette).clicked() {
+                app.sync_now();
+            }
+            if row(ui, tr!("ordner vergessen"), "", true, palette).clicked() {
+                app.forget_sync_folder();
+            }
+        });
+    }
+    explanation(ui, tr!("gemerkte sender, gefolgte podcasts, wo die folgen stehen und gemerkte lieder gleichen sich über eine datei in diesem ordner ab — mit kessler auf dem iphone und auf anderen rechnern. dafür einen ordner wählen, der sich selbst abgleicht, etwa in icloud drive oder syncthing."), palette);
+
+}
+
+/// How „aufs iphone" goes — through that folder, or straight over the home
+/// network — once switched on.
+fn to_phone_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    let by = app.config.ui.to_phone.clone();
+    let shown = if by == super::app::phone::BY_WLAN { super::app::phone::BY_WLAN } else { super::app::phone::BY_FOLDER };
+    if row(ui, tr!("weg"), crate::lang::t(shown), true, palette).clicked() {
+        app.config.ui.to_phone = if shown == super::app::phone::BY_WLAN {
+            super::app::phone::BY_FOLDER.to_string()
+        } else {
+            super::app::phone::BY_WLAN.to_string()
+        };
+        if app.config.ui.to_phone == super::app::phone::BY_FOLDER {
+            app.phone.wlan.clear();
+        }
+        app.save_config();
+    }
+    if shown == super::app::phone::BY_WLAN {
+        let waiting = app.phone.wlan.waiting();
+        if waiting > 0 {
+            let said = tr!("{} titel", text::count(waiting as u64));
+            if row(ui, tr!("wartet"), &said, true, palette).clicked() {
+                app.phone.wlan.clear();
+            }
+        }
+    }
+    explanation(ui, tr!("ordner: rechtsklick auf titel, album oder künstler:in → „aufs iphone“ kopiert die titel in den abgleich-ordner unter „zum iphone“. kessler auf dem iphone holt sie beim nächsten abgleich in seine eigene mediathek und löscht sie dort wieder. geht auch unterwegs, braucht aber kurz platz in der cloud des ordners, und die titel liegen dort ein zweites mal, bis das iphone sie hat. braucht einen ordner für den abgleich."), palette);
+    explanation(ui, tr!("wlan (beta): „aufs iphone“ stellt die titel bereit, ohne sie zu kopieren — gut, wenn die musik hier nicht im abgleich-ordner liegt. ist kessler auf dem iphone im selben wlan offen (dort menü → musik → im wlan an), holt es sie direkt von hier in seine eigene mediathek. solange titel warten, bietet kessler sie im heimnetz an (bonjour) — jedes gerät dort könnte sie laden, sonst niemand; danach ist der dienst wieder aus. beim ersten mal fragt macos, ob kessler verbindungen annehmen darf. ein klick auf „wartet“ nimmt alles zurück. die titel warten nur, solange kessler hier offen ist."), palette);
+}
+
+/// What follows in the same tab.
+fn after_phone(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     ui.add_space(row_height());
     heading(ui, tr!("funktionen"), palette);
     let music = app.config.ui.music;
@@ -2157,6 +2259,22 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     if row(ui, tr!("hell, dunkel"), &said, true, palette).clicked() {
         let ctx = ui.ctx().clone();
         app.apply_theme(&ctx, app.theme, brightness.next());
+    }
+    let bars = app.config.ui.bars.clone();
+    let said = match bars.as_str() {
+        "leicht" => tr!("leicht|kopf"),
+        "deutlich" => tr!("deutlich"),
+        _ => tr!("wie die liste"),
+    };
+    let bars_shown = bars != "wie die liste" || ui.input(|i| i.modifiers.alt);
+    if bars_shown && row(ui, tr!("kopf und fuß"), said, true, palette).clicked() {
+        app.config.ui.bars = match bars.as_str() {
+            "leicht" => "deutlich",
+            "deutlich" => "wie die liste",
+            _ => "leicht",
+        }
+        .into();
+        app.save_config();
     }
     let all_columns = app.config.ui.all_columns;
     if toggle(ui, tr!("alle spalten nebeneinander"), all_columns, AN_AUS, palette).clicked() {
@@ -3179,6 +3297,33 @@ fn key_fields(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     }
     if cancel {
         app.lastfm_keys = None;
+    }
+}
+
+/// A folder's path typed in, under the row that asked for it, where there
+/// is no folder picker on the system to ask — see [`super::folder`]. Laid out
+/// as last.fm's fields are: the field, how it is worked, the two words.
+fn path_fields(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    let (mut take, mut cancel) = (false, false);
+    {
+        let Some(form) = app.path_form.as_ref() else {
+            return;
+        };
+        explanation(ui, tr!("kein ordnerdialog gefunden (zenity oder kdialog) – den pfad hier eintippen"), palette);
+        entry_field(ui, form.prompt(), &form.entry, true, false, palette);
+        row(ui, "", tr!("tab ergänzt · enter übernimmt"), false, palette);
+        if row(ui, "", tr!("übernehmen"), true, palette).clicked() {
+            take = true;
+        }
+        if row(ui, "", tr!("abbrechen"), true, palette).clicked() {
+            cancel = true;
+        }
+    }
+    if take {
+        app.answer_path_form();
+    }
+    if cancel {
+        app.cancel_path_form();
     }
 }
 

@@ -2648,7 +2648,7 @@ impl Palette {
     }
 
     /// The plate under the keyboard's row and the one clicked: the scheme's
-    /// marker a step towards the ink, so the one row `j` and `k` move is the
+    /// marker a small step towards the ink, so the one row `j` and `k` move is the
     /// one that is seen. The menu's was the plain marker, a shade lighter for
     /// the same thing.
     ///
@@ -2656,7 +2656,7 @@ impl Palette {
     /// nearly on the ground's own lightness (hu-card's navy on its blue) it
     /// goes further towards the ink until it is seen.
     pub fn marked(&self) -> Color32 {
-        let mut t = 0.14;
+        let mut t = 0.07;
         let mut marked = self.marker.lerp_to_gamma(self.ink, t);
         while contrast(marked, self.ground) < MARKED_LEAST && t < 0.5 {
             t += 0.02;

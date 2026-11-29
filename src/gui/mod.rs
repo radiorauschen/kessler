@@ -1016,6 +1016,9 @@ pub struct GuiApp {
     pub device_handling: device::Handling,
     /// A list being made, renamed or thrown away.
     pub prompt: Option<Prompt>,
+    /// A folder's path being typed, because no picker is installed — see
+    /// [`folder::Typing`].
+    pub path_form: Option<folder::PathForm>,
     /// The sound on its way to the card, and what it looks like.
     ///
     /// Read once a frame and handed to everything that draws it, so two
@@ -1118,7 +1121,9 @@ pub struct GuiApp {
     pub focus: Column,
     /// Nothing has been pressed or clicked since the window opened: the
     /// row it opens on is chosen (bold, with its arrow) but wears no
-    /// marker yet, as the keyboard has not been put anywhere.
+    /// marker yet, as the keyboard has not been put anywhere. Again so after
+    /// a press outside the artists' column, whose marker would otherwise
+    /// stay, as its focus does.
     pub untouched: bool,
     /// How many tracks „zuletzt" has fetched beyond its length, by
     /// scrolling to its end; back to none once another row is chosen.
@@ -1295,6 +1300,10 @@ pub struct GuiApp {
     /// The station on the air, for the header: kept while the column has
     /// gone back to the library.
     pub on_air: Option<crate::radio::Station>,
+    /// The abgleich with kessler on other machines — see `app::sync`.
+    pub sync: app::sync::SyncWatch,
+    /// Music being laid out for the phone — see `app::phone`.
+    pub phone: app::phone::PhoneWatch,
     /// The file picker asked for a list of stations to keep, while it is
     /// open — see `GuiApp::import_stations`.
     pub station_import: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
@@ -1399,7 +1408,10 @@ pub struct GuiApp {
     pub listened: listened::Listened,
     /// What the icon was last dressed in — ground, accent and typeface —
     /// so it is drawn again only when one of them changes.
-    icon_dressed: Option<(egui::Color32, egui::Color32, Option<String>, crate::lang::Lang)>,
+    icon_dressed: Option<(egui::Color32, egui::Color32, Option<String>, crate::lang::Lang, crate::media::IconStyle)>,
+    /// The Mac's icon style, and when it was last asked: asked every few
+    /// seconds, as the system says nothing when it changes.
+    icon_style: (crate::media::IconStyle, Option<std::time::Instant>),
     /// The icon being drawn on its own thread, to be handed to the system
     /// once it is done — see `dress_the_icon`.
     icon_coming: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
@@ -1563,6 +1575,7 @@ impl GuiApp {
             device_art: None,
             device_handling: device::Handling::default(),
             prompt: None,
+            path_form: None,
             heard,
             spectrum: sound::Spectrum::default(),
             scope: scope::Scope::default(),
@@ -1584,6 +1597,8 @@ impl GuiApp {
             radio: None,
             on_air: None,
             station_import: None,
+            sync: Default::default(),
+            phone: Default::default(),
             radio_typed_at: None,
             music_focus: None,
             sides_left: [None; 4],
@@ -1707,6 +1722,7 @@ impl GuiApp {
             eq_open: false,
             listened,
             icon_dressed: None,
+            icon_style: (crate::media::IconStyle::Regular, None),
             icon_coming: None,
             bar_worn: None,
             titled: None,
@@ -2473,6 +2489,9 @@ impl eframe::App for GuiApp {
         self.poll_transfer();
         self.poll_music_picker();
         self.poll_picker();
+        self.take_up_typing();
+        self.tend_sync(ctx);
+        self.tend_phone(ctx);
         self.lap("abholen");
         self.poll_station_picture();
         self.lap("senderbild");
@@ -2495,6 +2514,7 @@ impl eframe::App for GuiApp {
         self.lap("abholen");
         if !self.menu_open {
             self.lastfm_keys = None;
+            self.cancel_path_form();
         }
         self.report_listening();
         self.lap("last.fm");
@@ -2518,12 +2538,13 @@ impl eframe::App for GuiApp {
         self.lap("ipod");
 
         saver::watch(self, ctx);
-        if self.untouched
+        if (self.untouched || self.podcasts.untouched)
             && ctx.input(|i| {
                 i.pointer.any_pressed() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
             })
         {
             self.untouched = false;
+            self.podcasts.untouched = false;
         }
         self.note_pressed(ctx);
         if let Err(e) = self.handle_keys(ctx) {
@@ -2776,6 +2797,7 @@ pub fn run(config: Config) -> Result<()> {
         Box::new(|cc| {
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             cc.egui_ctx.set_zoom_factor(crate::gui::menu::zoom_of(config.ui.zoom));
+            folder::wake_with(&cc.egui_ctx);
             let app = GuiApp::new(config, &cc.egui_ctx)
                 .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(e.to_string()))?;
             Ok(Box::new(app))

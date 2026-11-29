@@ -522,7 +522,10 @@ pub(super) fn queue_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &
                 let top = text::on_line(&probe, row.top(), line);
                 let middle = text::ink_middle(ui, Role::Label, top);
                 let left = content_rect(row, m).left() + named + HEADING_GAP;
+                let begun = head_begin(ui);
+                head_field(ui, egui::pos2(left, top), QUEUE_MODES_WIDTH);
                 queue_mode_keys(app, ui, left, middle, palette);
+                head_end(ui, begun, row);
             }
 
             ui.add_space(HEAD_AIR);

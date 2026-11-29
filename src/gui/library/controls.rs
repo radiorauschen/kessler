@@ -1078,6 +1078,7 @@ pub(super) fn queue_mode_keys(app: &mut GuiApp, ui: &mut Ui, left: f32, middle: 
             Vec2::splat(RING_CELL),
         );
         let response = ui.interact(plate, egui::Id::unique(("queue-mode", index)), Sense::click());
+        super::rows::head_widget(ui, &response);
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

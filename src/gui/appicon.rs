@@ -21,13 +21,27 @@ pub const SIDE: usize = 512;
 /// How tall the k stands, as a share of the canvas, measured on its ink —
 /// whatever the face — so it is as tall as the closed app's.
 ///
-/// The shipped k is 0.545 of its canvas (`LETTER` in `bundle/make-icon.py`).
+/// The shipped k is 0.48 of its canvas (`LETTER` in `bundle/make-icon.py`).
 /// On Linux the desktop shows that picture whole, as it shows this one, so
-/// 0.545 it is here too. On a Mac the closed app's icon is the layered one
+/// 0.48 it is here too. On a Mac the closed app's icon is the layered one
 /// (`kessler.icon`), and macOS 26 lays that layer over the tile itself
-/// rather than over the canvas round it: its k comes out 0.545 of the
-/// *tile*, which here is 824 of 1024. So 0.545 of the tile.
-const LETTER: f32 = if cfg!(target_os = "macos") { 0.545 * 824.0 / 1024.0 } else { 0.545 };
+/// rather than over the canvas round it: its k comes out 0.48 of the
+/// *tile*, which here is [`MAC_TILE`] of 1024. So 0.48 of the tile.
+///
+/// As on the iPhone: a k set a little finer, with more of the tile round it.
+const LETTER: f32 = if cfg!(target_os = "macos") { 0.48 * MAC_TILE / 1024.0 } else { 0.48 };
+
+/// How wide the Mac's tile is in a canvas of 1024: Apple's grid, as the
+/// shipped icons. Measured beside the system's own apps in the Dock, light
+/// icons, it stands as large as they do. In the dark style it can look a
+/// touch smaller, its lit rim being nearly the Dock's own grey — but larger
+/// it stood out among the light ones.
+const MAC_TILE: f32 = 824.0;
+
+/// The ground of the Mac's dark icons, as the system lays it under every
+/// icon in that style: a grey a little lighter at the top than at the
+/// bottom.
+pub const DARK_GROUND: (Color32, Color32) = (Color32::from_rgb(0x21, 0x21, 0x21), Color32::from_rgb(0x0F, 0x0F, 0x0F));
 
 /// How far the k is set by its weight rather than by its outline, across and
 /// down: a k centred on its outline has its stem — most of its ink — left of
@@ -82,7 +96,7 @@ impl Shape {
     fn outline(self) -> (Rect, Corner, f32) {
         match self {
             Shape::Mac => {
-                let inset = 100.0 / 1024.0;
+                let inset = (1024.0 - MAC_TILE) / 2.0 / 1024.0;
                 let face = Rect { left: inset, top: inset, right: 1.0 - inset, bottom: 1.0 - inset };
                 (face, Corner::Super { reach: 0.352 * (1.0 - 2.0 * inset), power: 2.9 }, face.bottom)
             }
@@ -170,9 +184,16 @@ fn tile_cover(size: usize, shape: Shape) -> Vec<(f32, f32)> {
 /// shade darker, and `letter` — a mask already drawn at the size it is to
 /// stand — in the middle of the face in `ink`. Four bytes a pixel, not
 /// premultiplied.
+#[cfg(test)]
 pub fn compose(size: usize, shape: Shape, ground: Color32, ink: Color32, letter: Option<&Mask>) -> Vec<u8> {
+    compose_shaded(size, shape, (ground, ground), ink, letter)
+}
+
+/// The same with the ground running from the first colour at the top to the
+/// second at the bottom — the dark icons' ground, [`DARK_GROUND`].
+pub fn compose_shaded(size: usize, shape: Shape, grounds: (Color32, Color32), ink: Color32, letter: Option<&Mask>) -> Vec<u8> {
     let tile = tile_cover(size, shape);
-    let lip_colour = ground.lerp_to_gamma(Color32::BLACK, 0.3);
+    let lip_colour = grounds.1.lerp_to_gamma(Color32::BLACK, 0.3);
     let mut out = vec![0u8; size * size * 4];
     let (mx, my) = shape.middle();
     let (left, top) = letter.map_or((0, 0), |m| {
@@ -186,6 +207,7 @@ pub fn compose(size: usize, shape: Shape, ground: Color32, ink: Color32, letter:
         )
     });
     for y in 0..size {
+        let ground = grounds.0.lerp_to_gamma(grounds.1, y as f32 / (size - 1).max(1) as f32);
         for x in 0..size {
             let at = y * size + x;
             let (cover, lip) = tile[at];
@@ -631,5 +653,35 @@ mod tests {
             let icon = image::RgbaImage::from_raw(size as u32, size as u32, px).unwrap();
             icon.save(dir.join(format!("{n:02}-{theme:?}.png"))).unwrap();
         }
+    }
+
+    /// A few schemes' icons as the regular and as the dark icon style draws
+    /// them, in Muto where the copy has it, side by side on the Dock's light
+    /// and dark — written to `KESSLER_DARK_ICONS`.
+    #[test]
+    #[ignore]
+    fn dark_icons() {
+        use super::super::theme::Theme;
+        let path = std::env::var("KESSLER_DARK_ICONS").unwrap_or("/tmp/dark-icons.png".into());
+        let muto = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/Muto/MutoBold.otf")).unwrap();
+        let size = 256;
+        let letter = sized(size, |p| super::super::glyphs::letter_in(&muto, 'k', p, &[])).unwrap();
+        let themes = [Theme::SolarisiertDunkel, Theme::MacosHell, Theme::Hudson, Theme::Koen, Theme::PcEngine];
+        let mut sheet = image::RgbaImage::from_pixel((size * themes.len()) as u32, (size * 2) as u32, image::Rgba([0xE8, 0xE8, 0xED, 255]));
+        for y in size..size * 2 {
+            for x in 0..size * themes.len() {
+                sheet.put_pixel(x as u32, y as u32, image::Rgba([0x10, 0x10, 0x12, 255]));
+            }
+        }
+        for (col, theme) in themes.iter().enumerate() {
+            let (ground, accent) = theme.icon_colours();
+            let light = compose(size, Shape::Mac, ground, accent, Some(&letter));
+            let dark = compose_shaded(size, Shape::Mac, DARK_GROUND, theme.side(true).palette().accent, Some(&letter));
+            for (row, px) in [light, dark].into_iter().enumerate() {
+                let icon = image::RgbaImage::from_raw(size as u32, size as u32, px).unwrap();
+                image::imageops::overlay(&mut sheet, &icon, (col * size) as i64, (row * size) as i64);
+            }
+        }
+        sheet.save(path).unwrap();
     }
 }

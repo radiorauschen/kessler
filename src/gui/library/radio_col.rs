@@ -326,11 +326,11 @@ fn stations_head(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette) {
         };
         if app.query().is_none() {
             let mark = match app.config.ui.radio_order.as_str() {
-                "a-z" => "↓",
-                "z-a" => "↑",
-                _ => tr!("von hand"),
+                "a-z" => Some("↓"),
+                "z-a" => Some("↑"),
+                _ => None,
             };
-            if heading(ui, &label, &trailing, Some(mark), None, m, palette).clicked() {
+            if heading(ui, &label, &trailing, mark, None, m, palette).clicked() {
                 app.turn_radio_order();
             }
             ui.add_space(HEAD_AIR);

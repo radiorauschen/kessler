@@ -46,4 +46,8 @@ pub const PART: &[(&str, &str)] = &[
     ("tage", "日"),
     ("{} std {} min", "{} 時間 {} 分"),
     ("{} {} {} std", "{} {} {} 時間"),
+    ("kein dateidialog gefunden – zenity oder kdialog installieren", "ファイルダイアログが見つかりません – zenity か kdialog を入れてください"),
+    ("den pfad gibt es nicht", "そのパスはありません"),
+    ("das ist kein ordner", "フォルダではありません"),
+    ("das ist keine datei", "ファイルではありません"),
 ];

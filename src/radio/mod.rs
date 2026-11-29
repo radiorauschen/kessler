@@ -227,6 +227,37 @@ pub fn kept_stations() -> Vec<Station> {
     read.unwrap_or_default().station
 }
 
+/// The stations kept become `stations`, in their order, as the abgleich
+/// with other machines has it; the rest of `radio.toml` stays.
+pub fn set_kept_stations(stations: Vec<Station>) {
+    let read = std::fs::read_to_string(path()).ok().and_then(|text| toml::from_str::<Kept>(&text).ok());
+    let mut kept = read.unwrap_or_default();
+    kept.station = stations;
+    if let Ok(text) = toml::to_string(&kept) {
+        let _ = std::fs::create_dir_all(crate::config::Config::config_dir());
+        let _ = std::fs::write(path(), text);
+    }
+}
+
+/// The songs kept, newest first, as `radio.toml` has them — for the abgleich,
+/// which runs whether the radio is open or not.
+pub fn kept_songs() -> Vec<Song> {
+    let read = std::fs::read_to_string(path()).ok().and_then(|text| toml::from_str::<Kept>(&text).ok());
+    read.unwrap_or_default().song
+}
+
+/// The songs kept become `songs`, as the abgleich has them; the rest of
+/// `radio.toml` stays.
+pub fn set_kept_songs(songs: Vec<Song>) {
+    let read = std::fs::read_to_string(path()).ok().and_then(|text| toml::from_str::<Kept>(&text).ok());
+    let mut kept = read.unwrap_or_default();
+    kept.song = songs;
+    if let Ok(text) = toml::to_string(&kept) {
+        let _ = std::fs::create_dir_all(crate::config::Config::config_dir());
+        let _ = std::fs::write(path(), text);
+    }
+}
+
 /// A song kept from the radio: who, what, on which station and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Song {
@@ -866,6 +897,14 @@ impl Radio {
         if !self.keeps(&station) {
             self.kept.push(station);
         }
+    }
+
+    /// The stations kept read again from `radio.toml`, which the abgleich
+    /// with other machines wrote.
+    pub fn reload_kept(&mut self) {
+        self.kept = kept_stations();
+        self.songs = kept_songs();
+        self.cursor = self.cursor.min(self.kept.len().saturating_sub(1));
     }
 
     /// Whether `station` is among those kept.

@@ -76,6 +76,10 @@ impl GuiApp {
                 self.handle_lastfm_keys(ctx);
                 return Ok(());
             }
+            if self.path_form.is_some() {
+                self.handle_path_keys(ctx);
+                return Ok(());
+            }
             if self.seed_entry.is_some() || self.seed_hex.is_some() {
                 self.handle_seed_keys(ctx);
                 return Ok(());

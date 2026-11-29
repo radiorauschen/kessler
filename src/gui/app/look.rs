@@ -188,9 +188,25 @@ impl GuiApp {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        let (ground, accent) = self.resolved.icon_colours();
-        let wanted = (ground, accent, self.typeface.clone(), crate::lang::current());
+        let now = std::time::Instant::now();
+        if self.icon_style.1.is_none_or(|asked| now.duration_since(asked) >= std::time::Duration::from_secs(3)) {
+            self.icon_style = (crate::media::icon_style(), Some(now));
+        }
+        if self.icon_style.1.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(3));
+        }
+        let style = self.icon_style.0;
+        let (ground, accent) = match style {
+            crate::media::IconStyle::Dark => (appicon::DARK_GROUND.1, self.resolved.side(true).palette().accent),
+            _ => self.resolved.icon_colours(),
+        };
+        let wanted = (ground, accent, self.typeface.clone(), crate::lang::current(), style);
         if self.icon_dressed.as_ref() == Some(&wanted) {
+            return;
+        }
+        if style == crate::media::IconStyle::Systems && crate::media::reset_dock_icon() {
+            self.icon_dressed = Some(wanted);
+            self.icon_coming = None;
             return;
         }
         if appicon::small_letter(ctx, 16).is_none() {
@@ -205,7 +221,8 @@ impl GuiApp {
             .name("kessler-icon".into())
             .spawn(move || {
                 let Some(letter) = appicon::letter(&ctx, size) else { return };
-                let rgba = appicon::compose(size, shape, ground, accent, Some(&letter));
+                let grounds = if style == crate::media::IconStyle::Dark { appicon::DARK_GROUND } else { (ground, ground) };
+                let rgba = appicon::compose_shaded(size, shape, grounds, accent, Some(&letter));
                 if send.send(rgba).is_ok() {
                     ctx.request_repaint();
                 }

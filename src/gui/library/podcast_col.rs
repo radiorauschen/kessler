@@ -602,11 +602,11 @@ fn shows_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width:
             return;
         }
         let all = panel.chosen.is_none() && !panel.only_fetched && !panel.only_starred && !panel.only_open;
-        let here = panel.focus == 0;
+        let here = panel.focus == 0 && !panel.untouched;
         let state = RowState { selected: all, focused: all && here, arrow: all, muted: true, ..Default::default() };
         let new = panel.new_total();
         let figure = if new > 0 { tr!("{} neu", new) } else { String::new() };
-        if name_row(ui, egui::Id::unique("podcast-newest"), width, tr!("alle"), &figure, Role::Label, state, m, palette).clicked() {
+        if name_row(ui, egui::Id::unique("podcast-newest"), width, tr!("neueste"), &figure, Role::Label, state, m, palette).clicked() {
             *asked = Some(Asked::Choose(None));
         }
         let open = panel.open_count();
@@ -773,7 +773,7 @@ fn episodes_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wid
         None if panel.only_fetched => tr!("heruntergeladen"),
         None if panel.only_starred => tr!("gemerkt|folge"),
         None if panel.only_open => tr!("offen"),
-        None => tr!("alle"),
+        None => tr!("neueste"),
     };
     let follow = chosen.as_ref().map(|s| if panel.kept.follows(&s.feed) { tr!("nicht mehr folgen") } else { tr!("folgen") });
     let show_archived = app.config.ui.podcast_show_archived;

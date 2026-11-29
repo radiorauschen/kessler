@@ -46,4 +46,8 @@ pub const PART: &[(&str, &str)] = &[
     ("tage", "days"),
     ("{} std {} min", "{} h {} min"),
     ("{} {} {} std", "{} {} {} h"),
+    ("kein dateidialog gefunden – zenity oder kdialog installieren", "no file dialog found – install zenity or kdialog"),
+    ("den pfad gibt es nicht", "that path does not exist"),
+    ("das ist kein ordner", "that is not a folder"),
+    ("das ist keine datei", "that is not a file"),
 ];

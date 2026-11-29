@@ -149,8 +149,6 @@ ditto "$APP" "$STAGE/$NAME.app"
 ln -s /Applications "$STAGE/Applications"
 source "$ROOT/bundle/dmg-dress.sh"
 if ! dmg_dressed "$STAGE" "$DMG" "$WORK/dmg-work"; then
-  # A release should not quietly ship a plain disk image: with the switch set,
-  # stop here before anything is signed, notarized or uploaded.
   [[ "${KESSLER_REQUIRE_DMG_BACKGROUND:-}" == "1" ]] &&
     fail "dmg ohne bild — abgebrochen (KESSLER_REQUIRE_DMG_BACKGROUND=1)"
   say "  (dmg ohne bild: swift, tiffutil oder der finder waren nicht zu haben)"

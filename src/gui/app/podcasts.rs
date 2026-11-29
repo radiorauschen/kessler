@@ -123,6 +123,10 @@ pub struct PodcastPanel {
     /// the queue 3 —, which wears the darker plate on what is chosen in it, as
     /// the column with the keyboard does in the music.
     pub focus: usize,
+    /// Nothing pressed or clicked since the view opened: what it opens on is
+    /// chosen (its arrow) but wears no plate, as over the artists when the
+    /// window opens — nobody has put a hand anywhere yet.
+    pub untouched: bool,
     /// The sleep timer, while it runs: when the episode stops, and the volume
     /// it began fading from.
     pub sleep: Option<Sleep>,
@@ -492,6 +496,7 @@ impl GuiApp {
             self.podcasts.kept.write();
         }
         self.podcasts.open = true;
+        self.podcasts.untouched = true;
         self.switch_sides(View::Music, View::Podcasts);
         let shows = self.podcasts.kept.show.clone();
         for show in &shows {
