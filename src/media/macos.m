@@ -279,3 +279,30 @@ void kessler_set_dock_icon(const unsigned char *rgba, int width, int height) {
         [NSApp setApplicationIconImage:image];
     }
 }
+
+void kessler_reset_dock_icon(void) {
+    @autoreleasepool {
+        [NSApp setApplicationIconImage:nil];
+    }
+}
+
+int kessler_icon_style(void) {
+    @autoreleasepool {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        NSString *style = [defaults stringForKey:@"AppleIconAppearanceTheme"];
+        if (style == nil) {
+            return 0;
+        }
+        if ([style hasPrefix:@"Clear"] || [style hasPrefix:@"Tinted"]) {
+            return 2;
+        }
+        if ([style hasSuffix:@"Dark"]) {
+            return 1;
+        }
+        if ([style hasSuffix:@"Automatic"]) {
+            NSString *interface = [defaults stringForKey:@"AppleInterfaceStyle"];
+            return [interface isEqualToString:@"Dark"] ? 1 : 0;
+        }
+        return 0;
+    }
+}

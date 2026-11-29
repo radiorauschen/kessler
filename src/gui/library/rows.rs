@@ -237,6 +237,160 @@ const FADE_GROWS_OVER: f32 = 48.0;
 /// nothing, so it has no edge of its own where it ends, as a straight one had.
 const FADE_STEPS: usize = 8;
 
+/// Whether lists fade where they run out at the foot: not with the head and
+/// the foot set off on a ground of their own (`[ui] bars`), where the lists
+/// run on under the small fields at the foot down to the window's edge. At
+/// the top they always fade, under the head as under the list's own ground.
+/// Set once a frame.
+static FADES_BELOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub(in crate::gui) fn set_fades_below(on: bool) {
+    FADES_BELOW.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The columns' heads in small fields over their lists, with `[ui] bars`
+/// set off — as kessler on the iPhone sets what is under way at its foot:
+/// the lists run on under them, up to the window's head, and go out of
+/// sight only there. What is kept for that over a frame.
+#[derive(Clone, Default)]
+struct HeadFields {
+    /// The fields' ground; none while the heads stand as they always did.
+    ground: Option<Color32>,
+    /// Where the window's head ends: the lists go on up to there.
+    band_bottom: f32,
+    /// What each head painted — a range in its layer — to be laid over the
+    /// list once it is drawn, and its widgets, to be raised over the rows.
+    painted: Vec<(egui::LayerId, usize, usize)>,
+    widgets: Vec<(egui::Id, Rect, Sense)>,
+    /// The last head drawn, for the list under it to reach up behind it.
+    last: Option<Rect>,
+}
+
+fn head_fields_id() -> egui::Id {
+    egui::Id::unique("head-fields")
+}
+
+/// For this frame: the fields' ground, or none, and where the window's head
+/// ends.
+pub(in crate::gui) fn set_head_fields(ctx: &egui::Context, ground: Option<Color32>, band_bottom: f32) {
+    ctx.data_mut(|d| d.insert_temp(head_fields_id(), HeadFields { ground, band_bottom, ..Default::default() }));
+}
+
+fn head_fields(ui: &Ui) -> HeadFields {
+    ui.data(|d| d.get_temp::<HeadFields>(head_fields_id())).unwrap_or_default()
+}
+
+fn head_fields_mut(ui: &Ui, f: impl FnOnce(&mut HeadFields)) {
+    ui.data_mut(|d| f(d.get_temp_mut_or_default::<HeadFields>(head_fields_id())));
+}
+
+/// Where a head begins painting, while its words stand in fields.
+pub(super) struct HeadBegun {
+    layer: egui::LayerId,
+    start: usize,
+}
+
+pub(super) fn head_begin(ui: &Ui) -> Option<HeadBegun> {
+    head_fields(ui).ground?;
+    let layer = ui.layer_id();
+    let start = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0);
+    Some(HeadBegun { layer, start })
+}
+
+/// The head is drawn, over `rect`: what it painted is laid over the list
+/// later, and the list under it may reach up behind it.
+pub(super) fn head_end(ui: &Ui, begun: Option<HeadBegun>, rect: Rect) {
+    let Some(HeadBegun { layer, start }) = begun else { return };
+    let end = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0);
+    head_fields_mut(ui, |h| {
+        h.painted.push((layer, start, end));
+        h.last = Some(rect);
+    });
+}
+
+/// A widget of a head, to be raised over the rows that scroll under it.
+pub(super) fn head_widget(ui: &Ui, response: &Response) {
+    if head_fields(ui).ground.is_some() {
+        head_fields_mut(ui, |h| h.widgets.push((response.id, response.rect, response.sense)));
+    }
+}
+
+/// The field behind a head's word that begins at `at` and is `width` wide,
+/// where heads stand in fields; let out past the column's edge as the plate
+/// under the pointer is.
+pub(super) fn head_field(ui: &Ui, at: egui::Pos2, width: f32) {
+    let Some(ground) = head_fields(ui).ground else { return };
+    let field = field_around(ui, at, width);
+    let mut painter = ui.painter().clone();
+    painter.set_clip_rect(ui.clip_rect().union(field));
+    painter.rect_filled(field, crate::gui::theme::ROW_RADIUS, ground);
+}
+
+fn field_around(ui: &Ui, at: egui::Pos2, width: f32) -> Rect {
+    let middle = text::ink_middle(ui, Role::Label, at.y);
+    let half = text::ink_height(ui, Role::Label) / 2.0 + HEAD_FIELD_PAD_Y;
+    Rect::from_min_max(
+        egui::pos2(at.x - HEAD_FIELD_PAD_X, middle - half),
+        egui::pos2(at.x + width + HEAD_FIELD_PAD_X, middle + half),
+    )
+}
+
+/// The plate a head's word wears under the pointer: where heads stand in
+/// fields, the field itself, so the word under the hand lights the whole
+/// of its field and no more; otherwise the header's plate.
+pub(super) fn head_plate(ui: &Ui, at: egui::Pos2, width: f32) -> Rect {
+    if head_fields(ui).ground.is_some() {
+        field_around(ui, at, width)
+    } else {
+        control_plate(ui, at, width)
+    }
+}
+
+/// The air in a head's field beside its words, and above and below their
+/// ink — as in the fields at the foot.
+const HEAD_FIELD_PAD_X: f32 = 8.0;
+const HEAD_FIELD_PAD_Y: f32 = 5.0;
+
+/// Once the columns are drawn: every head's paint laid over the lists, and
+/// its widgets raised over the rows, so a click on a head stays the head's.
+pub(in crate::gui) fn raise_heads(ui: &Ui) {
+    let fields = head_fields(ui);
+    if fields.ground.is_none() {
+        return;
+    }
+    ui.ctx().graphics_mut(|g| {
+        for &(layer, start, end) in &fields.painted {
+            let list = g.entry(layer);
+            for i in start..end {
+                let mut taken = None;
+                list.mutate_shape(egui::layers::ShapeIdx(i), |shape| {
+                    taken = Some((shape.clip_rect, std::mem::replace(&mut shape.shape, egui::Shape::Noop)));
+                });
+                if let Some((clip, shape)) = taken {
+                    list.add(clip, shape);
+                }
+            }
+        }
+    });
+    for &(id, rect, sense) in &fields.widgets {
+        ui.interact_opt(rect, id, sense, egui::InteractOptions { move_to_top: true });
+    }
+}
+
+/// Where the list under a head just drawn begins instead, reaching up behind
+/// it to the window's head: none where heads do not stand in fields, or
+/// nothing stands over this list.
+fn reach_behind_head(ui: &Ui) -> Option<f32> {
+    let fields = head_fields(ui);
+    fields.ground?;
+    let head = fields.last?;
+    let here = ui.available_rect_before_wrap();
+    let over = head.left() < here.right() && head.right() > here.left();
+    let near = head.bottom() <= here.top() + 0.5 && here.top() - head.bottom() < 60.0;
+    head_fields_mut(ui, |h| h.last = None);
+    (over && near).then_some(fields.band_bottom.min(head.top()))
+}
+
 /// A soft edge where a list runs out, instead of a cut.
 ///
 /// Each edge only appears when there is something hidden past it. A fade
@@ -245,6 +399,7 @@ const FADE_STEPS: usize = 8;
 /// disabled. It grows in over the first [`FADE_GROWS_OVER`] points that go
 /// under the edge, deeper and stronger together, eased at both ends.
 pub(in crate::gui) fn paint_fade(ui: &Ui, viewport: Rect, hidden_above: f32, hidden_below: f32, palette: &Palette) {
+    let hidden_below = if FADES_BELOW.load(std::sync::atomic::Ordering::Relaxed) { hidden_below } else { 0.0 };
     let most = FADE_HEIGHT.min(viewport.height() / 3.0);
     if most <= 0.0 {
         return;
@@ -510,10 +665,29 @@ pub(super) fn column_at_edge_id() -> egui::Id {
 pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f32, body: impl FnOnce(&mut Ui)) -> f32 {
     let at_edge = ui.data_mut(|d| d.remove_temp::<bool>(column_at_edge_id())).unwrap_or(false);
     let end_air = if at_edge { end_air + EDGE_END_AIR } else { end_air };
-    let output = without_a_bar(ui, id).auto_shrink([false, false]).show(ui, |ui| {
-        body(ui);
-        ui.add_space(end_air);
-    });
+    let reach = reach_behind_head(ui);
+    let list = |ui: &mut Ui, above: f32| {
+        without_a_bar(ui, id).auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(above);
+            body(ui);
+            ui.add_space(end_air);
+        })
+    };
+    let output = match reach {
+        Some(top) => {
+            let here = ui.available_rect_before_wrap();
+            let rect = here.with_min_y(top);
+            let mut clip = ui.clip_rect();
+            clip.min.y = clip.min.y.min(top);
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            inside.set_clip_rect(clip);
+            let output = list(&mut inside, here.top() - top);
+            let used = inside.min_rect().with_min_y(here.top());
+            ui.advance_cursor_after_rect(used);
+            output
+        }
+        None => list(ui, 0.0),
+    };
 
     let viewport = output.inner_rect;
     let above = output.state.clamped_offset().y;
@@ -1130,7 +1304,9 @@ fn head_drawn(
     palette: &Palette,
 ) -> Head {
     let sense = if still { Sense::hover() } else { Sense::click() };
+    let begun = head_begin(ui);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), m.row), sense);
+    head_widget(ui, &response);
     let content = content_rect(rect, m);
     let line = text::row_line(ui, m.row, Role::Label);
 
@@ -1155,8 +1331,11 @@ fn head_drawn(
     let shown_width = text::line(ui, &shown, Role::Label, palette.faint).size().x;
     let probe = text::line(ui, &shown, Role::Label, palette.faint);
     let at = egui::pos2(content.left(), text::on_line(&probe, rect.top(), line));
-    let plate = control_plate(ui, at, shown_width);
+    let plate = head_plate(ui, at, shown_width);
     let word = offering.map(|_| ui.interact(plate, egui::Id::unique(("head-offer", label)), Sense::click()));
+    if let Some(word) = &word {
+        head_widget(ui, word);
+    }
     let lit = match &word {
         Some(word) => word.hovered(),
         None => on_head,
@@ -1167,6 +1346,7 @@ fn head_drawn(
         (None, false) => palette.heading(),
     };
     let galley = text::line(ui, &shown, Role::Label, colour);
+    head_field(ui, at, shown_width);
     if lit {
         plate_beyond(ui, plate, palette);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1178,8 +1358,9 @@ fn head_drawn(
         let colour = if lit { palette.ink } else { palette.mid };
         let galley = text::line(ui, word, Role::Label, colour);
         let at = egui::pos2(content.right() - galley.size().x, text::on_line(&galley, rect.top(), line));
+        head_field(ui, at, galley.size().x);
         if lit {
-            plate_beyond(ui, control_plate(ui, at, galley.size().x), palette);
+            plate_beyond(ui, head_plate(ui, at, galley.size().x), palette);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         ui.painter().galley(at, galley, colour);
@@ -1188,6 +1369,7 @@ fn head_drawn(
     let mut beside = None;
     if let Some((word, cell)) = end {
         let hit = ui.interact(cell, egui::Id::unique(("head-end", label)), Sense::click());
+        head_widget(ui, &hit);
         far_word(ui, word, Some(&hit));
         beside = Some(hit);
     } else if !trailing.is_empty() {
@@ -1201,10 +1383,14 @@ fn head_drawn(
             let hit = (at_end.is_none() && !still && !quiet_end).then(|| {
                 ui.interact(cell, egui::Id::unique(("head-trailing", label)), Sense::click())
             });
+            if let Some(hit) = &hit {
+                head_widget(ui, hit);
+            }
             far_word(ui, trailing, hit.as_ref());
             beside = hit;
         }
     }
+    head_end(ui, begun, rect);
 
     Head {
         row: response,

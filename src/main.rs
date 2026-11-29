@@ -34,6 +34,7 @@ mod net;
 mod player;
 mod podcast;
 mod radio;
+mod sync;
 
 use std::path::PathBuf;
 use std::sync::mpsc;

@@ -46,6 +46,10 @@ pub struct Config {
     /// playlist „podcasts", the newest first — the old iPods have no podcasts
     /// of their own. Off.
     pub ipod_podcasts: bool,
+    /// The folder `kessler-sync.json` is kept in, to keep the stations, the
+    /// podcasts and where their episodes were left alike with kessler on
+    /// other machines — see `sync`. None: no abgleich.
+    pub sync_folder: Option<PathBuf>,
     /// Database file location. Defaults to `~/.local/share/kessler/library.db`.
     pub database_path: Option<PathBuf>,
     /// UI configuration.
@@ -141,6 +145,19 @@ pub struct UiConfig {
     /// first start, with nothing switched on; the music was all there was then.
     #[serde(default = "music_where_unsaid")]
     pub music: bool,
+    /// How „aufs iphone" reaches the phone: „ordner", through the abgleich
+    /// folder, or „wlan (beta)", straight over the home network.
+    pub to_phone: String,
+    /// Whether the abgleich is switched on in the menu. Off on a first start
+    /// (written so, both of them, since few people need them). Unsaid in an
+    /// older config: on where a folder was chosen before the switch existed.
+    #[serde(default)]
+    pub sync_on: Option<bool>,
+    /// Whether „aufs iphone" is switched on in the menu. Off on a first start.
+    /// Unsaid in an older config: on where it could be used before the switch
+    /// existed (a folder, or the home network).
+    #[serde(default)]
+    pub to_phone_on: Option<bool>,
     /// Names with their capitals, as written, instead of everything small. Off.
     pub capitals: bool,
     /// On a MacBook with a Touch Bar, what plays and the keys to steer it
@@ -441,6 +458,12 @@ pub struct UiConfig {
     /// window's very edge, without a fade there, rather than stopping a
     /// margin above it. On, to try.
     pub columns_to_edge: bool,
+    /// The ground the head of the window stands on, as kessler on the iPhone
+    /// sets it: "wie die liste" (the list's own, the lists fading under it),
+    /// "leicht" (the tone under the pointer) or "deutlich" (the marker's) —
+    /// set off, the lists still fade in under the columns' heads, and the
+    /// foot's words stand in small fields of that tone.
+    pub bars: String,
     /// A clock at the foot's right end: „aus", „uhr" (the time) or „datum"
     /// (the date and the time). Off.
     pub foot_clock: String,
@@ -570,6 +593,7 @@ impl Default for Config {
             ipod_mount: true,
             ipod_take_plays: true,
             ipod_podcasts: false,
+            sync_folder: None,
             database_path: None,
             ui: UiConfig::default(),
             player: PlayerConfig::default(),
@@ -599,6 +623,9 @@ impl Default for UiConfig {
             ipod: true,
             podcasts: false,
             music: false,
+            to_phone: "ordner".into(),
+            sync_on: Some(false),
+            to_phone_on: Some(false),
             capitals: false,
             touchbar: true,
             touchbar_view: "suchfeld".into(),
@@ -690,6 +717,7 @@ impl Default for UiConfig {
             keymap: "vim".into(),
             view_fade: true,
             columns_to_edge: true,
+            bars: "wie die liste".into(),
             foot_clock: "aus".into(),
             dither_method: "blaues rauschen".into(),
             dither_fineness: 0.6,
@@ -960,6 +988,16 @@ impl UiConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abgleich_and_phone_are_off_when_fresh_and_unsaid_when_old() {
+        let fresh: Config = toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
+        assert_eq!(fresh.ui.sync_on, Some(false));
+        assert_eq!(fresh.ui.to_phone_on, Some(false));
+        let old: Config = toml::from_str("[ui]\nto_phone = \"wlan\"\n").unwrap();
+        assert_eq!(old.ui.sync_on, None);
+        assert_eq!(old.ui.to_phone_on, None);
+    }
 
     /// What a first start looks like.
     #[test]

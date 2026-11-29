@@ -94,6 +94,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
     let mut below = f32::INFINITY;
 
     let taken = ui.vertical(|ui| {
+        let begun = head_begin(ui);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::hover());
         let content = content_rect(rect, m);
         let title_width = (content.width() - columns.reserved(CELL_GAP)).max(60.0);
@@ -103,6 +104,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                 Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(cell_width, m.row));
             let sense = if field.is_some() { Sense::click() } else { Sense::hover() };
             let response = ui.interact(cell, egui::Id::unique(("track-head", label)), sense);
+            head_widget(ui, &response);
             if response.clicked() {
                 sort_by = field;
             }
@@ -124,8 +126,9 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                 x
             };
             let at = egui::pos2(at, text::on_line(&g, rect.top(), text::row_line(ui, m.row, Role::Label)));
+            head_field(ui, at, g.size().x);
             if offering {
-                paint_control_hover(ui, control_plate(ui, at, g.size().x), &response, palette);
+                paint_control_hover(ui, head_plate(ui, at, g.size().x), &response, palette);
             }
             ui.painter().galley(at, g, colour);
         };
@@ -137,6 +140,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
             let name = text::line(ui, tr!("alben"), Role::Label, palette.heading());
             let at = egui::pos2(content.left(), text::on_line(&name, rect.top(), line));
             let name_width = name.size().x;
+            head_field(ui, at, name_width);
             ui.painter().galley(at, name, palette.heading());
             let records = runs_of(ui, &app.tracks, &app.compiled).len();
             let records_said = if records == 1 { tr!("album") } else { tr!("alben") };
@@ -156,6 +160,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                     content.right() - g.size().x,
                     text::on_line(&g, rect.top(), line),
                 );
+                head_field(ui, at, g.size().x);
                 ui.painter().galley(at, g, palette.mid);
             }
         }
@@ -175,6 +180,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                 x += column.width() + CELL_GAP;
             }
         }
+        head_end(ui, begun, rect);
 
         ui.add_space(HEAD_AIR);
 

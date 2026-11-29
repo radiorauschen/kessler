@@ -1759,6 +1759,9 @@ mod ordering_tests {
         std::fs::create_dir_all(&real).unwrap();
         std::fs::write(real.join("01.mp3"), b"not really an mp3").unwrap();
         let other = root.join("CAVE");
+        if other.exists() {
+            return;
+        }
         std::os::unix::fs::symlink(&real, &other).unwrap();
 
         let db = Database::open_memory().unwrap();

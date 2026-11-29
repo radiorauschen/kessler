@@ -194,6 +194,10 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
         (!track.title.is_empty()).then(|| (artist, track.title.clone()))
     });
     let mut entries = entries;
+    let to_phone = tr!("aufs iphone");
+    if app.can_send_to_phone() && matches!(about, About::Tracks | About::Album(_) | About::Artist(_)) {
+        entries.push((to_phone, true));
+    }
     if to_love.is_some() {
         entries.push((love, true));
     }
@@ -512,6 +516,16 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
         (About::Artist(at), Some(0)) => {
             app.row_menu = None;
             app.play_artist(at)
+        }
+        (about, Some(n)) if entries.get(n).is_some_and(|(label, _)| *label == to_phone) => {
+            app.row_menu = None;
+            let taken = match about {
+                About::Tracks => Ok(app.selection_as_tracks()),
+                About::Album(index) => app.album_as_tracks(index),
+                About::Artist(at) => app.artist_as_tracks(at),
+                _ => Ok(Vec::new()),
+            };
+            taken.map(|tracks| app.send_to_phone(tracks))
         }
         (about, Some(n)) if entries.get(n).is_some_and(|(label, _)| *label == tr!("vom ipod entfernen…")) => {
             app.row_menu = None;

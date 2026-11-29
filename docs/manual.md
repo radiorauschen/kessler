@@ -72,6 +72,8 @@ asked for, and only to the place that has it:
   a podcast's episodes come from wherever its feed points, often through
   the publisher's counting service.
 - **last.fm:** what you play is scrobbled only once you have signed in.
+- **abgleich:** nothing goes online — the file lies in a folder you chose,
+  and whatever keeps that folder alike carries it.
 - **updates:** checked only when you click the row under `über`, or at
   each start once that is switched on — one question to github.
 
@@ -231,7 +233,7 @@ up, `alt` + `<` `>` the top and the foot, `ctrl` + `s` the search, `ctrl` +
 | `,` / `.` | seek a minute back / on |
 | `/` | search (`enter` or `tab` back to the list, `esc` to leave); in the field `←` `→` move the caret, `alt` with them a word, `cmd` with them or home / end to either end|
 | on the radio | `j` `k` / `↓` `↑` the station, or the line in „gerade gehört"; `h` `l` / `←` `→` between the stations and „gerade gehört"; `enter` plays the station, or keeps the line heard (or lets it go), or shows who sang a song kept; `d` / `backspace` forgets a song kept|
-| on the podcasts | `j` `k` / `↓` `↑` the next row of the first column — „alle", „offen", „heruntergeladen", „gemerkt", a podcast — chosen at once, or the next episode looked at; `h` `l` / `←` `→` / `tab` between the podcasts, the episodes and the queue; `enter` into the episodes, or plays the episode; `shift` + `↓` `↑` picks a run of episodes, `cmd` + `a` all of the list — picked, the right-click menu does to them all; `a` into the queue or out; `d` / `backspace` archives or brings back; `v` on a podcast in the first column (one followed, or one a search found) its menu, `folgen` or `nicht mehr folgen`; `esc` lets the picked go; `gg` / `G` top and foot. in the queue, as in the music's: its played rows, the episode playing and what comes are one list for `j` `k`, arriving there on the one playing — with a cursor of its own, so the episodes and the episode's page stay as they are while it moves; `d` / `backspace` take the row out instead of archiving it, `shift` + `j` `k` carry a row of what comes up or down, `shift` + `d` twice empties it all, `enter` plays (the one playing plays on); `shift` + `↓` `↑` picks a run of rows across played and to come, `cmd` + `a` all of them — `d` takes them all out, `shift` + `j` `k` carries those to come together, `esc` lets them go |
+| on the podcasts | `j` `k` / `↓` `↑` the next row of the first column — „neueste", „offen", „heruntergeladen", „gemerkt", a podcast — chosen at once, or the next episode looked at; `h` `l` / `←` `→` / `tab` between the podcasts, the episodes and the queue; `enter` into the episodes, or plays the episode; `shift` + `↓` `↑` picks a run of episodes, `cmd` + `a` all of the list — picked, the right-click menu does to them all; `a` into the queue or out; `d` / `backspace` archives or brings back; `v` on a podcast in the first column (one followed, or one a search found) its menu, `folgen` or `nicht mehr folgen`; `esc` lets the picked go; `gg` / `G` top and foot. in the queue, as in the music's: its played rows, the episode playing and what comes are one list for `j` `k`, arriving there on the one playing — with a cursor of its own, so the episodes and the episode's page stay as they are while it moves; `d` / `backspace` take the row out instead of archiving it, `shift` + `j` `k` carry a row of what comes up or down, `shift` + `d` twice empties it all, `enter` plays (the one playing plays on); `shift` + `↓` `↑` picks a run of rows across played and to come, `cmd` + `a` all of them — `d` takes them all out, `shift` + `j` `k` carries those to come together, `esc` lets them go |
 | `a` / `shift` + `a` | queue: at the end / next |
 | `d` / `backspace` | in the queue: take the track out |
 | `cmd` + `backspace` | the same, as the finder takes things away (`ctrl` + `backspace` on linux) |
@@ -1691,6 +1693,57 @@ short one. and under `funktionen` what kessler does at all, each on or off:
 - `podcasts` (`[ui] podcasts`, off). on, the masthead's switch offers
   `podcasts`.
 
+`abgleich` and `aufs iphone` each stand behind `aktivieren` (`[ui] sync_on`,
+`[ui] to_phone_on`); off, only the switch and a line on what it is are
+shown, and `aufs iphone` leaves the right-click menu. both are off on a
+first start; in a config from before the switch, unsaid, both are on where a
+sync folder was chosen already (`aufs iphone` also over wi-fi).
+switched off, the abgleich keeps its folder but looks no more.
+
+under `abgleich` (`sync_folder`): the stations kept (with their order), the
+podcasts followed, where their episodes were left and the songs kept, kept alike with kessler
+on the iphone and on other computers — no account, no server. `ordner`
+chooses a folder that keeps itself alike elsewhere (icloud drive, syncthing,
+nextcloud); kessler keeps `kessler-sync.json` in it, and its own book of what
+changed when in `sync.toml` beside the settings. each station, podcast,
+episode and song goes by the side that changed it last; one let go of stays gone (for
+180 days the file remembers it). an episode is told by the address of its
+sound; a place is noted once it rests, not every second of playing. it looks
+at the start, whenever the window comes to the front, and a few seconds after
+anything changed here or in the file; `abgleichen` looks now and says when it
+last did — `datei nicht lesbar` for a file it cannot read (left as it is),
+`neuere version nötig` for one written by a newer kessler. `ordner vergessen`
+stops it; the file stays. the first look takes everything kept here as new,
+so nothing of it goes; the order of the stations is this computer's then. the
+format and the rules: `docs/sync.md`.
+
+with a folder chosen, the right-click menu of a track, a record or an artist
+has `aufs iphone`: the files are copied into `zum iphone/<artist>/<record>/`
+in that folder, the record's picture with them, and kessler on the iphone
+takes them into its own library at its next look — where they play without
+the network — and empties the folder again. what the iphone does not play
+(ogg vorbis, wma) stays behind, and the note at the foot says how much; a
+file already waiting there is not copied twice.
+
+`aufs iphone` → `weg` in the menu chooses how: `ordner`, as above, or `wlan
+(beta)`. over wi-fi nothing is copied: the tracks are set out where they are,
+and while any wait, kessler offers them on the home network by bonjour
+(`_kessler._tcp`); kessler on the iphone, open on the same wi-fi with menu →
+musik → `im wlan` on, fetches them straight into its own library and says
+when it has each one. then the service is off again. it answers only
+addresses of the local network — any device there could load what waits,
+nobody else. the first time, macos asks whether kessler may accept
+connections. tracks wait only while kessler is open; `wartet` shows how many,
+and a click takes them all back. this way needs no sync folder, so the music
+need not lie in one.
+
+either way a track is sent only once while it stays the same: each file goes
+with a mark — the same file here, whatever its tags say, and its size and
+time of change — and the iphone says in the sync file what it holds. what it
+holds the same is not sent again (`schon auf dem iphone`); a track whose tags
+were edited goes again, and on the iphone it takes the old version's place,
+also when its artist or record was renamed and it lands elsewhere.
+
 `einstellungen zurücksetzen` sets every setting of the menu back to how
 kessler first opens — appearance, columns and their widths, pictures,
 typeface, the views' settings. the music's folders, last.fm, the ipod, the
@@ -1892,6 +1945,22 @@ names it. the config keeps the half that is painted; one with no
 `brightness` is read off the scheme — `systemfarben` becomes the native pair
 (macos on a mac, gnome on linux) under `system`, any other name that half,
 fixed.
+
+`kopf und fuß` (`[ui] bars`; only while ⌥ is held, or while it is not
+`wie die liste`) sets the ground the head of the window
+stands on, as kessler on the iphone does: `wie die liste` (the list's own,
+as always: the lists fade where they run out under it), `leicht` (the tone
+a row has under the pointer) or `deutlich` (the marker's). set off, the
+head is a band down to just above the columns' heads, what stands on it in
+the same colours, the search field a window of the list's ground let into
+the band, and the foot stays on
+the list's ground; each thing it says — the library's figures, what the
+status says, the clock — stands in a small field of the band's tone with
+round corners, as the iphone sets what is under way at its foot. the band takes the scheme's own tones, not the coloured plates of the
+window, so it is the same colour as kessler's head on the iphone. the lists run on under
+the fields to the window's edge, the fields standing over them. the columns'
+heads stand on the list's ground as always, and the lists fade in under
+them as they do with `wie die liste`.
 
 the settled schemes:
 `macos`, built from the system's own values so the window sits in a mac
@@ -2481,8 +2550,9 @@ says it for each station when it answers.
 
 the stations' column is headed `stationen` (`sender` heads the column beside
 it). its head turns their order, as the artists' does (`[ui] radio_order`):
-`von hand` — the order they are dragged into, the one it begins in —, then
-a–z (↓), then z–a (↑); the order by hand is kept while they stand by name.
+first the order they are dragged into, the one it begins in, with nothing
+after the name; then a–z (↓), then z–a (↑); the order by hand is kept while
+they stand by name.
 in it, the stations kept can be dragged into another order: a line shows
 where the one carried will go. next and previous, with a station on the air,
 go through them in the column's order. `KESSLER_RADIO_BROWSER` points the directory elsewhere, for testing.
@@ -3923,7 +3993,10 @@ version into it with `bundle/dmg-stamp.swift`, joins the two sizes with
 whether the terminal may steer the finder). where swift, `tiffutil` or the
 finder are not to be had, the plain image as before. the steps live in
 `bundle/dmg-dress.sh`, which `notarize.sh` uses too. an image of the same
-version still open from the last build is ejected first.
+version still open from the last build is ejected first; the finder is given
+up to 20 seconds to see the new one and up to three tries to dress it.
+`KESSLER_REQUIRE_DMG_BACKGROUND=1` makes `notarize.sh` stop rather than sign
+and notarize a dmg without the picture.
 
 github builds the same and hangs the `.dmg` and the `.zip` on the release of
 the version: by itself when a merge into main raises the larger part of the
@@ -3984,14 +4057,25 @@ coco壱番屋, ochsenblut, rgb hell, zeitvogel), else the grey tinted in one
 of its hues, so no two schemes' icons come out alike (gnome dunkel,
 soulseek, x68000, runebending, wilder mann, lehmgefach dunkel); paysage
 d'hiver's night takes its marker's dark grey, or the running app would be
-the closed one's white k on black —, as tall as the shipped one shows (on a mac 0.545 of the tile, as
-macos 26 draws the layered icon, and elsewhere 0.545 of the canvas) and
+the closed one's white k on black —, as tall as the shipped one shows (on a mac 0.48 of the tile, as
+macos 26 draws the layered icon, and elsewhere 0.48 of the canvas — set
+a little finer, as on the iphone) and
 centred halfway between its outline and its weight, across and down, so its
 stem does not pull it to the left nor its bowl and legs down, and again whenever the scheme or the typeface changes
 (`src/gui/appicon.rs`). on a mac that is the dock icon, handed to the
 application directly; on linux and windows it is the window's icon. the
 licensed faces never go into the shipped icon — only the window draws them,
 on the machine they were bought for.
+
+the icon style under system settings → appearance (macos 26) is followed
+while kessler runs, asked every few seconds since the system tells no one
+when it changes (`AppleIconAppearanceTheme`): dark, the dock icon is only
+the k, in the accent of the scheme's dark half, on the grey the system lays
+under its dark icons, a little lighter at the top (0x212121 to 0x0f0f0f, as
+measured off apple's own in the dock) — as kessler on the iphone
+shows it; clear or tinted, the window gives the dock back the bundle's
+icon, for the system to draw in that style. automatic goes dark with the
+interface.
 
 the tile takes the desktop's shape: the mac's (below) everywhere but on gnome,
 where it is adwaita's rounded square standing on a lip a shade darker than its
@@ -4127,6 +4211,16 @@ it again. afterwards, `git pull && cargo build --release` updates it.
 
 ffmpeg is there for the ipod: on linux it does every conversion that
 `afconvert` does on a mac.
+
+the folder and file pickers on linux are the desktop's helpers — `zenity`,
+`kdialog`, `yad` or `qarma`, the first one installed. a lean desktop, a
+wayland compositor such as labwc or sway on its own, may have none of them.
+then menu → musik → `ordner hinzufügen…` and the sync folder under
+allgemein → abgleich open a field in the menu instead: the path typed in
+(`~` is the home folder), `tab` fills it in as a shell does, `enter` takes
+it, `esc` cancels. the other pickers — a cover, a station's picture, a list
+of stations, music to add — say at the foot that no dialog was found;
+installing `zenity` brings them all.
 
 the media keys work on linux too: kessler registers on the session bus as an
 mpris player (`org.mpris.MediaPlayer2.kessler`), which is where kde, gnome and

@@ -193,6 +193,8 @@ extern "C" {
     fn kessler_media_start();
     fn kessler_hide_app();
     fn kessler_set_dock_icon(rgba: *const u8, width: i32, height: i32);
+    fn kessler_reset_dock_icon();
+    fn kessler_icon_style() -> i32;
     fn kessler_media_poll() -> i32;
     fn kessler_media_update(
         state: i32,
@@ -235,6 +237,48 @@ pub fn set_dock_icon(rgba: &[u8], width: usize, height: usize) -> bool {
     #[cfg(not(kessler_media))]
     {
         let _ = (rgba, width, height);
+        false
+    }
+}
+
+/// The icon style the Mac is set to under Appearance — see [`IconStyle`].
+/// Elsewhere, or without the bridge, always the regular one.
+pub fn icon_style() -> IconStyle {
+    #[cfg(kessler_media)]
+    {
+        match unsafe { kessler_icon_style() } {
+            1 => IconStyle::Dark,
+            2 => IconStyle::Systems,
+            _ => IconStyle::Regular,
+        }
+    }
+    #[cfg(not(kessler_media))]
+    {
+        IconStyle::Regular
+    }
+}
+
+/// How the Mac wants its icons (System Settings → Appearance, macOS 26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconStyle {
+    /// The icons as drawn: kessler's tile in its scheme's colours.
+    Regular,
+    /// Dark: only the k, in the scheme's dark accent, on the system's dark.
+    Dark,
+    /// Clear or tinted: the system's to draw from the bundle's icon.
+    Systems,
+}
+
+/// The bundle's own icon back in the Dock, for the system to dress in its
+/// clear or tinted style. False where there is no Dock to tell.
+pub fn reset_dock_icon() -> bool {
+    #[cfg(kessler_media)]
+    {
+        unsafe { kessler_reset_dock_icon() };
+        true
+    }
+    #[cfg(not(kessler_media))]
+    {
         false
     }
 }

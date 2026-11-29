@@ -19,6 +19,9 @@ mod keys;
 mod podcast_keys;
 mod reel;
 pub mod podcasts;
+pub mod sync;
+pub mod phone;
+pub mod phone_wlan;
 
 pub(in crate::gui) use look::ZoomDip;
 pub(in crate::gui) use reel::{Film, Reel, Written};

@@ -6,6 +6,24 @@ the topmost version is the one being built.
 a line starting with `## ` is a version; one starting with `- ` is a change.
 everything else is skipped.
 
+## 1.5.456
+
+<p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.456.png" width="280" alt="a drawing by felix h-w: a thick tube on a block, cut open at a slant at the top, a small mechanism with a nut inside, long strokes coming down at it from the left"></p>
+
+<p align="center">new new new</p>
+
+- **sync**: kessler keeps the stations, the podcasts you follow, where you are in each episode and the songs you kept in step with kessler on the iphone (not out yet), through a file `kessler-sync.json` in a folder of your choice (icloud drive, syncthing …). no account, nothing goes anywhere else. off until you switch it on
+- **to the iphone**: right-click a track, an album or an artist → "to the iphone". the files go through the sync folder, or straight over the home network ("wi-fi (beta)") while kessler on the iphone is open. a track goes only once, unless its tags change. off until you switch it on
+- **podcasts**: "all" is now called "newest", and opening the podcasts no longer marks it before you click or press a key
+- **radio**: in your own order the heading just says "stations"; a click sorts a–z, then z–a
+- **icon**: drawn like the one on the iphone, with a finer k, and as large as the other apps in the dock. with dark icons, only the k is in the accent on a dark ground as dark as apple's
+- **marking**: marked rows are quieter, and the mark in the artists goes when you click elsewhere
+- **linux**: without a folder dialog (no zenity or kdialog), the folder is typed in the menu, with tab to complete
+- **mac disk image**: the notarized `.dmg` has its picture again — the finder is given time to see the new image and up to three tries to set the window up. `KESSLER_REQUIRE_DMG_BACKGROUND=1` makes `notarize.sh` stop rather than ship one without it
+- **screen saver**: "release note drawings" has this new drawing too
+
+thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helped test. ♥
+
 ## 1.5.429
 
 <p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.429.png" width="280" alt="a drawing by felix h-w: tall slabs standing in pairs, a wooden beater lying on each, and mallets on long handles swinging at them, like a xylophone of posts"></p>

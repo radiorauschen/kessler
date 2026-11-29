@@ -679,14 +679,69 @@ fn foot_ground(ui: &Ui, window: Rect, top: f32, palette: &Palette) {
     if shown <= 0.0 {
         return;
     }
+    let ink_top = {
+        let probe = text::line(ui, "kd", Role::Label, egui::Color32::WHITE);
+        let ink = probe.mesh_bounds;
+        if ink.height().is_finite() && ink.height() > 0.0 { top + ink.top() } else { top }
+    };
     let field = Rect::from_min_max(
-        egui::pos2(begins - FOOT_GROUND_PAD, top - FOOT_GROUND_PAD),
+        egui::pos2(begins - FOOT_GROUND_PAD, ink_top - FOOT_GROUND_PAD),
         egui::pos2(window.right() + FOOT_GROUND_SOFT, window.bottom() + FOOT_GROUND_SOFT),
     );
     let ground = palette.ground.gamma_multiply(shown);
     let shadow = egui::epaint::Shadow { offset: [0, 0], blur: FOOT_GROUND_SOFT as u8, spread: (FOOT_GROUND_SOFT / 2.0) as u8, color: ground };
     ui.painter().with_clip_rect(window).add(shadow.as_shape(field, egui::CornerRadius::same(FOOT_GROUND_SOFT as u8)));
 }
+
+/// The colours the head stands in with `[ui] bars` set off: the same, on
+/// the tone under the pointer („leicht") or the marker's („deutlich"); the
+/// search field in the list's ground, as a window let into the band — its
+/// own tone sits too close to either. None for „wie die liste".
+///
+/// The band's tone is the scheme's own, as `plain` has it, not the one the
+/// window colours its plates with: so the head is the same colour as on
+/// the iPhone, which takes the schemes as drawn.
+fn bars_palette(palette: &Palette, plain: &Palette, setting: &str) -> Option<Palette> {
+    let ground = match setting {
+        "leicht" => plain.hover,
+        "deutlich" => plain.marker,
+        _ => return None,
+    };
+    let rule = if theme::contrast(plain.rule, ground) < RULE_LEAST {
+        ground.lerp_to_gamma(palette.ink, 0.18)
+    } else {
+        plain.rule
+    };
+    Some(Palette { ground, field: palette.ground, rule, ..*palette })
+}
+
+/// How far the timeline's unfilled part has to stand from the head's band.
+const RULE_LEAST: f32 = 1.25;
+
+/// The columns down to the window's edge (`[ui] columns_to_edge`).
+fn columns_to_edge(app: &GuiApp) -> bool {
+    app.config.ui.columns_to_edge
+}
+
+/// Around the foot's words with `[ui] bars` set off: a small field in the
+/// head's tone, as kessler on the iPhone sets what is under way at its foot
+/// — from `left` to `right` on the line at `top`, the air above the ink
+/// and below it alike.
+fn foot_field(ui: &Ui, left: f32, right: f32, top: f32) -> Rect {
+    let middle = text::ink_middle(ui, Role::Label, top);
+    let half = text::ink_height(ui, Role::Label) / 2.0 + FOOT_FIELD_PAD_Y;
+    Rect::from_min_max(
+        egui::pos2(left - FOOT_FIELD_PAD_X, middle - half),
+        egui::pos2(right + FOOT_FIELD_PAD_X, middle + half),
+    )
+}
+
+/// The air in a foot field beside its words, and above and below their ink.
+const FOOT_FIELD_PAD_X: f32 = 8.0;
+const FOOT_FIELD_PAD_Y: f32 = 5.0;
+
+/// How far above the columns' heads the head's band ends.
+const HEAD_BAND_SHORT: f32 = 14.0;
 
 /// How far the ground under the foot's words reaches past them.
 const FOOT_GROUND_PAD: f32 = 10.0;
@@ -865,7 +920,7 @@ const FOOT_CLOCK_GAP: f32 = 24.0;
 /// them, faint as the library's counts at the other end. Drawn again when
 /// the minute turns, and no oftener. Where it begins, `right` for none.
 fn foot_clock(app: &GuiApp, ui: &Ui, palette: &Palette, right: f32, top: f32) -> f32 {
-    if app.config.ui.columns_to_edge {
+    if columns_to_edge(app) {
         return right;
     }
     let with_date = match app.config.ui.foot_clock.as_str() {
@@ -1090,7 +1145,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     let all_off = app.all_off();
     let menu_in_the_band = (on_a_mac && narrow) || (compact && !narrow) || all_off;
     let library_at_foot = app.config.ui.library_line
-        && !app.config.ui.columns_to_edge
+        && !columns_to_edge(app)
         && !app.showing_podcasts()
         && !all_off
         && app.config.ui.music;
@@ -1125,12 +1180,16 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     if barless {
         grow_from_the_edges(ui, window);
     }
+    let bars = bars_palette(&palette, &app.resolved.palette(), &app.config.ui.bars);
+    rows::set_fades_below(bars.is_none());
+    let head = bars.unwrap_or(palette);
+    let head_plate = bars.map(|_| ui.painter().add(egui::Shape::Noop));
     if on_a_mac {
-        own_window_buttons(app, ui, &palette, window);
+        own_window_buttons(app, ui, &head, window);
     }
     if menu_in_the_band {
         let shift = if on_a_mac { 0.0 } else { off_the_band };
-        menu_in_band(app, ui, &palette, window.top() + shift, window.right() - m.margin_x);
+        menu_in_band(app, ui, &head, window.top() + shift, window.right() - m.margin_x);
     }
 
     let status_at_foot = true;
@@ -1149,17 +1208,23 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         let Masthead { field } = if all_off {
             Masthead { field: Rect::NOTHING }
         } else if narrow {
-            masthead_narrow(app, ui, &palette, m, full_width, !menu_in_the_band)
+            masthead_narrow(app, ui, &head, m, full_width, !menu_in_the_band)
         } else {
-            masthead_compact(app, ui, &palette, m, full_width, in_the_band, !menu_in_the_band)
+            masthead_compact(app, ui, &head, m, full_width, in_the_band, !menu_in_the_band)
         };
         app.drawn_part("kopf");
         if narrow && !all_off {
             ui.add_space(32.0);
-            narrow_playing(app, ui, &palette, m, full_width);
+            narrow_playing(app, ui, &head, m, full_width);
             ui.add_space(28.0);
         }
         below_head = ui.cursor().min.y;
+        if let (Some(plate), Some(bars)) = (head_plate, bars) {
+            let edge = below_head - HEAD_BAND_SHORT;
+            let rect = Rect::from_min_max(window.min, egui::pos2(window.right(), edge));
+            ui.painter().set(plate, egui::Shape::rect_filled(rect, 0.0, bars.ground));
+        }
+        rows::set_head_fields(ui.ctx(), None, below_head - HEAD_BAND_SHORT);
 
         const COMPACT_FOOT: f32 = 44.0;
         let foot = if status_at_foot { COMPACT_FOOT } else { 0.0 };
@@ -1167,15 +1232,18 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         let columns_height = (ui.available_height() - foot + into_foot).max(120.0);
         let strip_height = if narrow { columns_height - into_foot + NARROW_INTO_FOOT.min(foot) } else { columns_height };
         let ink: FootInk = ui.data(|d| d.get_temp(foot_ink_id())).unwrap_or_default();
-        let to_edge = app.config.ui.columns_to_edge;
-        let deeper = if to_edge { foot + theme::MARGIN_BOTTOM - into_foot } else { 0.0 };
+        let to_edge = columns_to_edge(app);
+        let fielded = bars.is_some();
+        let down_to_edge = to_edge || fielded;
+        let deeper = if down_to_edge { foot + theme::MARGIN_BOTTOM - into_foot } else { 0.0 };
         let reach = |ui: &Ui, n: usize, width: f32| -> f32 {
             let from = ui.cursor().min.x;
-            let under = ink.left_ends.is_some_and(|end| from < end + FOOT_CLEAR)
-                || (!to_edge && ink.right_begins.is_some_and(|begin| from + width > begin - FOOT_CLEAR));
+            let under = !fielded
+                && (ink.left_ends.is_some_and(|end| from < end + FOOT_CLEAR)
+                    || (!to_edge && ink.right_begins.is_some_and(|begin| from + width > begin - FOOT_CLEAR)));
             let down = slide_for(ui.ctx(), egui::Id::unique(("column-down", n)), !under, false, theme::FOURTH_SLIDE);
             let deeper_now = deeper * down;
-            ui.ctx().data_mut(|d| d.insert_temp(column_at_edge_id(), to_edge && down >= 0.99));
+            ui.ctx().data_mut(|d| d.insert_temp(column_at_edge_id(), down_to_edge && down >= 0.99));
             columns_height + deeper_now
         };
         ui.data_mut(|d| d.remove_temp::<bool>(column_at_edge_id()));
@@ -1305,6 +1373,8 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             });
         }
 
+        rows::raise_heads(ui);
+
         let mut settled = false;
         let mut reset = false;
         let handles = if many { 0 } else { taken.len().saturating_sub(1) };
@@ -1426,13 +1496,15 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             let probe = text::line(ui, "x", Role::Label, palette.faint);
             let top = window.bottom() - m.margin_x - text::baseline(&probe);
             let right = window.right() - m.margin_x;
-            if app.config.ui.columns_to_edge {
+            let fields = bars.map(|_| [(); 4].map(|_| ui.painter().add(egui::Shape::Noop)));
+            if columns_to_edge(app) && bars.is_none() {
                 foot_ground(ui, window, top, &palette);
             }
-            let clock_from = foot_clock(app, ui, &palette, right, top);
+            let clock_from = foot_clock(app, ui, &head, right, top);
             let status_right = if clock_from < right { clock_from - FOOT_CLOCK_GAP } else { right };
-            let said_from = header_status(app, ui, &palette, window.left() + m.margin_x, status_right, top, true, library_at_foot);
+            let said_from = header_status(app, ui, &head, window.left() + m.margin_x, status_right, top, true, library_at_foot);
             let said_from = if said_from < status_right { said_from } else { clock_from };
+            let mut kessler_ends = None;
             if all_off {
                 let mut x = window.left() + m.margin_x;
                 let commit = env!("KESSLER_COMMIT");
@@ -1443,7 +1515,24 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                     let g = text::line(ui, words, Role::Label, colour);
                     let width = g.size().x;
                     ui.painter().galley(egui::pos2(x, top), g, colour);
+                    kessler_ends = Some(x + width);
                     x += width + m.column_gap / 2.0;
+                }
+            }
+            if let (Some(fields), Some(bars)) = (fields, bars) {
+                let left = window.left() + m.margin_x;
+                let ink: FootInk = ui.data(|d| d.get_temp(foot_ink_id())).unwrap_or_default();
+                let spans = [
+                    ink.left_ends.map(|end| (left, end)),
+                    kessler_ends.map(|end| (left, end)),
+                    (said_from < status_right).then_some((said_from, status_right)),
+                    (clock_from < right).then_some((clock_from, right)),
+                ];
+                for (field, span) in fields.into_iter().zip(spans) {
+                    if let Some((from, to)) = span {
+                        let rect = foot_field(ui, from, to, top);
+                        ui.painter().set(field, egui::Shape::rect_filled(rect, theme::ROW_RADIUS, bars.ground));
+                    }
                 }
             }
             let right_begins = (said_from < right - 0.5).then_some(said_from);

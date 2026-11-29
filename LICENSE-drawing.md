@@ -38,10 +38,14 @@ whatever drawing is added later. at present:
 - `bundle/release-1.5.429-scan.webp` and
   `docs/screenshots/release-1.5.429.png` — the drawing at the head of the
   release notes of 1.5.429: its scan and its tinted copy
+- `bundle/release-1.5.456-scan.webp` and
+  `docs/screenshots/release-1.5.456.png` — the drawing at the head of the
+  release notes of 1.5.456: its scan and its tinted copy
 - `src/gui/release-1.5.322.png`, `src/gui/release-1.5.354.png`,
-  `src/gui/release-1.5.411.png` and `src/gui/release-1.5.429.png` — the masks
-  of the drawings for 1.5, 1.5.354, 1.5.411 and 1.5.429, made from their scans
-  by `bundle/make-drawing.py`, for the screen saver „release note drawings"
+  `src/gui/release-1.5.411.png`, `src/gui/release-1.5.429.png` and
+  `src/gui/release-1.5.456.png` — the masks of the drawings for 1.5, 1.5.354,
+  1.5.411, 1.5.429 and 1.5.456, made from their scans by
+  `bundle/make-drawing.py`, for the screen saver „release note drawings"
 - `bundle/dmg/seesaw-scan.webp`, `bundle/dmg/arrow-scan.webp`,
   `bundle/dmg/background.png` and `background@2x.png` — the disk image's
   picture, its scans and what is made from them

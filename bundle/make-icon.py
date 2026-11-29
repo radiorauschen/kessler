@@ -72,7 +72,7 @@ GROUND = (0x00, 0x00, 0x00)
 INK = (0xFF, 0xFF, 0xFF)
 LIP = tuple(round(c * 0.7) for c in GROUND)
 
-LETTER = 0.545
+LETTER = 0.48
 
 BY_WEIGHT = 0.5
 
