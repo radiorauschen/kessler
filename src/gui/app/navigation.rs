@@ -209,6 +209,19 @@ impl GuiApp {
         }
     }
 
+    /// The records' column named by the list in the first column it shows, as
+    /// the phone names it: „alben (alle)", „alben (zuletzt)", „alben
+    /// (kompilationen)"; under an artist plain „alben".
+    pub(in crate::gui) fn albums_head(&self) -> String {
+        let list = match self.artist_row(self.artist_index) {
+            ArtistRow::All => tr!("alle"),
+            ArtistRow::Recent => tr!("zuletzt"),
+            ArtistRow::Compilations => tr!("kompilationen"),
+            ArtistRow::Named(_) => return tr!("alben").to_string(),
+        };
+        tr!("alben ({})", list)
+    }
+
     /// Whether the "zuletzt" row is the one selected.
     pub fn showing_compilations(&self) -> bool {
         self.artist_row(self.artist_index) == ArtistRow::Compilations

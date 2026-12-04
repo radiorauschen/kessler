@@ -167,7 +167,7 @@ fn cover_pixels(path: &std::path::Path, points: u32, screen: Option<CoverScreen>
     match screen {
         Some(screen) => {
             let grain = super::dither::grain_for(points as f32, 2.0, screen.fineness);
-            let dots = super::covers::screened(&picture, grain, screen.look, screen.negative);
+            let dots = super::covers::screened(&picture, grain, points * 2, screen.look, screen.negative);
             let [wide, tall] = dots.size;
             let grain = tall.max(1);
             let three = wide == grain * 2;

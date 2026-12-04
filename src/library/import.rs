@@ -1065,14 +1065,14 @@ mod passed_over_tests {
         let album = dir.join("Some Artist").join("Some Album");
         std::fs::create_dir_all(&album).unwrap();
         for name in [
-            "01.opus", "02.opus", "03.opus", "04.wma", "05.m4a", "06.aiff", "cover.jpg", "notes.txt",
+            "01.wma", "02.wma", "03.wma", "04.ape", "05.m4a", "06.aiff", "07.opus", "cover.jpg", "notes.txt",
         ] {
             touch(&album, name);
         }
 
         assert_eq!(
             passed_over(std::slice::from_ref(&dir)),
-            vec![("opus".to_string(), 3), ("wma".to_string(), 1)]
+            vec![("wma".to_string(), 3), ("ape".to_string(), 1)]
         );
     }
 

@@ -525,8 +525,9 @@ enum Line {
     /// A setting: click it to change or to open its list.
     Setting,
     /// One choice inside an opened list — set in, and marked when it is the
-    /// one in use.
-    Choice { active: bool },
+    /// one in use. `beside` is room kept free at the row's end, for what is
+    /// drawn there apart from the line — a scheme's dots.
+    Choice { active: bool, beside: f32 },
     /// A fact inside an opened list: set in like a choice, there to be read
     /// — the licences under „über".
     Listed,
@@ -681,7 +682,12 @@ fn row_with_hint(
 
 /// One choice in an opened list.
 fn choice(ui: &mut Ui, label: &str, value: &str, active: bool, palette: &Palette) -> egui::Response {
-    line(ui, label, value, Line::Choice { active }, palette, None, false)
+    line(ui, label, value, Line::Choice { active, beside: 0.0 }, palette, None, false)
+}
+
+/// A choice with room kept free at its end — see [`Line::Choice`].
+fn choice_beside(ui: &mut Ui, label: &str, active: bool, beside: f32, palette: &Palette) -> egui::Response {
+    line(ui, label, "", Line::Choice { active, beside }, palette, None, false)
 }
 
 /// Rows that belong to the row above them, set in by a step.
@@ -742,7 +748,8 @@ fn line(
         false
     };
 
-    let active = matches!(kind, Line::Choice { active: true });
+    let active = matches!(kind, Line::Choice { active: true, .. });
+    let beside = if let Line::Choice { beside, .. } = kind { beside } else { 0.0 };
     if keyboard || (actionable && response.hovered()) {
         ui.painter().rect_filled(
             plate(rect),
@@ -758,7 +765,7 @@ fn line(
     };
     let label_role = if active { Role::ContentBold } else { Role::Content };
     let label_colour = if active { palette.ink } else { palette.mid };
-    let label_g = text::line(ui, label, label_role, label_colour);
+    let label_g = text::line_within(ui, label, label_role, label_colour, (rect.width() - indent - beside).max(1.0));
     let value_colour = if actionable || lit { palette.ink } else { palette.mid };
     let value_role = if lit { Role::ContentBold } else { Role::Content };
     let hint_g = hint.map(|word| text::line(ui, word, Role::Label, palette.ink));
@@ -1415,10 +1422,16 @@ fn general_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     if sync_on {
         sync_rows(app, ui, palette);
     } else {
-        explanation(ui, tr!("gemerkte sender, gefolgte podcasts, wo die folgen stehen und gemerkte lieder mit kessler auf dem iphone und anderen rechnern abgleichen — über einen ordner, ohne konto."), palette);
+        explanation(ui, tr!("hält sender, podcasts und gemerkte lieder auf allen geräten mit kessler gleich — auf dem iphone und auf anderen rechnern, samt der stelle, an der eine folge angehalten wurde. ohne konto: es geht über einen ordner, den man selbst wählt."), palette);
     }
 
-    ui.add_space(row_height());
+    after_phone(app, ui, palette);
+}
+
+/// „aufs iphone" in the right-click menu, behind its own switch: under the
+/// music, as what it sends is music, and as the iPhone keeps its side under
+/// its own music.
+fn phone_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     heading(ui, tr!("aufs iphone"), palette);
     let phone_on = app.to_phone_on();
     if toggle(ui, tr!("aktivieren"), phone_on, AN_AUS, palette).clicked() {
@@ -1433,7 +1446,6 @@ fn general_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     } else {
         explanation(ui, tr!("titel, alben oder künstler:innen per rechtsklick an kessler auf dem iphone geben — über den abgleich-ordner oder im wlan."), palette);
     }
-    after_phone(app, ui, palette);
 }
 
 /// The abgleich's folder, the look by hand and what it does, once switched on.
@@ -1467,7 +1479,7 @@ fn sync_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
             }
         });
     }
-    explanation(ui, tr!("gemerkte sender, gefolgte podcasts, wo die folgen stehen und gemerkte lieder gleichen sich über eine datei in diesem ordner ab — mit kessler auf dem iphone und auf anderen rechnern. dafür einen ordner wählen, der sich selbst abgleicht, etwa in icloud drive oder syncthing."), palette);
+    explanation(ui, tr!("hält sender, podcasts und gemerkte lieder auf allen geräten mit kessler gleich, samt der stelle in einer folge. das geht über eine datei in diesem ordner — der ordner muss sich selbst zwischen den geräten abgleichen, etwa in icloud drive oder mit syncthing."), palette);
 
 }
 
@@ -1488,16 +1500,128 @@ fn to_phone_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.save_config();
     }
     if shown == super::app::phone::BY_WLAN {
-        let waiting = app.phone.wlan.waiting();
-        if waiting > 0 {
-            let said = tr!("{} titel", text::count(waiting as u64));
-            if row(ui, tr!("wartet"), &said, true, palette).clicked() {
-                app.phone.wlan.clear();
+        wlan_rows(app, ui, palette);
+    }
+    explanation(ui, tr!("ordner: schickt musik über den abgleich-ordner aufs iphone. rechtsklick auf titel, album oder künstler:in → „aufs iphone“ legt eine kopie in den ordner, kessler auf dem iphone holt sie ab und räumt danach auf. geht auch unterwegs; bis dahin liegt die musik ein zweites mal in der cloud. braucht den abgleich oben."), palette);
+    explanation(ui, tr!("wlan (beta): schickt musik direkt aufs iphone, wenn beide im selben wlan sind — ohne umweg über die cloud. rechtsklick → „aufs iphone“, dann kessler auf dem iphone öffnen (dort menü → musik → im wlan an). laden darf nur ein eigenes iphone: es bekommt einmal einen schlüssel, über den abgleich-ordner oder durch koppeln (eine zahl vergleichen). die verbindung ist verschlüsselt. kessler wartet nur, solange titel bereitliegen und kessler hier offen ist; ein klick auf „wartet“ bricht ab. beim ersten mal fragt macos, ob kessler verbindungen annehmen darf."), palette);
+}
+
+/// Over the home network: why it cannot go, what waits, the pairing window,
+/// the phones paired, and this machine's identity.
+fn wlan_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    let phones = app.phone.wlan.phones();
+    if let Some(e) = app.phone.no_identity.clone() {
+        row(ui, tr!("identität"), &e, false, palette);
+    } else if phones.is_empty() {
+        let said = match &app.phone.paired {
+            super::app::phone_wlan::Pairing::NoFolder => tr!("ordner oder kopplung nötig").to_string(),
+            paired => super::app::phone::pairing_said(paired),
+        };
+        if !said.is_empty() {
+            row(ui, tr!("wlan"), &said, false, palette);
+        }
+    }
+    let waiting = app.phone.wlan.waiting();
+    if waiting > 0 {
+        let said = tr!("{} titel", text::count(waiting as u64));
+        if row(ui, tr!("wartet"), &said, true, palette).clicked() {
+            app.phone.wlan.clear();
+        }
+    }
+    pairing_rows(app, ui, palette);
+    if !phones.is_empty() {
+        row(ui, tr!("gekoppelte iphones"), "", false, palette);
+        set_in(ui, |ui| {
+            for phone in &phones {
+                let label = format!("{} · {}", phone.name, tr!("seit {}", phone.since_shown()));
+                if row(ui, &label, tr!("entkoppeln"), true, palette).clicked() {
+                    app.phone.wlan.unpair(&phone.secret);
+                }
+            }
+        });
+    }
+    if let Some(short) = app.phone.wlan.identity().map(|i| i.short()) {
+        row(ui, tr!("dieser mac"), &short, false, palette);
+        let said = if app.phone.renewing { tr!("sicher? noch einmal klicken") } else { "" };
+        if row(ui, tr!("neue identität"), said, true, palette).clicked() {
+            if app.phone.renewing {
+                app.renew_identity();
+            } else {
+                app.phone.renewing = true;
             }
         }
     }
-    explanation(ui, tr!("ordner: rechtsklick auf titel, album oder künstler:in → „aufs iphone“ kopiert die titel in den abgleich-ordner unter „zum iphone“. kessler auf dem iphone holt sie beim nächsten abgleich in seine eigene mediathek und löscht sie dort wieder. geht auch unterwegs, braucht aber kurz platz in der cloud des ordners, und die titel liegen dort ein zweites mal, bis das iphone sie hat. braucht einen ordner für den abgleich."), palette);
-    explanation(ui, tr!("wlan (beta): „aufs iphone“ stellt die titel bereit, ohne sie zu kopieren — gut, wenn die musik hier nicht im abgleich-ordner liegt. ist kessler auf dem iphone im selben wlan offen (dort menü → musik → im wlan an), holt es sie direkt von hier in seine eigene mediathek. solange titel warten, bietet kessler sie im heimnetz an (bonjour) — jedes gerät dort könnte sie laden, sonst niemand; danach ist der dienst wieder aus. beim ersten mal fragt macos, ob kessler verbindungen annehmen darf. ein klick auf „wartet“ nimmt alles zurück. die titel warten nur, solange kessler hier offen ist."), palette);
+}
+
+/// The pairing window: closed, the row that opens it, and how the last one
+/// ended; open, what to do on the phone, the time left, and the numbers to
+/// pick from once a phone has said its part.
+fn pairing_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    use super::app::phone_wlan::pair::{spaced, Closed, Stage};
+    let shown = app.phone.wlan.window();
+    let Some(shown) = shown.filter(|w| w.closed != Some(Closed::ByHand)) else {
+        if row(ui, tr!("iphone koppeln…"), "", true, palette).clicked() {
+            app.open_pairing();
+        }
+        return;
+    };
+    if shown.closed.is_some() {
+        let said = match (&shown.closed, &shown.stage) {
+            (_, Stage::Paired { name }) => tr!("„{}“ ist gekoppelt", name),
+            (Some(Closed::Tries), _) => tr!("fenster zu: drei versuche").to_string(),
+            _ => tr!("fenster zu: zeit um").to_string(),
+        };
+        words(ui, &said, palette);
+        if row(ui, tr!("iphone koppeln…"), "", true, palette).clicked() {
+            app.open_pairing();
+        }
+        return;
+    }
+    let seconds = shown.left.as_secs();
+    let left = tr!("noch {}", format!("{}:{:02}", seconds / 60, seconds % 60));
+    row(ui, tr!("iphone koppeln"), &left, false, palette);
+    set_in(ui, |ui| {
+        explanation(ui, tr!("auf dem iphone: menü → musik → im wlan → mit einem mac koppeln"), palette);
+        if let Some(short) = app.phone.wlan.identity().map(|i| i.short()) {
+            row(ui, tr!("dieser mac"), &short, false, palette);
+        }
+        if shown.other {
+            words(ui, tr!("vorsicht: noch ein gerät wollte koppeln"), palette);
+        }
+        match &shown.stage {
+            Stage::Open => {}
+            Stage::Choosing { name, numbers } => {
+                words(ui, &tr!("welche zahl zeigt „{}“?", name), palette);
+                for number in numbers {
+                    if row(ui, &spaced(*number), "", true, palette).clicked() {
+                        app.phone.wlan.pick(Some(*number));
+                    }
+                }
+                if row(ui, tr!("keine passt"), "", true, palette).clicked() {
+                    app.phone.wlan.pick(None);
+                }
+            }
+            Stage::Wrong => words(ui, tr!("andere zahl — abgebrochen"), palette),
+            Stage::Accepted { .. } => words(ui, tr!("angenommen — jetzt am iphone koppeln"), palette),
+            Stage::PhoneStopped => words(ui, tr!("am iphone abgebrochen"), palette),
+            Stage::Broken => words(ui, tr!("kopplung abgebrochen"), palette),
+            Stage::Paired { name } => words(ui, &tr!("„{}“ ist gekoppelt", name), palette),
+        }
+        if row(ui, tr!("abbrechen"), "", true, palette).clicked() {
+            app.phone.wlan.close_window();
+            app.phone.wlan.dismiss_window();
+        }
+    });
+}
+
+/// A line of what is going on, wrapped, in the ink: the pairing's steps,
+/// which may name a phone at length.
+fn words(ui: &mut Ui, said: &str, palette: &Palette) {
+    let width = ui.available_width();
+    let g = text::prose(ui, said, Role::Content, palette.ink, width);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, g.size().y.max(row_height())), egui::Sense::hover());
+    let top = rect.top() + (rect.height() - g.size().y) / 2.0;
+    ui.painter().galley(egui::pos2(rect.left(), top), g, palette.ink);
 }
 
 /// What follows in the same tab.
@@ -1536,7 +1660,7 @@ fn after_phone(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(RESET_WINDOW_SECS));
         }
     }
-    explanation(ui, tr!("setzt darstellung, spalten, bilder, schrift und die übrigen einstellungen des menüs zurück. musikordner, last.fm, ipod und die funktionen oben bleiben."), palette);
+    explanation(ui, tr!("stellt das aussehen und die übrigen einstellungen dieses menüs wieder auf anfang. musikordner, last.fm, ipod und die funktionen oben bleiben, wie sie sind."), palette);
 }
 
 /// How long the second click of „einstellungen zurücksetzen" may take.
@@ -1687,6 +1811,7 @@ const SECTIONS: &[Section] = &[
     podcasts_section,
     about_section,
     foot_section,
+    phone_section,
 ];
 
 /// The section „über" holds.
@@ -1717,13 +1842,16 @@ const PODCASTS: usize = 17;
 /// header's.
 const FOOT: usize = 19;
 
+/// „aufs iphone", under the music.
+const PHONE: usize = 20;
+
 /// Whether a section has anything to say right now.
 fn shown(at: usize) -> bool {
     match at {
         IPOD => IPOD_ON.load(std::sync::atomic::Ordering::Relaxed),
         RADIO => RADIO_ON.load(std::sync::atomic::Ordering::Relaxed),
         PODCASTS => PODCASTS_ON.load(std::sync::atomic::Ordering::Relaxed),
-        ARTISTS | ALBUMS | TRACKS => MUSIC_ON.load(std::sync::atomic::Ordering::Relaxed),
+        ARTISTS | ALBUMS | TRACKS | PHONE => MUSIC_ON.load(std::sync::atomic::Ordering::Relaxed),
         MENUBAR => crate::media::tray_available() || crate::media::touchbar_available(),
         _ => true,
     }
@@ -1735,7 +1863,7 @@ fn shown(at: usize) -> bool {
 /// gone with them.
 pub(in crate::gui) const TABS: &[(&str, &[usize])] = &[
     ("allgemein", &[GENERAL, LASTFM, 6, 5]),
-    ("musik", &[0, 1, ARTISTS, ALBUMS, TRACKS]),
+    ("musik", &[0, 1, PHONE, ARTISTS, ALBUMS, TRACKS]),
     ("darstellung", &[2, 3, FOOT, 4, MENUBAR]),
     ("seitenspalten", &[SIDES]),
     ("wiedergabe", &[11]),
@@ -2322,6 +2450,11 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.config.ui.font_hinting = all[at].name().to_string();
         let typeface = app.config.ui.typeface.clone();
         app.set_typeface(ui.ctx(), &typeface);
+        app.save_config();
+    }
+    let comma = app.config.ui.fact_comma;
+    if row(ui, tr!("trenner"), if comma { "2018, jazz" } else { "2018 · jazz" }, true, palette).clicked() {
+        app.config.ui.fact_comma = !comma;
         app.save_config();
     }
     let system = app.config.ui.system_fonts;
@@ -4177,7 +4310,7 @@ fn example_picture_row(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         Some((_, texture)) => texture,
         None => {
             let image = if dithered {
-                super::covers::screened(example_picture(), grain, look, negative)
+                super::covers::screened(example_picture(), grain, (side * ppp).round() as u32, look, negative)
             } else {
                 let picture = example_picture().to_rgb8();
                 egui::ColorImage::from_rgb([picture.width() as usize, picture.height() as usize], picture.as_raw())
@@ -4190,8 +4323,8 @@ fn example_picture_row(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     };
     if dithered {
         super::covers::halftone_ground(ui, rect, palette);
-        let under = palette.tones_under(palette.ink, look.tones);
-        super::covers::paint_screened(ui, rect, super::theme::MARKER_RADIUS, texture.id(), &under, palette.ink);
+        let under = palette.tones_under(palette.dots(), look.tones);
+        super::covers::paint_screened(ui, rect, super::theme::MARKER_RADIUS, texture.id(), &under, palette.dots());
     } else {
         super::covers::paint_screened(ui, rect, super::theme::MARKER_RADIUS, texture.id(), &[], egui::Color32::WHITE);
     }
@@ -4271,12 +4404,25 @@ fn theme_list(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     const APART: f32 = 24.0;
     let top = ui.cursor().min;
     let width = ui.available_width();
-    let half = ((width - APART) / 2.0).max(1.0);
+    let need = |range: std::ops::Range<usize>| {
+        groups[range]
+            .iter()
+            .flat_map(|(_, schemes)| schemes.iter())
+            .map(|t| text::line(ui, crate::lang::t(t.family()), Role::ContentBold, palette.ink).size().x)
+            .fold(0.0_f32, f32::max)
+            + INDENT
+            + SWATCHES_WIDE
+    };
+    let room = (width - APART).max(2.0);
+    let (left_needs, right_needs) = (need(0..split), need(split..groups.len()));
+    let slack = room - left_needs - right_needs;
+    let left = if slack >= 0.0 { left_needs + slack / 2.0 } else { left_needs.min(room) };
+    let widths = [left, room - left];
     let mut bottom = top.y;
-    for (column, range) in [(0.0, 0..split), (1.0, split..groups.len())] {
+    for (column, range) in [(0, 0..split), (1, split..groups.len())] {
         let room = Rect::from_min_size(
-            egui::pos2(top.x + column * (half + APART), top.y),
-            Vec2::new(half, f32::INFINITY),
+            egui::pos2(top.x + if column == 0 { 0.0 } else { widths[0] + APART }, top.y),
+            Vec2::new(widths[column], f32::INFINITY),
         );
         let mut col = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(*ui.layout()));
         for (n, (caption, schemes)) in groups[range].iter().enumerate() {
@@ -4286,7 +4432,9 @@ fn theme_list(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
             set_in(&mut col, |ui| heading(ui, crate::lang::t(caption), palette));
             for &theme in schemes.iter() {
                 let on = theme.family() == current.family();
-                if choice(&mut col, crate::lang::t(theme.family()), "", on, palette).clicked() {
+                let response = choice_beside(&mut col, crate::lang::t(theme.family()), on, SWATCHES_WIDE, palette);
+                swatches(&col, response.rect, theme.side(palette.is_dark()).palette());
+                if response.clicked() {
                     chosen = Some(theme);
                 }
             }
@@ -4298,6 +4446,27 @@ fn theme_list(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     if let Some(theme) = chosen {
         let ctx = ui.ctx().clone();
         app.apply_theme(&ctx, theme, app.brightness);
+    }
+}
+
+/// The dot's width and the air between two, at the content size.
+const DOT: f32 = 6.0;
+const DOTS_APART: f32 = 3.5;
+/// What the three dots take at a row's end, with the air before them.
+const SWATCHES_WIDE: f32 = 3.0 * DOT + 2.0 * DOTS_APART + 10.0;
+
+/// A scheme's own colours as three small dots at the end of its row — what
+/// plays, its heads, its words, in the half the window shows — so a scheme
+/// can be told before it is tried. Dots, not a strip: a line or a box would
+/// be the one frame in the menu.
+fn swatches(ui: &Ui, rect: Rect, scheme: Palette) {
+    let x = text::line(ui, "x", Role::Content, scheme.ink);
+    let written_on = text::row_line(ui, row_height(), Role::Content);
+    let y = text::on_line(&x, rect.top(), written_on) + x.mesh_bounds.center().y;
+    let colours = [scheme.accent, scheme.heading(), scheme.ink];
+    for (i, colour) in colours.into_iter().rev().enumerate() {
+        let centre = egui::pos2(rect.right() - DOT / 2.0 - i as f32 * (DOT + DOTS_APART), y);
+        ui.painter().circle_filled(centre, DOT / 2.0, colour);
     }
 }
 
@@ -4427,10 +4596,11 @@ const FACE_LICENSES: [(&str, &str, &str); 3] = [
 /// keyboard's screen, built in, and the libraries — four hundred and more
 /// crates, all under free licences, the two worth naming apart from the
 /// rest because theirs differ.
-const OTHER_LICENSES: [(&str, &str); 5] = [
+const OTHER_LICENSES: [(&str, &str); 6] = [
     ("zeichnung", "cc by-nc-nd 4.0, felix h-w"),
     ("egui-schriften", "ubuntu font licence, ofl, mit"),
     ("symphonia", "mpl-2.0"),
+    ("symphonia-opus", "mpl-2.0"),
     ("sqlite", "gemeinfrei"),
     ("rust-bibliotheken", "mit, apache-2.0, bsd, zlib"),
 ];

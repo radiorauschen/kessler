@@ -139,7 +139,7 @@ impl CoverCache {
     /// Draw them this way from now on, throwing away what was built the other
     /// way.
     fn dress(&mut self, dithered: bool, grain: u32, method: Look, negative: bool, fit: u32) {
-        let refit = !dithered && self.fit != fit;
+        let refit = (!dithered || method.screen == dither::Screen::Halftone) && self.fit != fit;
         self.fit = fit;
         if self.dithered != dithered
             || self.grain != grain
@@ -164,7 +164,7 @@ impl CoverCache {
 
     /// Let go of the least recently loaded covers that are not on screen.
     fn trim(&mut self) {
-        let side = if self.dithered { self.grain } else { self.fit };
+        let side = if self.dithered && self.method.screen != dither::Screen::Halftone { self.grain } else { self.fit };
         let each = (side.max(1) as usize).pow(2) * 4;
         let budget = (TEXTURE_BYTES / each).clamp(TEXTURES_AT_LEAST, TEXTURES_AT_MOST);
         while self.slots.len() > budget {
@@ -324,7 +324,7 @@ fn load(
             decoded.as_raw(),
         ));
     }
-    Some(screened(&decoded, grain, method, negative))
+    Some(screened(&decoded, grain, fit.unwrap_or(grain), method, negative))
 }
 
 /// A cover as a pattern of dots and nothing else.
@@ -338,13 +338,26 @@ fn load(
 /// any colour, and a scheme on the same side of light and dark costs nothing.
 /// `negative` screens it from the negative, for a scheme whose ink is darker
 /// than its ground — see [`Palette::screens_negative`].
+///
+/// `pixels` is how many screen pixels across it is drawn: the halftone's
+/// round dots are worked out at those, not one decision a dot.
 pub(super) fn screened(
     source: &image::DynamicImage,
     grain: u32,
+    pixels: u32,
     method: Look,
     negative: bool,
 ) -> egui::ColorImage {
     let grain = grain.max(8);
+    if method.screen == dither::Screen::Halftone {
+        let side = pixels.clamp(grain, GRAIN_PIXELS_MOST);
+        let mut grey = sized(&source.to_luma8(), side);
+        if negative {
+            image::imageops::invert(&mut grey);
+        }
+        let levels = dither::halftone_levels(grey.as_raw(), side, side, method.tones, dither::halftone_period(side, grain));
+        return layered(&levels, side as usize, side as usize, method.tones);
+    }
     let mut grey = sized(&source.to_luma8(), grain);
     if negative {
         image::imageops::invert(&mut grey);
@@ -380,9 +393,38 @@ pub(super) fn screened(
     }
 }
 
-/// [`screened`], for a picture that is not square: `width` × `height` dots.
-pub(super) fn screened_wide(source: &image::DynamicImage, width: u32, height: u32, method: Look, negative: bool) -> egui::ColorImage {
+/// The most pixels across a halftone is worked out at.
+const GRAIN_PIXELS_MOST: u32 = 1600;
+
+/// Levels in `tones` tones as a texture: a mask for each tone past the
+/// ground, side by side, the first every dot of any tone, each next only the
+/// darker ones — see [`paint_screened`]. In two tones the one mask.
+fn layered(levels: &[u8], w: usize, h: usize, tones: u8) -> egui::ColorImage {
+    let layers = usize::from(tones.max(2)) - 1;
+    let mut pixels = vec![Color32::TRANSPARENT; w * h * layers];
+    for (i, level) in levels.iter().enumerate() {
+        let (x, y) = (i % w, i / w);
+        for layer in 0..usize::from(*level).min(layers) {
+            pixels[y * w * layers + layer * w + x] = Color32::WHITE;
+        }
+    }
+    egui::ColorImage { size: [w * layers, h], pixels, source_size: egui::vec2((w * layers) as f32, h as f32) }
+}
+
+/// [`screened`], for a picture that is not square: `width` × `height` dots,
+/// drawn `pixels` screen pixels across.
+pub(super) fn screened_wide(source: &image::DynamicImage, width: u32, height: u32, pixels: u32, method: Look, negative: bool) -> egui::ColorImage {
     let (width, height) = (width.max(8), height.max(8));
+    if method.screen == dither::Screen::Halftone {
+        let w = pixels.clamp(width, GRAIN_PIXELS_MOST);
+        let h = ((w as u64 * height as u64) / width as u64).max(1) as u32;
+        let mut grey = image::imageops::resize(&source.to_luma8(), w, h, image::imageops::FilterType::Triangle);
+        if negative {
+            image::imageops::invert(&mut grey);
+        }
+        let levels = dither::halftone_levels(grey.as_raw(), w, h, method.tones, dither::halftone_period(w, width));
+        return layered(&levels, w as usize, h as usize, method.tones);
+    }
     let mut grey = image::imageops::resize(&source.to_luma8(), width, height, image::imageops::FilterType::Triangle);
     if negative {
         image::imageops::invert(&mut grey);
@@ -554,7 +596,7 @@ pub fn heading_cover(
             let tint = match (cache.dithered, heard) {
                 (false, _) => Color32::WHITE,
                 (true, true) => palette.lit_dots(),
-                (true, false) => palette.ink,
+                (true, false) => palette.dots(),
             };
             if cache.dithered {
                 halftone_ground(ui, rect, palette);
@@ -664,7 +706,7 @@ mod tests {
     fn a_light_cover_stays_light_on_a_light_ground() {
         let light = image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(64, 64, image::Luma([220])));
         let share = |negative: bool| {
-            let dots = screened(&light, 64, Look::default(), negative);
+            let dots = screened(&light, 64, 64, Look::default(), negative);
             dots.pixels.iter().filter(|p| **p == Color32::WHITE).count() as f32 / dots.pixels.len() as f32
         };
         assert!(share(false) > 0.75, "on a dark ground: {}", share(false));

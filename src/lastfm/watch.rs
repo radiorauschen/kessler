@@ -145,6 +145,14 @@ impl Watch {
     /// private: a scrobble goes out four minutes into a track and says so for
     /// twelve seconds, which is a report nobody was looking at the moment it
     /// appeared. This is the same knowledge as a standing line instead.
+    /// How long the track being played has been heard, and, once it
+    /// counted, how long since: for a window that says each only briefly.
+    pub fn heard(&self) -> Option<(f64, Option<f64>)> {
+        let playing = self.playing.as_ref()?;
+        let since = playing.scrobbled.then(|| (playing.listened - wanted(&playing.track)).max(0.0));
+        Some((playing.listened, since))
+    }
+
     pub fn standing(&self) -> Option<Standing> {
         let playing = self.playing.as_ref()?;
         if playing.scrobbled {
@@ -264,6 +272,7 @@ mod tests {
 
         play_on(&mut watch, &song, 101..=160);
         assert_eq!(watch.standing(), Some(Standing::Counted));
+        assert_eq!(watch.heard(), Some((160.0, Some(10.0))));
     }
 
     /// A track that can never count says so rather than counting down forever.

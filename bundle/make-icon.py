@@ -107,8 +107,9 @@ def outline(face, corner, steps: int = 48) -> str:
     pts += quarter(right - reach, bottom - reach, +1, +1)[::-1]
     return "M " + " L ".join(f"{x:.2f},{y:.2f}" for x, y in pts) + " Z"
 
-def letter(face) -> str:
-    """The k, as an SVG path, its ink in the middle of the tile's face."""
+def letter(face, share: float) -> str:
+    """The k, as an SVG path, `share` of the canvas tall, its ink in the
+    middle of the tile's face."""
     font = TTFont(FACE)
     if "fvar" in font:
         font = instancer.instantiateVariableFont(font, AT)
@@ -117,7 +118,7 @@ def letter(face) -> str:
     bounds = BoundsPen(glyphs)
     glyphs[name].draw(bounds)
     x0, y0, x1, y1 = bounds.bounds
-    scale = LETTER * CANVAS / (y1 - y0)
+    scale = share * CANVAS / (y1 - y0)
     weight = StatisticsPen(glyphs)
     glyphs[name].draw(weight)
     across = (x0 + x1) / 2 + (weight.meanX - (x0 + x1) / 2) * BY_WEIGHT
@@ -145,7 +146,8 @@ def svg(shape: str = "mac", with_tile: bool = True) -> str:
             moved = (face[0], face[1] + lip - face[3], face[2], lip)
             tile += f'<path d="{outline(moved, corner)}" fill="{hexa(LIP)}"/>\n'
         tile += f'<path d="{outline(face, corner)}" fill="{hexa(GROUND)}"/>\n'
-    figure = f'<path d="{letter(face)}" fill="{hexa(INK)}"/>'
+    share = LETTER * (face[3] - face[1]) if with_tile else LETTER
+    figure = f'<path d="{letter(face, share)}" fill="{hexa(INK)}"/>'
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS}" height="{CANVAS}" '
         f'viewBox="0 0 {CANVAS} {CANVAS}">\n{tile}{figure}\n</svg>\n'

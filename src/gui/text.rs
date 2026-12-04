@@ -9,6 +9,24 @@ use eframe::egui::{self, text::LayoutJob, Color32, Galley, TextFormat};
 
 use super::theme::{lower, styled, Role};
 
+/// Whether facts on one line are parted by a comma this frame rather than
+/// the middle dot — see `UiConfig::fact_comma`. Set once a frame from the
+/// config, read wherever facts are joined, which knows nothing of it.
+static FACT_COMMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_fact_comma(on: bool) {
+    FACT_COMMA.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What stands between facts on one line, with its spaces: „ · " or „, ".
+pub fn dot() -> &'static str {
+    if FACT_COMMA.load(std::sync::atomic::Ordering::Relaxed) {
+        ", "
+    } else {
+        " · "
+    }
+}
+
 /// Lay out one line: lowercased, in its role's face, tracked if it is a label.
 pub fn line(ui: &egui::Ui, text: &str, role: Role, color: Color32) -> Arc<Galley> {
     line_tracked(ui, text, role, color, 0.0)
@@ -174,10 +192,10 @@ impl Figured {
         Figured { runs, width: x }
     }
 
-    /// Paint it with the words' box at `at`.
+    /// Paint it with the words' box at `at`, all of it in `color`.
     pub fn paint(&self, painter: &egui::Painter, at: egui::Pos2, color: Color32) {
         for (g, x, lift) in &self.runs {
-            painter.galley(egui::pos2(at.x + x, at.y + lift), g.clone(), color);
+            painter.galley_with_override_text_color(egui::pos2(at.x + x, at.y + lift), g.clone(), color);
         }
     }
 }

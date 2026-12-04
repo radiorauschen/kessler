@@ -173,7 +173,7 @@ pub(super) fn artist_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                         }
                         if !tie.also.is_empty() {
                             if !aside.is_empty() {
-                                aside.push_str(" · ");
+                                aside.push_str(crate::gui::text::dot());
                             }
                             aside.push_str(&tr!("auch in {}", tie.also.join(", ")));
                         }
@@ -478,7 +478,7 @@ fn sources(info: &crate::library::artistinfo::ArtistInfo, picture: bool, full: b
             let mut said = format!("{}: {}", tr!("bild"), credit.from);
             for part in [&credit.author, &credit.license] {
                 if !part.is_empty() {
-                    said.push_str(" · ");
+                    said.push_str(crate::gui::text::dot());
                     said.push_str(part);
                 }
             }
@@ -515,6 +515,7 @@ pub(super) fn artist_picture(app: &mut GuiApp, ui: &Ui, rect: Rect, palette: &Pa
         ui.ctx().pixels_per_point(),
         app.config.ui.picture_fineness(),
     );
+    let pixels = (rect.width() * ui.ctx().pixels_per_point()).round() as u32;
     let stamp = app.artist.stamp;
     let negative = palette.screens_negative();
     let method = crate::gui::dither::Look::of(&app.config.ui);
@@ -540,7 +541,7 @@ pub(super) fn artist_picture(app: &mut GuiApp, ui: &Ui, rect: Rect, palette: &Pa
         if let Some(decoded) = super::radio_col::decoded_picture(ui.ctx(), &path) {
             let image = if dithered {
                 let id = egui::Id::unique(("artist-picture", key, grain, format!("{stamp:?}")));
-                super::radio_col::screened_later(ui.ctx(), id, move || crate::gui::covers::screened(&decoded, grain, method, negative))
+                super::radio_col::screened_later(ui.ctx(), id, move || crate::gui::covers::screened(&decoded, grain, pixels, method, negative))
             } else {
                 let rgba = decoded.to_rgba8();
                 Some(egui::ColorImage::from_rgba_unmultiplied(
@@ -556,7 +557,7 @@ pub(super) fn artist_picture(app: &mut GuiApp, ui: &Ui, rect: Rect, palette: &Pa
     }
     match &app.artist.picture {
         Some((_, _, _, handle)) => {
-            let tint = if dithered { palette.ink } else { Color32::WHITE };
+            let tint = if dithered { palette.dots() } else { Color32::WHITE };
             if dithered {
                 crate::gui::covers::halftone_ground(ui, rect, palette);
             }

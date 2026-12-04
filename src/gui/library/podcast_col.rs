@@ -316,7 +316,7 @@ pub(super) fn podcast_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
 /// someone else, and how often it comes — in the facts' colour.
 fn facts_of(feed: &crate::podcast::Feed) -> String {
     let rhythm = crate::podcast::feed::rhythm(&feed.episodes, chrono::Local::now().date_naive());
-    feed.publisher().into_iter().chain(rhythm).collect::<Vec<_>>().join(" · ")
+    feed.publisher().into_iter().chain(rhythm).collect::<Vec<_>>().join(crate::gui::text::dot())
 }
 
 /// A podcast's page: its picture, its name, who makes it, how often it comes,
@@ -768,13 +768,15 @@ fn show_row(
 fn episodes_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, asked: &mut Option<Asked>) {
     let panel = &app.podcasts;
     let chosen = panel.chosen.clone();
+    let list_title = |list: &str| tr!("folgen ({})", list);
     let title = match &chosen {
-        Some(show) => show.title.as_str(),
-        None if panel.only_fetched => tr!("heruntergeladen"),
-        None if panel.only_starred => tr!("gemerkt|folge"),
-        None if panel.only_open => tr!("offen"),
-        None => tr!("neueste"),
+        Some(show) => show.title.clone(),
+        None if panel.only_fetched => list_title(tr!("heruntergeladen")),
+        None if panel.only_starred => list_title(tr!("gemerkt|folge")),
+        None if panel.only_open => list_title(tr!("offen")),
+        None => list_title(tr!("neueste")),
     };
+    let title = title.as_str();
     let follow = chosen.as_ref().map(|s| if panel.kept.follows(&s.feed) { tr!("nicht mehr folgen") } else { tr!("folgen") });
     let show_archived = app.config.ui.podcast_show_archived;
     let archived_word = if show_archived { tr!("archivierte ausblenden") } else { tr!("archivierte einblenden") };
@@ -879,7 +881,7 @@ fn episodes_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wid
             };
             let new = panel.is_new(episode);
             let offer = if panel.kept.is_archived(&episode.id) { tr!("zurückholen") } else { tr!("archivieren") };
-            let (row, archive) = episode_row(app, ui, egui::Id::unique(("podcast-episode", i)), width, &episode.title, chosen.is_none().then_some(show.title.as_str()), &facts.join(" · "), &heard_so_far, panel.kept.is_starred(&episode.id), show, &crate::podcast::artwork_path(show), new, !coming && crate::podcast::is_fetched(&episode.url), offer, state, m, palette);
+            let (row, archive) = episode_row(app, ui, egui::Id::unique(("podcast-episode", i)), width, &episode.title, chosen.is_none().then_some(show.title.as_str()), &facts.join(crate::gui::text::dot()), &heard_so_far, panel.kept.is_starred(&episode.id), show, &crate::podcast::artwork_path(show), new, !coming && crate::podcast::is_fetched(&episode.url), offer, state, m, palette);
             note_cursor_row(ui, "episode", row.rect, looked.as_deref() == Some(episode.id.as_str()));
             if panel.focus != 3 && panel.follow.borrow().as_deref() == Some(episode.id.as_str()) {
                 row.scroll_to_me(Some(egui::Align::Center));
@@ -1092,7 +1094,7 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
             let n = panel.picked.len();
             paragraph(ui, width, &tr!("{} folgen", n), Role::ContentBold, palette.ink, m);
             let shows: std::collections::BTreeSet<&str> = panel.picked.iter().map(|(_, s)| s.title.as_str()).collect();
-            say(ui, width, &shows.into_iter().collect::<Vec<_>>().join(" · "), Role::Label, palette.mid, m);
+            say(ui, width, &shows.into_iter().collect::<Vec<_>>().join(crate::gui::text::dot()), Role::Label, palette.mid, m);
             ui.add_space(BLOCK_AIR);
             let all_archived = panel.picked.iter().all(|(e, _)| panel.kept.is_archived(&e.id));
             if device_action(ui, width, tr!("in die warteschlange"), m, palette) {
@@ -1153,7 +1155,7 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
                 facts.push(tr!("bleibt").to_string());
             }
         }
-        if name_and_facts(ui, width, &show.title, &facts.join(" · "), m, palette) {
+        if name_and_facts(ui, width, &show.title, &facts.join(crate::gui::text::dot()), m, palette) {
             *asked = Some(Asked::Choose(Some(show.clone())));
         }
         ui.add_space(BLOCK_AIR * 2.0);
@@ -1165,7 +1167,7 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
         } else if app.playing_this_episode(&episode.id) {
             let (word, _) = super::controls::play_word(app.player.state());
             hearing.push(Entry::Action(word.to_string(), Box::new(Asked::TogglePause)));
-            hearing.push(Entry::Action(app.sleep_said(), Box::new(Asked::Sleep)));
+            hearing.push(Entry::Noted(tr!("einschlafen").to_string(), app.sleep_note(), Box::new(Asked::Sleep)));
         } else {
             let left = panel.kept.left(&episode.id).filter(|l| !l.done && l.at > 0.0);
             let play = match left {
@@ -1181,9 +1183,8 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
             let mut file: Vec<Entry> = Vec::new();
             if crate::podcast::is_fetched(&episode.url) {
                 file.push(Entry::Action(tr!("datei löschen").to_string(), Box::new(Asked::Forget(episode.clone()))));
-            } else if let Some(said) = app.keeping_said(&episode.id) {
-                file.push(Entry::Said(said));
-                file.push(Entry::Action(tr!("herunterladen abbrechen").to_string(), Box::new(Asked::Forget(episode.clone()))));
+            } else if let Some(note) = app.keeping_note(&episode.id) {
+                file.push(Entry::Noted(tr!("abbrechen").to_string(), note, Box::new(Asked::Forget(episode.clone()))));
             } else {
                 file.push(Entry::Action(tr!("herunterladen").to_string(), Box::new(Asked::FetchToKeep(vec![(episode.clone(), show.clone())]))));
             }
@@ -1500,7 +1501,7 @@ fn episode_row(
         let g = text::line(ui, word, Role::Label, palette.accent);
         let wide = g.size().x;
         ui.painter().galley(egui::pos2(x, y), g, palette.accent);
-        let dot = text::line(ui, " · ", Role::Label, facts_colour);
+        let dot = text::line(ui, crate::gui::text::dot(), Role::Label, facts_colour);
         let dot_wide = dot.size().x;
         ui.painter().galley(egui::pos2(x + wide, y), dot, facts_colour);
         x += wide + dot_wide;
@@ -1512,7 +1513,7 @@ fn episode_row(
         let word = text::line(ui, tr!("heruntergeladen"), Role::Label, palette.accent);
         ui.painter().galley(egui::pos2(x, y), word, palette.accent);
         let dot_x = x + text::line(ui, tr!("heruntergeladen"), Role::Label, palette.accent).size().x;
-        let dot = text::line(ui, " · ", Role::Label, facts_colour);
+        let dot = text::line(ui, crate::gui::text::dot(), Role::Label, facts_colour);
         ui.painter().galley(egui::pos2(dot_x, y), dot, facts_colour);
         x += wide;
     }
@@ -1554,6 +1555,8 @@ fn local_day(episode: &Episode) -> Option<chrono::NaiveDate> {
 /// something stands.
 enum Entry {
     Action(String, Box<Asked>),
+    /// An action with a note after it, small: how long, how far.
+    Noted(String, String, Box<Asked>),
     Said(String),
 }
 
@@ -1566,6 +1569,10 @@ fn action_groups(ui: &mut Ui, width: f32, groups: Vec<(&str, Vec<Entry>)>, m: Me
         .map(|(head, entries)| {
             let words = entries.iter().map(|entry| match entry {
                 Entry::Action(word, _) => text::line(ui, word, Role::Content, palette.mid).size().x,
+                Entry::Noted(word, note, _) => {
+                    let note = if note.is_empty() { 0.0 } else { text::line(ui, note, Role::Label, palette.faint).size().x + super::rows::MARK_GAP };
+                    text::line(ui, word, Role::Content, palette.mid).size().x + note
+                }
                 Entry::Said(said) => text::line(ui, said, Role::Label, palette.mid).size().x,
             });
             words.chain([text::line(ui, head, Role::Label, palette.mid).size().x]).fold(0.0, f32::max) + 2.0 * m.marker_pad_x
@@ -1577,6 +1584,11 @@ fn action_groups(ui: &mut Ui, width: f32, groups: Vec<(&str, Vec<Entry>)>, m: Me
             match entry {
                 Entry::Action(word, does) => {
                     if device_action(ui, w, &word, m, palette) {
+                        *asked = Some(*does);
+                    }
+                }
+                Entry::Noted(word, note, does) => {
+                    if device_action_noted(ui, w, &word, &note, m, palette) {
                         *asked = Some(*does);
                     }
                 }

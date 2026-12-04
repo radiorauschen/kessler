@@ -897,7 +897,8 @@ pub(super) fn albums_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                 (false, crate::gui::ListSort::YearBack) => format!("{} ↑", tr!("jahr")),
                 _ => tr!("jahr").to_string(),
             };
-            let head = heading(ui, tr!("alben"), &trailing, Some(mark), None, m, palette);
+            let albums_head = app.albums_head();
+            let head = heading(ui, &albums_head, &trailing, Some(mark), None, m, palette);
             if head.clicked() {
                 turn = true;
             }

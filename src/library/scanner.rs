@@ -129,9 +129,22 @@ pub fn count_files(dir: &Path) -> u32 {
     WalkDir::new(dir)
         .follow_links(true)
         .into_iter()
+        .filter_entry(not_hidden)
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_file() && metadata::is_supported_audio(e.path()))
         .count() as u32
+}
+
+/// Whether a scan looks at this file or folder at all.
+///
+/// Nothing whose name starts with a dot. On a disk that is not the Mac's own
+/// (exFAT, FAT, a network share) the system writes a hidden `._name.mp3` beside
+/// every `name.mp3`, holding what the format has no room for; with an audio
+/// ending it was opened, failed, and counted, under a name Finder never shows.
+/// The same goes for `.Trashes` and other hidden folders. The folder the scan
+/// starts in is read whatever it is called.
+fn not_hidden(entry: &walkdir::DirEntry) -> bool {
+    entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
 }
 
 /// What sweeping one directory came to.
@@ -142,6 +155,9 @@ pub struct Swept {
     pub updated: u32,
     /// Music passed over for its format, counted per extension.
     pub foreign: Vec<(String, u32)>,
+    /// Every music file walked, by the path its row has — what the tidying
+    /// after the scan compares the library with (`Database::fold_unseen_under`).
+    pub seen: std::collections::HashSet<String>,
 }
 
 /// Add one directory's tally of passed-over formats to the running one.
@@ -264,9 +280,13 @@ pub fn scan_directory(
 
     info!("Scanning directory: {}", dir.display());
 
+    let dir = &crate::library::one_name_for(dir);
+    let mut seen = std::collections::HashSet::new();
+
     for entry in WalkDir::new(dir)
         .follow_links(true)
         .into_iter()
+        .filter_entry(not_hidden)
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
@@ -284,6 +304,7 @@ pub fn scan_directory(
         total += 1;
 
         let path_str = path.to_string_lossy().to_string();
+        seen.insert(path_str.clone());
         let file_modified = std::fs::metadata(path)
             .ok()
             .and_then(|m| m.modified().ok())
@@ -360,6 +381,7 @@ pub fn scan_directory(
     counted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
     Ok(Swept {
+        seen,
         files: total,
         added,
         updated,

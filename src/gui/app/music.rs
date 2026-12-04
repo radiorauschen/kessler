@@ -35,16 +35,13 @@ impl GuiApp {
             let outcome = match Database::open(&db_path) {
                 Ok(db) => {
                     let manager = LibraryManager::new(&db).with_artwork(&artwork_dir);
-                    match manager.scan_dirs(&dirs, Some(&progress_tx)) {
-                        Ok((total, added, updated)) => match manager.clean_missing_in(&dirs) {
-                            Ok(removed) => ScanOutcome {
-                                total,
-                                added,
-                                updated,
-                                removed,
-                                error: None,
-                            },
-                            Err(e) => failed(e),
+                    match manager.scan_and_tidy(&dirs, Some(&progress_tx)) {
+                        Ok((total, added, updated, removed)) => ScanOutcome {
+                            total,
+                            added,
+                            updated,
+                            removed,
+                            error: None,
                         },
                         Err(e) => failed(e),
                     }
@@ -238,6 +235,30 @@ impl GuiApp {
             dir.display(),
             text::count(removed as u64)
         );
+        self.note(log::Kind::Library, said.clone());
+        self.set_status(said);
+        Ok(())
+    }
+
+    /// Take the selected tracks whose files are gone out of the library.
+    ///
+    /// Only those: one whose file is still there stays, since the next read
+    /// would bring it straight back.
+    pub fn forget_missing_tracks(&mut self) -> Result<()> {
+        let gone: Vec<i64> = self
+            .selected_tracks()
+            .iter()
+            .filter(|t| !t.path.exists() && !crate::library::in_the_cloud(&t.path))
+            .map(|t| t.id)
+            .collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let removed = self.db.remove_tracks(&gone)?;
+        self.reload_all()?;
+        self.track_index = self.track_index.min(self.tracks.len().saturating_sub(1));
+        self.reset_track_selection();
+        let said = tr!("{} titel aus der bibliothek genommen", text::count(removed as u64));
         self.note(log::Kind::Library, said.clone());
         self.set_status(said);
         Ok(())

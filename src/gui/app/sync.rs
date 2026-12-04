@@ -213,6 +213,7 @@ impl GuiApp {
             Some((Err(Problem::Unreadable), _)) => tr!("datei nicht lesbar").to_string(),
             Some((Err(Problem::Newer), _)) => tr!("neuere version nötig").to_string(),
             Some((Err(Problem::Failed(_)), _)) => tr!("ging nicht").to_string(),
+            Some((Err(Problem::InTheCloud), _)) => tr!("wartet auf icloud").to_string(),
         }
     }
 }

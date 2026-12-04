@@ -31,6 +31,7 @@ impl Json {
         let mut reader = Reader {
             bytes: text.as_bytes(),
             at: 0,
+            depth: 0,
         };
         reader.space();
         let value = reader.value()?;
@@ -83,9 +84,16 @@ impl Json {
     }
 }
 
+/// How deep arrays and objects may nest. Each level is a call deeper; a
+/// document of nothing but opening brackets would otherwise run the stack
+/// out and end the program. No reply or file read here nests more than a
+/// handful of levels.
+const DEEPEST: usize = 64;
+
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    depth: usize,
 }
 
 impl Reader<'_> {
@@ -110,8 +118,19 @@ impl Reader<'_> {
 
     fn value(&mut self) -> Option<Json> {
         match self.peek()? {
-            b'{' => self.object(),
-            b'[' => self.array(),
+            b'{' | b'[' if self.depth >= DEEPEST => None,
+            b'{' => {
+                self.depth += 1;
+                let value = self.object();
+                self.depth -= 1;
+                value
+            }
+            b'[' => {
+                self.depth += 1;
+                let value = self.array();
+                self.depth -= 1;
+                value
+            }
             b'"' => self.string().map(Json::String),
             b't' => self.literal("true").map(|_| Json::Bool(true)),
             b'f' => self.literal("false").map(|_| Json::Bool(false)),
@@ -268,6 +287,16 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nesting_too_deep_is_refused_not_a_crash() {
+        let deep = "[".repeat(1_000_000);
+        assert_eq!(Json::parse(&deep), None);
+        let fine = format!("{}{}", "[".repeat(DEEPEST), "]".repeat(DEEPEST));
+        assert!(Json::parse(&fine).is_some());
+        let over = format!("{}{}", "[".repeat(DEEPEST + 1), "]".repeat(DEEPEST + 1));
+        assert_eq!(Json::parse(&over), None);
+    }
 
     #[test]
     fn reads_the_shape_of_a_reply() {

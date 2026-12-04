@@ -25,8 +25,8 @@ and it is written in rust with egui and sqlite.
   [rade matic](https://radematic.com) and licensed to come with kessler. you
   can pick its alternates in the menu. asap comes along too, a rounded face
   whose width and weight you can set with a slider.
-- **library.** reads mp3, aac, apple lossless (`.m4a`), flac, ogg vorbis, wav
-  and aiff from one or more folders into a local database, with tags and
+- **library.** reads mp3, aac, apple lossless (`.m4a`), flac, ogg vorbis, opus
+  (beta), wav and aiff from one or more folders into a local database, with tags and
   covers. you can edit the tags in the window (composer, grouping, bpm and
   comment too), and every write is tried on a copy first. missing covers are
   looked up online, missing years and genres on musicbrainz.

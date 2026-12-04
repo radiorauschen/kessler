@@ -18,18 +18,17 @@ use super::glyphs::Mask;
 /// How big the icon is drawn, in pixels a side.
 pub const SIDE: usize = 512;
 
-/// How tall the k stands, as a share of the canvas, measured on its ink —
-/// whatever the face — so it is as tall as the closed app's.
-///
-/// The shipped k is 0.48 of its canvas (`LETTER` in `bundle/make-icon.py`).
-/// On Linux the desktop shows that picture whole, as it shows this one, so
-/// 0.48 it is here too. On a Mac the closed app's icon is the layered one
-/// (`kessler.icon`), and macOS 26 lays that layer over the tile itself
-/// rather than over the canvas round it: its k comes out 0.48 of the
-/// *tile*, which here is [`MAC_TILE`] of 1024. So 0.48 of the tile.
-///
-/// As on the iPhone: a k set a little finer, with more of the tile round it.
-const LETTER: f32 = if cfg!(target_os = "macos") { 0.48 * MAC_TILE / 1024.0 } else { 0.48 };
+/// How tall the k stands on its ink, as a share of the tile's face — on
+/// every desktop alike, so the icon reads the same everywhere: a k set a
+/// little finer, with the tile round it, as on the iPhone. The shipped
+/// pictures (`LETTER` in `bundle/make-icon.py`) set it the same way; macOS
+/// lays the layered icon's k over its tile and comes out the same.
+const LETTER: f32 = 0.48;
+
+/// [`LETTER`] as a share of the canvas, in the tile this desktop draws.
+fn letter_share() -> f32 {
+    Shape::here().letter_share()
+}
 
 /// How wide the Mac's tile is in a canvas of 1024: Apple's grid, as the
 /// shipped icons. Measured beside the system's own apps in the Dock, light
@@ -111,6 +110,13 @@ impl Shape {
                 (face, Corner::Round(2.5 * u), face.bottom)
             }
         }
+    }
+
+    /// How tall the k stands in this shape, as a share of the canvas:
+    /// [`LETTER`] of the face's height.
+    pub fn letter_share(self) -> f32 {
+        let (face, _, _) = self.outline();
+        LETTER * (face.bottom - face.top)
     }
 
     /// Where the letter stands: in the middle of the face.
@@ -399,7 +405,7 @@ pub fn letter(ctx: &egui::Context, size: usize) -> Option<Mask> {
 /// The same letter with its ink `ink` pixels tall, for the symbol in the menu
 /// bar — the k in its box there.
 pub fn small_letter(ctx: &egui::Context, ink: usize) -> Option<Mask> {
-    letter(ctx, (ink as f32 / LETTER).round() as usize)
+    letter(ctx, (ink as f32 / letter_share()).round() as usize)
 }
 
 /// The bundled Japanese face for the icon: bold where there is one.
@@ -422,7 +428,7 @@ pub(super) const KE_WEIGHT: f32 = 700.0;
 fn sized(size: usize, draw: impl Fn(f32) -> Option<Mask>) -> Option<Mask> {
     let probe = draw(size as f32)?;
     let ink = (probe.height as f32 - 2.0).max(1.0);
-    draw(size as f32 * LETTER * size as f32 / ink)
+    draw(size as f32 * letter_share() * size as f32 / ink)
 }
 
 /// The k alone, on a square `size` pixels across, where the tile sets it:

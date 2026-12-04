@@ -915,10 +915,65 @@ fn drawn_button_mark(ui: &Ui, i: usize, centre: egui::Pos2, across: f32, ink: Co
 /// Between the clock at the foot and what the status says beside it.
 const FOOT_CLOCK_GAP: f32 = 24.0;
 
+/// Between „danach" and the track it names at the foot.
+const FOOT_NEXT_GAP: f32 = 10.0;
+
 /// The clock at the foot's right end, where `[ui] foot_clock` asks for one:
 /// „uhr", the time; „datum", the date before it — as the language writes
 /// them, faint as the library's counts at the other end. Drawn again when
 /// the minute turns, and no oftener. Where it begins, `right` for none.
+/// What the queue plays next, at the foot's right while the queue is put
+/// away: „danach" and the track, a click away from the queue itself — the
+/// column is easily missed when it is closed, and this says it is there.
+/// Nothing while the queue is open, nothing comes after, or what plays is
+/// not the library's (a station, an episode, the iPod's shelf). Returns
+/// where it begins, or `right` when it said nothing.
+fn foot_next(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, right: f32, top: f32, room: f32) -> f32 {
+    let said = (!app.queue_open() && !app.showing_ipod() && app.on_air.is_none() && !app.playing_episode())
+        .then(|| app.player.queue.current().and(app.player.queue.peek_next()))
+        .flatten()
+        .map(|next| {
+            if next.artist.is_empty() {
+                next.title.clone()
+            } else {
+                format!("{}{}{}", next.title, text::dot(), next.artist)
+            }
+        });
+    let present = said.is_some();
+    let fade_time = if present { STATUS_FADE } else { STATUS_FADE_OUT };
+    let fade = ui.ctx().animate_bool_with_time(egui::Id::unique("foot-next-fade"), present, fade_time);
+    let last = egui::Id::unique("foot-next-last");
+    if let Some(words) = &said {
+        ui.data_mut(|d| d.insert_temp(last, words.clone()));
+    }
+    let Some(words) = said.or_else(|| (fade > 0.0).then(|| ui.data(|d| d.get_temp::<String>(last))).flatten()) else {
+        return right;
+    };
+    let lead = text::line(ui, tr!("danach"), Role::Label, palette.faint);
+    let gap = FOOT_NEXT_GAP;
+    let room = (room - lead.size().x - gap).max(0.0);
+    if room < 40.0 {
+        return right;
+    }
+    let named = text::line_within(ui, &words, Role::Label, palette.mid, room);
+    let width = lead.size().x + gap + named.size().x;
+    let x = right - width;
+    let plate = control_plate(ui, egui::pos2(x, top), width);
+    let sense = if present { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(plate, egui::Id::unique("foot-next"), sense);
+    if present {
+        paint_control_hover(ui, plate, &response, palette);
+    }
+    let lead_ink = hover_ink(&response, palette.faint, palette).gamma_multiply(fade);
+    let named_ink = hover_ink(&response, palette.mid, palette).gamma_multiply(fade);
+    ui.painter().galley_with_override_text_color(egui::pos2(x, top), lead, lead_ink);
+    ui.painter().galley_with_override_text_color(egui::pos2(x + width - named.size().x, top), named, named_ink);
+    if present && response.clicked() {
+        app.toggle_queue();
+    }
+    x
+}
+
 fn foot_clock(app: &GuiApp, ui: &Ui, palette: &Palette, right: f32, top: f32) -> f32 {
     if columns_to_edge(app) {
         return right;
@@ -1496,14 +1551,16 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             let probe = text::line(ui, "x", Role::Label, palette.faint);
             let top = window.bottom() - m.margin_x - text::baseline(&probe);
             let right = window.right() - m.margin_x;
-            let fields = bars.map(|_| [(); 4].map(|_| ui.painter().add(egui::Shape::Noop)));
+            let fields = bars.map(|_| [(); 5].map(|_| ui.painter().add(egui::Shape::Noop)));
             if columns_to_edge(app) && bars.is_none() {
                 foot_ground(ui, window, top, &palette);
             }
             let clock_from = foot_clock(app, ui, &head, right, top);
-            let status_right = if clock_from < right { clock_from - FOOT_CLOCK_GAP } else { right };
+            let next_right = if clock_from < right { clock_from - FOOT_CLOCK_GAP } else { right };
+            let next_from = foot_next(app, ui, &head, next_right, top, window.width() / 3.0);
+            let status_right = if next_from < next_right { next_from - FOOT_CLOCK_GAP } else { next_right };
             let said_from = header_status(app, ui, &head, window.left() + m.margin_x, status_right, top, true, library_at_foot);
-            let said_from = if said_from < status_right { said_from } else { clock_from };
+            let said_from = if said_from < status_right { said_from } else if next_from < next_right { next_from } else { clock_from };
             let mut kessler_ends = None;
             if all_off {
                 let mut x = window.left() + m.margin_x;
@@ -1526,6 +1583,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                     ink.left_ends.map(|end| (left, end)),
                     kessler_ends.map(|end| (left, end)),
                     (said_from < status_right).then_some((said_from, status_right)),
+                    (next_from < next_right).then_some((next_from, next_right)),
                     (clock_from < right).then_some((clock_from, right)),
                 ];
                 for (field, span) in fields.into_iter().zip(spans) {

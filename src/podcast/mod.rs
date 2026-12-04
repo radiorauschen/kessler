@@ -90,6 +90,10 @@ pub struct Kept {
     /// themselves.
     #[serde(default)]
     pub starred: Vec<Fetched>,
+    /// Whether what was heard before heard came to mean archived too has
+    /// been archived with it — once, so an episode taken back stays back.
+    #[serde(default)]
+    pub heard_archived: bool,
 }
 
 /// An episode fetched into the cache: enough of it to list and play it
@@ -177,6 +181,13 @@ impl Kept {
         match toml::from_str::<Kept>(&text) {
             Ok(mut kept) => {
                 kept.once_each();
+                if !kept.heard_archived {
+                    let heard: Vec<String> = kept.left.iter().filter(|l| l.done).map(|l| l.id.clone()).collect();
+                    for id in heard {
+                        kept.put_away(&id);
+                    }
+                    kept.heard_archived = true;
+                }
                 held::read(&path, &kept);
                 kept
             }
@@ -314,9 +325,22 @@ impl Kept {
         }
     }
 
-    /// Episode `id` not heard after all: where it was left let go of.
+    /// Episode `id` not heard after all: where it was left let go of, and
+    /// back in the lists if being heard had put it away — one archived while
+    /// unheard stays archived.
     pub fn unheard(&mut self, id: &str) {
+        if self.left(id).is_some_and(|l| l.done) {
+            self.archived.retain(|a| a != id);
+        }
         self.left.retain(|l| l.id != id);
+    }
+
+    /// Archived without a word and without leaving the queue: an episode
+    /// heard is done with, but the queue moves on from it by itself.
+    fn put_away(&mut self, id: &str) {
+        if !self.is_archived(id) {
+            self.archived.push(id.to_string());
+        }
     }
 
     pub fn is_queued(&self, id: &str) -> bool {
@@ -348,10 +372,11 @@ impl Kept {
         self.spent.retain(|s| spent_seen.insert(s.id.clone()));
     }
 
-    /// Episode `id` heard to its end.
+    /// Episode `id` heard to its end — and so archived, out of the lists.
     pub fn heard(&mut self, id: &str) {
         self.left.retain(|l| l.id != id);
         self.left.push(Left { id: id.to_string(), at: 0.0, done: true });
+        self.put_away(id);
     }
 
     /// The episodes fetched whose files are still there, the newest first.
@@ -418,6 +443,9 @@ impl Kept {
         let done = length > 0.0 && at >= length - DONE_WITHIN_SECS;
         self.left.retain(|l| l.id != id);
         self.left.push(Left { id: id.to_string(), at: if done { 0.0 } else { at }, done });
+        if done {
+            self.put_away(id);
+        }
         if self.left.len() > LEFT_KEPT {
             let over = self.left.len() - LEFT_KEPT;
             self.left.drain(..over);
@@ -1563,6 +1591,20 @@ mod tests {
         assert_eq!(old.read, 0);
     }
     use super::*;
+
+    #[test]
+    fn heard_puts_an_episode_away_and_unheard_brings_it_back() {
+        let mut kept = Kept::default();
+        kept.heard("a");
+        assert!(kept.is_archived("a"));
+        kept.unheard("a");
+        assert!(!kept.is_archived("a"));
+        kept.leave("b", 595.0, 600.0);
+        assert!(kept.is_archived("b"));
+        kept.toggle_archived("c");
+        kept.unheard("c");
+        assert!(kept.is_archived("c"));
+    }
 
     /// What was fetched by hand is kept by its address, written only where
     /// there is any, and a file older than the field reads as none.

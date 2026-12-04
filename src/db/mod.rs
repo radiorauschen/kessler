@@ -36,6 +36,39 @@ pub struct Database {
     conn: Connection,
 }
 
+/// Whether a track's file is gone for good: not there, and not waiting in
+/// iCloud Drive either (`library::cloud_stand_in`) — a file the system moved
+/// off the Mac to save room is still the person's, and comes back when asked.
+fn gone(path: &Path) -> bool {
+    !path.exists() && crate::library::cloud_stand_in(path).is_none()
+}
+
+/// How the tracks of one folder begin, each with the separator after it so
+/// `/music/live` does not take in `/music/live-bootlegs`.
+///
+/// Both the folder as it was written into the settings and as the disk spells
+/// it. Tracks are filed under the second (see `library::one_name_for`), so a
+/// folder entered through a link, or with a capital the disk does not have,
+/// never matched a single row: files renamed or moved outside the program left
+/// their old rows behind, beside the new ones, for good.
+fn folder_prefixes(folder: &Path) -> Vec<String> {
+    let real = crate::library::as_the_disk_spells_it(
+        &crate::library::one_name_for(folder),
+        &mut crate::library::DiskNames::new(),
+    );
+    let mut prefixes = Vec::new();
+    for spelling in [folder, real.as_path()] {
+        let mut prefix = spelling.to_string_lossy().to_string();
+        if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
+            prefix.push(std::path::MAIN_SEPARATOR);
+        }
+        if !prefixes.contains(&prefix) {
+            prefixes.push(prefix);
+        }
+    }
+    prefixes
+}
+
 impl Database {
     /// Open (or create) the database at the given path.
     pub fn open(path: &Path) -> Result<Self> {
@@ -175,11 +208,9 @@ impl Database {
             .collect();
 
         let mut seen = crate::library::DiskNames::new();
-        let mut every_file_answered = true;
         for (id, path) in rows {
             let at = std::path::Path::new(&path);
             if !at.exists() {
-                every_file_answered = false;
                 continue;
             }
             let real = crate::library::as_the_disk_spells_it(
@@ -190,53 +221,63 @@ impl Database {
             if real == path {
                 continue;
             }
-            let keeper: Option<i64> = self
-                .conn
-                .query_row(
-                    "SELECT id FROM tracks WHERE path = ?1 AND id != ?2",
-                    params![real, id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(keeper) = keeper else {
-                self.conn
-                    .execute("UPDATE tracks SET path = ?1 WHERE id = ?2", params![real, id])?;
-                continue;
-            };
-            self.conn.execute(
-                "UPDATE tracks SET
-                    play_count  = MAX(play_count, (SELECT play_count FROM tracks WHERE id = ?2)),
-                    rating      = MAX(rating,     (SELECT rating     FROM tracks WHERE id = ?2)),
-                    last_played = MAX(
-                        IFNULL(last_played, ''),
-                        IFNULL((SELECT last_played FROM tracks WHERE id = ?2), '')),
-                    date_added  = MIN(date_added, (SELECT date_added FROM tracks WHERE id = ?2))
-                 WHERE id = ?1",
-                params![keeper, id],
-            )?;
-            self.conn.execute(
-                "UPDATE play_history SET track_id = ?1 WHERE track_id = ?2",
-                params![keeper, id],
-            )?;
-            self.conn.execute(
-                "UPDATE OR IGNORE playlist_tracks SET track_id = ?1 WHERE track_id = ?2",
-                params![keeper, id],
-            )?;
-            self.conn
-                .execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
+            self.fold_into_own_name(id, &real)?;
         }
 
         self.conn.execute(
             "UPDATE tracks SET last_played = NULL WHERE last_played = ''",
             [],
         )?;
-        if every_file_answered {
-            self.conn.execute(
-                "INSERT INTO meta (key, value) VALUES ('one_row_per_file', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![VERSION],
-            )?;
-        }
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('one_row_per_file', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![VERSION],
+        )?;
+        Ok(())
+    }
+
+    /// Fold the row `id` into the file's own name, `real`: it takes that name
+    /// if no other row has it, or else gives the row that has it what it knew
+    /// (plays, stars, the earlier arrival, history, places in lists) and goes.
+    fn fold_into_own_name(&self, id: i64, real: &str) -> Result<()> {
+        let keeper: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM tracks WHERE path = ?1 AND id != ?2",
+                params![real, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(keeper) = keeper else {
+            self.conn
+                .execute("UPDATE tracks SET path = ?1 WHERE id = ?2", params![real, id])?;
+            return Ok(());
+        };
+        self.conn.execute(
+            "UPDATE tracks SET
+                play_count  = MAX(play_count, (SELECT play_count FROM tracks WHERE id = ?2)),
+                rating      = MAX(rating,     (SELECT rating     FROM tracks WHERE id = ?2)),
+                last_played = MAX(
+                    IFNULL(last_played, ''),
+                    IFNULL((SELECT last_played FROM tracks WHERE id = ?2), '')),
+                date_added  = MIN(date_added, (SELECT date_added FROM tracks WHERE id = ?2))
+             WHERE id = ?1",
+            params![keeper, id],
+        )?;
+        self.conn.execute(
+            "UPDATE play_history SET track_id = ?1 WHERE track_id = ?2",
+            params![keeper, id],
+        )?;
+        self.conn.execute(
+            "UPDATE OR IGNORE playlist_tracks SET track_id = ?1 WHERE track_id = ?2",
+            params![keeper, id],
+        )?;
+        self.conn
+            .execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
+        self.conn.execute(
+            "UPDATE tracks SET last_played = NULL WHERE last_played = ''",
+            [],
+        )?;
         Ok(())
     }
 
@@ -459,21 +500,20 @@ impl Database {
     /// would be a library listing music from a folder the user just said they
     /// did not want, with no way to reach it again through the interface.
     pub fn remove_tracks_under(&self, folder: &Path) -> Result<u32> {
-        let mut prefix = folder.to_string_lossy().to_string();
-        if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
-            prefix.push(std::path::MAIN_SEPARATOR);
+        let mut removed = 0;
+        for prefix in folder_prefixes(folder) {
+            let pattern = format!(
+                "{}%",
+                prefix
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            );
+            removed += self.conn.execute(
+                "DELETE FROM tracks WHERE path LIKE ?1 ESCAPE '\\'",
+                params![pattern],
+            )?;
         }
-        let pattern = format!(
-            "{}%",
-            prefix
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        let removed = self.conn.execute(
-            "DELETE FROM tracks WHERE path LIKE ?1 ESCAPE '\\'",
-            params![pattern],
-        )?;
         Ok(removed as u32)
     }
 
@@ -487,7 +527,7 @@ impl Database {
                 Ok((id, path))
             })?
             .filter_map(|r| r.ok())
-            .filter(|(_, path)| !Path::new(path).exists())
+            .filter(|(_, path)| gone(Path::new(path)))
             .map(|(id, _)| id)
             .collect();
 
@@ -514,15 +554,14 @@ impl Database {
     /// Only under that folder: a file brought in from elsewhere and left
     /// where it was is not this folder's to judge.
     pub fn remove_missing_under(&self, folder: &Path) -> Result<u32> {
-        let mut prefix = folder.to_string_lossy().to_string();
-        if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
-            prefix.push(std::path::MAIN_SEPARATOR);
-        }
+        let prefixes = folder_prefixes(folder);
         let mut stmt = self.conn.prepare("SELECT id, path FROM tracks")?;
         let missing: Vec<i64> = stmt
             .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
             .filter_map(|r| r.ok())
-            .filter(|(_, path)| path.starts_with(&prefix) && !Path::new(path).exists())
+            .filter(|(_, path)| {
+                prefixes.iter().any(|p| path.starts_with(p.as_str())) && gone(Path::new(path))
+            })
             .map(|(id, _)| id)
             .collect();
         for id in &missing {
@@ -530,6 +569,58 @@ impl Database {
                 .execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
         }
         Ok(missing.len() as u32)
+    }
+
+    /// After a scan of `folder`: fold every row under it that the scan did not
+    /// come across, although its file is there, into the file's own name.
+    ///
+    /// The scan walks the disk and so sees each file under the one name the
+    /// disk keeps. A row it did not see, whose path still opens a file, is the
+    /// same file under another spelling — on a Mac, a file or folder renamed
+    /// only in its capitals (`song.mp3` → `Song.mp3`) still opens under the
+    /// old name, so the old row was never taken for gone and stood beside the
+    /// new one. `seen` holds the paths the scan walked; usually every row is
+    /// in it and nothing here touches the disk at all. Returns how many rows
+    /// were folded.
+    pub fn fold_unseen_under(
+        &self,
+        folder: &Path,
+        seen: &std::collections::HashSet<String>,
+    ) -> Result<u32> {
+        let prefixes = folder_prefixes(folder);
+        let unseen: Vec<(i64, String)> = self
+            .conn
+            .prepare("SELECT id, path FROM tracks ORDER BY id")?
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+            .filter_map(|r| r.ok())
+            .filter(|(_, path)| prefixes.iter().any(|p| path.starts_with(p.as_str())) && !seen.contains(path))
+            .collect();
+        let mut names = crate::library::DiskNames::new();
+        let mut folded = 0;
+        for (id, path) in unseen {
+            let at = Path::new(&path);
+            if !at.exists() {
+                continue;
+            }
+            let real = crate::library::as_the_disk_spells_it(&crate::library::one_name_for(at), &mut names);
+            let real = real.to_string_lossy().to_string();
+            if real != path {
+                self.fold_into_own_name(id, &real)?;
+                folded += 1;
+            }
+        }
+        Ok(folded)
+    }
+
+    /// Take these tracks out of the library. The files are not touched.
+    pub fn remove_tracks(&self, ids: &[i64]) -> Result<u32> {
+        let mut removed = 0;
+        for id in ids {
+            removed += self
+                .conn
+                .execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
+        }
+        Ok(removed as u32)
     }
 
     /// Everything a scan needs to know about a file it has seen before.

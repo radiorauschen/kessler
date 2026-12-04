@@ -467,7 +467,7 @@ pub fn ask_audio() -> Vec<PathBuf> {
                 "Add-Type -AssemblyName System.Windows.Forms; \
                  $d = New-Object System.Windows.Forms.OpenFileDialog; \
                  $d.Multiselect = $true; \
-                 $d.Filter = '{}|*.mp3;*.flac;*.ogg;*.oga;*.wav'; \
+                 $d.Filter = '{}|*.mp3;*.flac;*.ogg;*.oga;*.opus;*.wav'; \
                  if ($d.ShowDialog() -eq 'OK') {{ $d.FileNames }}",
                 tr!("Musik")
             ))

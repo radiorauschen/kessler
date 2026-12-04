@@ -10,9 +10,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
+use super::phone_wlan::Pairing;
 use crate::db::models::Track;
 use crate::gui::GuiApp;
+use crate::sync::{new_file, write_new};
 
 /// The folder beside the sync file that the phone empties.
 pub const INBOX: &str = "zum iphone";
@@ -59,13 +62,7 @@ fn plays(path: &Path) -> bool {
     if PLAYS.contains(&kind.as_str()) {
         return true;
     }
-    if kind == "ogg" || kind == "oga" {
-        use std::io::Read;
-        let mut head = [0u8; 128];
-        let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
-        return head[..read].windows(8).any(|w| w == b"OpusHead");
-    }
-    false
+    (kind == "ogg" || kind == "oga") && crate::player::opus::holds_opus(path)
 }
 
 /// A name made safe for a folder on any of the systems the folder passes
@@ -110,11 +107,15 @@ pub fn send(folder: &Path, tracks: &[Track], has: &BTreeMap<String, String>) -> 
             sent.failed += 1;
             continue;
         };
+        if target.parent().is_none_or(|dir| !make_within(&inbox, dir)) {
+            sent.failed += 1;
+            continue;
+        }
         if let (Some((key, stamp)), Some(dir), Some(name)) =
             (mark(&track.path), target.parent(), target.file_name().and_then(|n| n.to_str()))
         {
             let said = format!("{{\"key\":\"{key}\",\"stamp\":\"{stamp}\"}}");
-            let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(format!(".{name}.kessler")), said));
+            let _ = write_new(&dir.join(format!(".{name}.kessler")), said.as_bytes());
         }
         let size = std::fs::metadata(&track.path).map(|m| m.len()).ok();
         if size.is_some() && std::fs::metadata(&target).map(|m| m.len()).ok() == size {
@@ -153,21 +154,81 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let name = to.file_name().and_then(|n| n.to_str()).unwrap_or("titel");
     let half = dir.join(format!(".{name}.part"));
-    let copied = std::fs::copy(from, &half).and_then(|_| std::fs::rename(&half, to));
+    let copied = std::fs::File::open(from)
+        .and_then(|mut source| {
+            let mut out = new_file(&half)?;
+            std::io::copy(&mut source, &mut out)?;
+            out.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&half, to));
     if copied.is_err() {
         let _ = std::fs::remove_file(&half);
     }
     copied
 }
 
+/// The folders down to `dir` made, one by one, within `inbox`: each must
+/// be a folder of its own, not a link to one elsewhere — the inbox itself
+/// neither. Made at once, a link on the way would be followed, and folders
+/// made wherever it pointed.
+fn make_within(inbox: &Path, dir: &Path) -> bool {
+    let Ok(rest) = dir.strip_prefix(inbox) else { return false };
+    let folder = |at: &Path| std::fs::symlink_metadata(at).is_ok_and(|m| m.is_dir());
+    if std::fs::create_dir_all(inbox).is_err() || !folder(inbox) {
+        return false;
+    }
+    let mut at = inbox.to_path_buf();
+    for part in rest.components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return false;
+        }
+        at.push(part);
+        let _ = std::fs::create_dir(&at);
+        if !folder(&at) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The sending under way, on a thread of its own: a record of flac files
 /// takes longer than a frame.
-#[derive(Default)]
 pub struct PhoneWatch {
     running: Option<Receiver<Sent>>,
     /// The files offered over the home network, and the server for them.
     pub wlan: super::phone_wlan::Wlan,
+    /// Where the key for the home network stands, as last looked at.
+    pub paired: Pairing,
+    /// For which folder, and when, it was last looked at.
+    looked: Option<(Option<PathBuf>, Instant)>,
+    /// A look at the key under way: the folder may be slow to answer.
+    looking: Option<Receiver<Pairing>>,
+    /// Why this machine has no identity for the home network, if it has none.
+    pub no_identity: Option<String>,
+    /// „neue identität" clicked once: the next click makes it.
+    pub renewing: bool,
+    /// The pairing window's stage last seen, to say a change once.
+    seen_stage: Option<super::phone_wlan::pair::Stage>,
 }
+
+impl Default for PhoneWatch {
+    fn default() -> Self {
+        Self {
+            running: None,
+            wlan: Default::default(),
+            paired: Pairing::NoFolder,
+            looked: None,
+            looking: None,
+            no_identity: None,
+            renewing: false,
+            seen_stage: None,
+        }
+    }
+}
+
+/// How often the key is looked at again: someone may have taken it away, or
+/// the folder brought it down at last.
+const LOOK_AGAIN: Duration = Duration::from_secs(30);
 
 /// How „aufs iphone" goes, as the menu sets it (`[ui] to_phone`).
 pub const BY_FOLDER: &str = "ordner";
@@ -178,10 +239,11 @@ impl GuiApp {
         self.config.ui.to_phone == BY_WLAN
     }
 
-    /// Whether „aufs iphone" can be offered: over the home network always,
-    /// through the folder only with one chosen.
+    /// Whether „aufs iphone" can be offered: through the folder only with an
+    /// abgleich folder; over the home network with one too — its key lies
+    /// there — or with a phone paired.
     pub(in crate::gui) fn can_send_to_phone(&self) -> bool {
-        self.to_phone_on() && (self.by_wlan() || self.sync_folder().is_some())
+        self.to_phone_on() && (self.sync_folder().is_some() || (self.by_wlan() && !self.phone.wlan.phones().is_empty()))
     }
 
     /// Whether „aufs iphone" is switched on: off, it is not in the right-click
@@ -217,6 +279,15 @@ impl GuiApp {
     /// Over the home network: the files put on the shelf the phone fetches
     /// from, nothing copied.
     fn offer_to_phone(&mut self, tracks: Vec<Track>) {
+        if !self.phone.wlan.can_sign() {
+            let said = match &self.phone.no_identity {
+                Some(e) => tr!("keine identität: {}", e),
+                None if self.phone.paired == Pairing::NoFolder => tr!("braucht den abgleich-ordner oder ein gekoppeltes iphone").to_string(),
+                None => pairing_said(&self.phone.paired),
+            };
+            self.set_status(tr!("wlan fürs iphone geht nicht: {}", said));
+            return;
+        }
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| t.id >= 0).collect();
         let unplayable = tracks.iter().filter(|t| !plays(&t.path)).count();
         let has = self.sync_folder().as_deref().map(crate::sync::phone_has).unwrap_or_default();
@@ -255,14 +326,17 @@ impl GuiApp {
     /// Every frame: what a finished sending came to, said once; the server
     /// for the home network stopped once nothing waits.
     pub(in crate::gui) fn tend_phone(&mut self, ctx: &eframe::egui::Context) {
+        self.tend_pairing(ctx);
         if self.phone.wlan.offering() {
             let before = self.phone.wlan.waiting();
+            let pairing = self.phone.wlan.window().is_some_and(|w| w.closed.is_none());
             self.phone.wlan.tend();
-            if !self.phone.wlan.offering() && before == 0 {
+            if !self.phone.wlan.offering() && before == 0 && !pairing {
                 self.set_notice(tr!("das iphone hat alle titel"));
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
+        self.tend_window(ctx);
         let Some(rx) = &self.phone.running else { return };
         match rx.try_recv() {
             Ok(sent) => {
@@ -274,6 +348,120 @@ impl GuiApp {
             Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(300)),
             Err(TryRecvError::Disconnected) => self.phone.running = None,
         }
+    }
+}
+
+impl GuiApp {
+    /// While the home network is the way: the key in the abgleich folder
+    /// looked at — made, if missing — on a thread of its own, now and then,
+    /// and handed to the server.
+    fn tend_pairing(&mut self, ctx: &eframe::egui::Context) {
+        if !(self.to_phone_on() && self.by_wlan()) {
+            return;
+        }
+        if self.phone.wlan.identity().is_none() && self.phone.no_identity.is_none() {
+            if let Err(e) = self.phone.wlan.ready(&crate::config::Config::config_dir()) {
+                tracing::warn!("aufs iphone: keine identität: {e}");
+                self.phone.no_identity = Some(e);
+            }
+        }
+        let Some(identity) = self.phone.wlan.identity() else { return };
+        let (own, retired) = (identity.fingerprint, identity.retired.clone());
+        let folder = self.sync_folder();
+        if folder.is_none() && self.phone.paired != Pairing::NoFolder {
+            self.phone.paired = Pairing::NoFolder;
+            self.phone.wlan.set_key(None);
+        }
+        let due = self.phone.looked.as_ref().is_none_or(|(was, at)| *was != folder || at.elapsed() > LOOK_AGAIN);
+        if due && self.phone.looking.is_none() {
+            self.phone.looked = Some((folder.clone(), Instant::now()));
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(super::phone_wlan::pairing(folder.as_deref(), &own, &retired));
+            });
+            self.phone.looking = Some(rx);
+        }
+        if let Some(rx) = &self.phone.looking {
+            match rx.try_recv() {
+                Ok(paired) => {
+                    self.phone.looking = None;
+                    if let Pairing::Failed(e) = &paired {
+                        tracing::warn!("aufs iphone: kein schlüssel: {e}");
+                    }
+                    self.phone.wlan.set_key(paired.key());
+                    self.phone.paired = paired;
+                }
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(300)),
+                Err(TryRecvError::Disconnected) => self.phone.looking = None,
+            }
+        }
+        ctx.request_repaint_after(LOOK_AGAIN);
+    }
+}
+
+impl GuiApp {
+    /// Open the pairing window, and say if it cannot be.
+    pub(in crate::gui) fn open_pairing(&mut self) {
+        self.phone.renewing = false;
+        if let Some(e) = &self.phone.no_identity {
+            let said = tr!("keine identität: {}", e);
+            self.set_status(tr!("wlan fürs iphone geht nicht: {}", said));
+            return;
+        }
+        if let Err(e) = self.phone.wlan.open_window() {
+            self.set_status(tr!("wlan fürs iphone geht nicht: {}", e));
+        }
+    }
+
+    /// „neue identität": a new key, every pairing gone, the folder's list
+    /// put right at the next look.
+    pub(in crate::gui) fn renew_identity(&mut self) {
+        self.phone.renewing = false;
+        match self.phone.wlan.renew() {
+            Ok(()) => {
+                self.phone.looked = None;
+                let short = self.phone.wlan.identity().map(|i| i.short()).unwrap_or_default();
+                self.set_notice(tr!("neue identität: {}", short));
+            }
+            Err(e) => self.set_status(tr!("keine identität: {}", e)),
+        }
+    }
+
+    /// While a pairing window is shown: the clock kept moving, the choice
+    /// brought to the front when it comes, the end said once.
+    fn tend_window(&mut self, ctx: &eframe::egui::Context) {
+        use super::phone_wlan::pair::Stage;
+        let Some(shown) = self.phone.wlan.window() else {
+            self.phone.seen_stage = None;
+            return;
+        };
+        if shown.closed.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if self.phone.seen_stage.as_ref() == Some(&shown.stage) {
+            return;
+        }
+        match &shown.stage {
+            Stage::Choosing { .. } => {
+                self.menu_tab = crate::gui::menu::TABS.iter().position(|t| t.0 == "musik").unwrap_or(0);
+                self.menu_open = true;
+            }
+            Stage::Paired { name } => self.set_notice(tr!("„{}“ ist gekoppelt", name)),
+            _ => {}
+        }
+        self.phone.seen_stage = Some(shown.stage);
+    }
+}
+
+/// Why the home network cannot be used, in words; empty while it can.
+pub(in crate::gui) fn pairing_said(paired: &Pairing) -> String {
+    match paired {
+        Pairing::Ready(_) => String::new(),
+        Pairing::NoFolder => tr!("braucht den abgleich-ordner").to_string(),
+        Pairing::Pending => tr!("schlüssel noch nicht im ordner").to_string(),
+        Pairing::Unreadable => tr!("schlüssel nicht lesbar").to_string(),
+        Pairing::Newer => tr!("neuere version nötig").to_string(),
+        Pairing::Failed(e) => tr!("schlüssel nicht angelegt: {}", e),
     }
 }
 
@@ -336,6 +524,57 @@ mod tests {
         assert_eq!(safe("ac/dc: live?", "x"), "ac_dc_ live_");
         assert_eq!(safe("  ..hidden. ", "x"), "hidden");
         assert_eq!(safe("", "unbekannt"), "unbekannt");
+        assert_eq!(safe("..", "x"), "x");
+        assert_eq!(safe("../../etc", "x"), "_.._etc");
+        assert_eq!(safe("a\\..\\b", "x"), "a_.._b");
+        assert_eq!(safe(" \u{0} ", "x"), "_");
+    }
+
+    /// Tags that would climb out of the folder, or hide in it, stay one
+    /// folder deep each, inside it.
+    #[test]
+    fn tags_cannot_lead_out_of_the_inbox() {
+        let at = PathBuf::from("/music/x.mp3");
+        for (artist, album) in [("..", ".."), ("../..", "../../.ssh"), ("/", "/etc"), (".hidden", "."), ("", " "), ("a/../../b", "..\\..")] {
+            let path = place(&track(at.clone(), artist, "", album)).unwrap();
+            let parts: Vec<&str> = path.split('/').collect();
+            assert_eq!(parts.len(), 3, "{path}");
+            assert!(parts.iter().all(|p| !p.is_empty() && !p.starts_with('.')), "{path}");
+            let inbox = Path::new("/sync").join(INBOX);
+            let joined = inbox.join(&path);
+            assert!(joined.components().all(|c| !matches!(c, std::path::Component::ParentDir)), "{path}");
+            assert!(joined.starts_with(&inbox));
+        }
+    }
+
+    /// A link left in the inbox — as a folder kept alike by Syncthing could
+    /// carry one — is not written through.
+    #[cfg(unix)]
+    #[test]
+    fn links_in_the_inbox_are_not_written_through() {
+        let root = std::env::temp_dir().join(format!("kessler-phone-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let music = root.join("music");
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(music.join("a.mp3"), b"sound").unwrap();
+        std::fs::write(elsewhere.join("precious"), b"keep").unwrap();
+        let folder = root.join("sync");
+        let record = folder.join(INBOX).join("someone").join("record");
+        std::fs::create_dir_all(&record).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("precious"), record.join(".a.mp3.part")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("precious"), record.join(".a.mp3.kessler")).unwrap();
+        let tracks = [track(music.join("a.mp3"), "someone", "", "record")];
+        assert_eq!(send(&folder, &tracks, &BTreeMap::new()).copied, 1);
+        assert_eq!(std::fs::read(elsewhere.join("precious")).unwrap(), b"keep");
+        assert_eq!(std::fs::read(record.join("a.mp3")).unwrap(), b"sound");
+        std::fs::remove_dir_all(folder.join(INBOX)).unwrap();
+        std::fs::create_dir_all(folder.join(INBOX)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, folder.join(INBOX).join("someone")).unwrap();
+        assert_eq!(send(&folder, &tracks, &BTreeMap::new()).failed, 1);
+        assert!(!elsewhere.join("record").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

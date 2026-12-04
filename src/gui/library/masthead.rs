@@ -518,9 +518,9 @@ pub(super) fn header_corner(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, ri
 /// Returns where what it drew begins — or `right` when it said nothing.
 #[allow(clippy::too_many_arguments)]
 /// How long what the status line says takes to come and to go.
-const STATUS_FADE: f32 = 0.12;
+pub(super) const STATUS_FADE: f32 = 0.12;
 /// How long the foot's words take to go.
-const STATUS_FADE_OUT: f32 = 0.9;
+pub(super) const STATUS_FADE_OUT: f32 = 0.9;
 
 pub(super) fn header_status(
     app: &mut GuiApp,

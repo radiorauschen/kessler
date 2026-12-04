@@ -1187,7 +1187,7 @@ impl StatusWords {
 
     pub(super) fn paint(self, painter: &egui::Painter, at: egui::Pos2, colour: Color32) {
         match self {
-            Self::Plain(g) => painter.galley(at, g, colour),
+            Self::Plain(g) => painter.galley_with_override_text_color(at, g, colour),
             Self::Figured(f) => f.paint(painter, at, colour),
         }
     }

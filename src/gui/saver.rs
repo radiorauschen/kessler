@@ -774,6 +774,7 @@ const RELEASE_DRAWINGS: &[(&str, &[u8])] = &[
     ("1.5.411", include_bytes!("release-1.5.411.png")),
     ("1.5.429", include_bytes!("release-1.5.429.png")),
     ("1.5.456", include_bytes!("release-1.5.456.png")),
+    ("1.5.486", include_bytes!("release-1.5.486.png")),
 ];
 
 /// How long each drawing stands, and how long one goes over into the next, in
