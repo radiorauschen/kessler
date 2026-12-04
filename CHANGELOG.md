@@ -6,6 +6,28 @@ the topmost version is the one being built.
 a line starting with `## ` is a version; one starting with `- ` is a change.
 everything else is skipped.
 
+## 1.5.486
+
+<p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.486.png" width="280" alt="a drawing by felix h-w: a big funnel full of tangled thread on a table, a jointed arm reaching from it down to a round drum, and beside it a wheel with a crank, a single thread running from the crank to the floor"></p>
+
+<p align="center">new new new</p>
+
+- **opus (beta)**: kessler now plays and reads `.opus` files, and opus inside `.ogg`. marked beta because it has seen little real music yet — tell us if one sounds wrong
+- **new colour scheme**: "kleines rotes schülerbuch", after a school book with a red cover — cream pages, near-black words, and every picture printed in the cover's red. dark, the same in cream on black
+- **colours**: beside each scheme in the menu, three small dots in its colours, so you can tell it before you try it
+- **icon**: the k stands at the same size in its tile everywhere — on gnome, kde and the other linux desktops it was a little too large. new logo animation in this readme
+- **to the iphone over wi-fi (beta)**: the connection is encrypted, and an iphone can be paired once by comparing a number — no sync folder needed
+- **sync, safer**: a sync file can no longer make kessler fetch pictures or pages from devices in your home network, very large or overfull files are refused, and nothing is written through links someone left in the folder
+- **links**: kessler only ever opens web and mail addresses
+- **podcasts**: an episode marked "heard" is archived too, and "not heard" brings it back, as on the iphone. on an episode's page, "sleep" and "download" share a line. "checking for new episodes" at start shows only when you start on the podcasts
+- **library**: renaming files no longer leaves doubles, files kept in icloud only stay in the library and are fetched when played, hidden files are skipped, and a missing file can be taken out with "remove from library"
+- **footer**: bottom right says what plays "next", fading in and out softly; last.fm speaks only briefly
+- **settings**: "to the iphone" moved under music, and the explanations in the menu are simpler — first what a thing does, then only what you need
+- **lighter**: right-click menus and marked rows cost less work, so kessler idles more quietly
+- **screen saver**: "release note drawings" has this new drawing too
+
+thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helped test. ♥
+
 ## 1.5.456
 
 <p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.456.png" width="280" alt="a drawing by felix h-w: a thick tube on a block, cut open at a slant at the top, a small mechanism with a nut inside, long strokes coming down at it from the left"></p>

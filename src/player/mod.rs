@@ -5,6 +5,7 @@ pub mod gapless;
 pub mod growing;
 pub mod hls;
 pub mod leveling;
+pub mod opus;
 pub mod queue;
 pub mod remembered;
 pub mod stream;
@@ -88,6 +89,10 @@ const REACH_MARGIN_SECS: f64 = 5.0;
 
 /// How long a stream has to hold before its tries are counted afresh.
 const HELD_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How far into the queue a file fetched from iCloud Drive brings the
+/// following ones with it: a record or two, not a whole list of thousands.
+const CLOUD_AHEAD: usize = 30;
 
 /// Open `url` on a thread of its own, saying what it plays into `said` and
 /// what it says about itself into `introduced`.
@@ -370,6 +375,15 @@ impl Player {
             } else {
                 None
             };
+            if crate::library::in_the_cloud(&path) {
+                for track in self.queue.tracks().iter().skip(self.queue.current_index().unwrap_or(0)).take(CLOUD_AHEAD) {
+                    if crate::library::in_the_cloud(&track.path) {
+                        crate::library::fetch_from_cloud(&track.path);
+                    }
+                }
+                self.state = PlaybackState::Stopped;
+                return Err(KesslerError::InTheCloud(path));
+            }
             if let Err(trouble) = self.engine.play_file(&path, hint) {
                 if matches!(trouble, KesslerError::Gone(_)) {
                     self.gone.push(path);

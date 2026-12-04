@@ -17,13 +17,20 @@ dmg_dressed() {
   hdiutil create -volname "$volume" -srcfolder "$stage" -ov -format UDRW "$work/rw.dmg" >/dev/null \
     || { echo "  dmg: beschreibbares image ging nicht"; return 1; }
   if [[ -d "/Volumes/$volume" ]]; then
-    echo "  dmg: „$volume“ ist noch geöffnet — wird ausgeworfen…"
+    echo "  dmg: „${volume}“ ist noch geöffnet — wird ausgeworfen…"
     hdiutil detach "/Volumes/$volume" -quiet || hdiutil detach "/Volumes/$volume" -force -quiet || true
   fi
   local mounted
   mounted="$(hdiutil attach -readwrite -noverify -noautoopen "$work/rw.dmg" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')"
   [[ -n "$mounted" ]] || { echo "  dmg: image liess sich nicht einhängen"; return 1; }
-  local disk="${mounted##*/}"
+  local disk
+  disk="$(diskutil info "$mounted" 2>/dev/null | sed -n 's/^ *Volume Name: *//p' | head -n 1)"
+  [[ -n "$disk" ]] || disk="${mounted##*/}"
+  if [[ "$disk" != "${mounted##*/}" ]]; then
+    echo "  dmg: „${disk}“ ist zweimal eingehängt (${mounted}) — bitte das andere auswerfen"
+    hdiutil detach "$mounted" -quiet || hdiutil detach "$mounted" -force -quiet || true
+    return 1
+  fi
   echo "  dmg: der finder richtet das fenster ein…"
   local i known=
   for i in $(seq 1 40); do
@@ -32,7 +39,7 @@ dmg_dressed() {
     fi
     sleep 0.5
   done
-  [[ -n "$known" ]] || echo "  dmg: der finder sieht „$disk“ nach 20 s noch nicht — versuche es trotzdem"
+  [[ -n "$known" ]] || echo "  dmg: der finder sieht „${disk}“ nach 20 s noch nicht — versuche es trotzdem"
   cat > "$work/dress.applescript" <<APPLESCRIPT
 tell application "Finder"
   tell disk "$disk"

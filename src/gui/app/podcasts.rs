@@ -195,6 +195,9 @@ pub struct PodcastPanel {
     /// feeds now being read began — for the measurement.
     pub fetch_began: Option<Instant>,
     pub round_began: Option<Instant>,
+    /// The round of feeds read as kessler starts: not said at the foot unless
+    /// the podcasts show, so starting on the music stays quiet.
+    pub quiet_round: bool,
     /// The episode playing as it was asked for, and where it last stood and
     /// how long it is — for putting it back at the head of the queue when
     /// music or the radio takes over.
@@ -498,7 +501,7 @@ impl GuiApp {
         self.podcasts.open = true;
         self.podcasts.untouched = true;
         self.switch_sides(View::Music, View::Podcasts);
-        let shows = self.podcasts.kept.show.clone();
+        let shows: Vec<Show> = self.podcasts.kept.show.iter().filter(|s| self.with_all(&s.feed)).cloned().collect();
         for show in &shows {
             self.read_feed(show);
         }
@@ -612,7 +615,7 @@ impl GuiApp {
             if !kept.follows(&show.feed) {
                 kept.follow(&show);
                 added += 1;
-                if self.podcasts.open {
+                if self.podcasts.open && self.with_all(&show.feed) {
                     self.read_feed(&show);
                 }
             }
@@ -748,11 +751,12 @@ impl GuiApp {
     /// of the podcasts' column.
     pub(in crate::gui) fn check_for_episodes(&mut self) {
         self.podcasts.checked_at = Some(Instant::now());
+        self.podcasts.quiet_round = false;
         self.archive_episodes();
         if !self.podcasts.open {
             self.podcasts.kept = Kept::read();
         }
-        let shows = self.podcasts.kept.show.clone();
+        let shows: Vec<Show> = self.podcasts.kept.show.iter().filter(|s| self.with_all(&s.feed)).cloned().collect();
         let before = self.podcasts.reading.len();
         for show in &shows {
             if !self.podcasts.reading_feed(&show.feed) {
@@ -799,9 +803,19 @@ impl GuiApp {
         }
         match self.podcasts.reading.len() {
             0 => None,
+            _ if self.podcasts.quiet_round && !self.podcasts.open => None,
             1 => Some(tr!("podcasts  sehe nach neuen folgen").to_string()),
             n => Some(tr!("podcasts  sehe nach neuen folgen · {} feeds", n)),
         }
+    }
+
+    /// Whether `feed` is read with all the others: not where it points into
+    /// the home network ([`crate::net::in_home_network`]), unless its podcast
+    /// is the one open. An address from the sync file could otherwise have
+    /// this machine call on the router or another box at home, again and
+    /// again; such a feed is read when its podcast is chosen.
+    fn with_all(&self, feed: &str) -> bool {
+        !crate::net::in_home_network(feed) || self.podcasts.chosen.as_ref().is_some_and(|c| c.feed == feed)
     }
 
     /// Read `show`'s feed, unless it is read or being read.
@@ -1349,6 +1363,26 @@ impl GuiApp {
                 tr!("einschlafen in {}", text_minutes(left))
             }
         }
+    }
+
+    /// How long the sleep timer has left, short enough to stand small beside
+    /// „einschlafen" on the episode's page: „15 min", „am ende"; empty while
+    /// it is off.
+    pub fn sleep_note(&self) -> String {
+        match self.podcasts.sleep {
+            None => String::new(),
+            Some(Sleep::EpisodeEnd) => tr!("am ende").to_string(),
+            Some(Sleep::At(at, _)) => text_minutes(at.saturating_duration_since(Instant::now()).as_secs()),
+        }
+    }
+
+    /// How far a download to keep has come, short, to stand small beside
+    /// „abbrechen": „9 %", or „wartet" while it waits its turn.
+    pub fn keeping_note(&self, id: &str) -> Option<String> {
+        if let Some((_, _, _, (have, of))) = self.podcasts.keeping.as_ref().filter(|(e, ..)| e.id == id) {
+            return Some(if *of > 0 { format!("{} %", have * 100 / of) } else { format!("{:.1} mb", *have as f64 / 1_000_000.0) });
+        }
+        self.podcasts.to_fetch.iter().any(|(e, _)| e.id == id).then(|| tr!("wartet").to_string())
     }
 
     /// The sleep timer at the foot, while it runs: how long is left, in the
@@ -1912,7 +1946,10 @@ impl GuiApp {
                 Some(at) if at.elapsed().as_secs() < every => {
                     ctx.request_repaint_after(std::time::Duration::from_secs(every.saturating_sub(at.elapsed().as_secs()) + 1));
                 }
-                _ => self.check_for_episodes(),
+                at => {
+                    self.check_for_episodes();
+                    self.podcasts.quiet_round = at.is_none();
+                }
             }
         }
         if self.podcasts.recount {
@@ -2030,6 +2067,7 @@ impl GuiApp {
             }
         }
         if self.podcasts.reading.is_empty() {
+            self.podcasts.quiet_round = false;
             if let Some(began) = self.podcasts.round_began.take() {
                 crate::player::watch::note(format!("neue folgen suchen: fertig in {:.1} s · {} neu", began.elapsed().as_secs_f32(), self.podcasts.new_total()));
             }

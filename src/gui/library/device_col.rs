@@ -556,8 +556,8 @@ pub(super) fn device_art(app: &mut GuiApp, ui: &Ui, rect: Rect, palette: &Palett
         };
         let tones = look.filter(|l| l.tones > 2).map(|l| {
             let mut tones = vec![Color32::TRANSPARENT];
-            tones.extend(palette.tones_under(palette.ink, l.tones));
-            tones.push(palette.ink);
+            tones.extend(palette.tones_under(palette.dots(), l.tones));
+            tones.push(palette.dots());
             tones
         });
         let pixels: Vec<Color32> = match &tones {
@@ -583,7 +583,7 @@ pub(super) fn device_art(app: &mut GuiApp, ui: &Ui, rect: Rect, palette: &Palett
         }
     }
     if let Some((_, made, handle)) = &app.device_art {
-        let tint = if made.2.is_some_and(|l| l.tones > 2) { Color32::WHITE } else { palette.ink };
+        let tint = if made.2.is_some_and(|l| l.tones > 2) { Color32::WHITE } else { palette.dots() };
         ui.painter().add(
             egui::epaint::RectShape::filled(rect, 0.0, tint).with_texture(
                 handle.id(),

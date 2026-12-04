@@ -25,7 +25,7 @@ larger.
 ffprobe and python3) is the smoke test of tag editing on real files: it
 builds a small library in every format and tag shape kessler reads — mp3
 with id3v2.3, id3v2.4, id3v1 only, names only in the id3v1, a broken frame;
-flac on two discs, m4a, ogg, wav, aiff, aiff-c, and an opus that must stay out — in a
+flac on two discs, m4a, ogg, opus, wav, aiff, aiff-c — in a
 temporary folder, scans it into a fresh database and edits it the way the
 window does: one title, a whole album, an album renamed (its files follow
 into a folder of the new name), an artist, disc and track numbers, japanese,
@@ -128,6 +128,19 @@ tracks whose files have gone from the music folders. a music folder that is
 not there, or holds no music at all, is left alone: that is an unplugged disk,
 not a library to empty. tracks brought in from outside the music folders are
 never judged.
+a music folder is matched both as it was entered and as the disk spells it,
+so one entered through a link or with a capital the disk does not have is
+cleaned up the same way — and read from the disk's spelling, so its unchanged
+files are skipped as anywhere else. a file renamed only in its capitals (which
+on a Mac still opens under the old name) stays one track: the scan folds the
+old row into the new name, with its plays, stars and places in lists. a file
+in icloud drive that „optimise mac storage" moved off the mac (up to macos
+13, where only a hidden `.name.icloud` stands in its place) is not taken for
+gone: its track stays, and playing it fetches the file, with the next tracks
+of the queue. right-click tracks → `aus der bibliothek` takes out
+those whose files are gone at once (greyed while every file is still there;
+the files themselves are never touched). hidden files and folders — the `._`
+twins macOS writes on exFAT and network disks, `.Trashes` — are not read.
 
 the tag editor (`e`) has the names, year, number, disc and genre, and
 after them what itunes shows under „info" besides: composer, grouping, bpm
@@ -351,14 +364,17 @@ caret at that end instead. `cmd` + `backspace` empties the field outright.
 
 mp3, aac and apple lossless (both `.m4a`), flac, ogg vorbis, wav and aiff
 (`.aif`, `.aiff`, and aiff-c as `.aifc`) — what rodio decodes with the
-symphonia codecs built in (rodio 0.23 with symphonia's simd paths; no
+symphonia codecs built in — and opus (beta: `.opus`, and opus in an `.ogg`
+or `.oga`, told apart from vorbis by its head), read by a decoder in pure
+rust beside rodio's; seeking, gapless and the loudness measurement work as
+for the rest. on the ipod, opus is converted like flac (rodio 0.23 with symphonia's simd paths; no
 recording, no dithering of the output). before that an `.m4a` from itunes'
 lossless import said „unrecognized format". aiff-c (garageband, logic and
 macos write it, often little-endian `sowt`) plays uncompressed, as 32- or
 64-bit float, a-law and µ-law; only ima4-compressed aiff-c, from old mac
 sound files, does not. the format column says `aiff` for both, and sync
 converts an `.aifc` for the ipod like a flac (the firmware is only sure to
-take plain aiff). not yet: opus, wavpack, monkey's audio, musepack, dsd and
+take plain aiff). not yet: wavpack, monkey's audio, musepack, dsd and
 wma — a scan counts them per format, so the next one worth the work is
 known.
 
@@ -791,9 +807,8 @@ it is built to one deliberately narrow set of rules, which live in
   the one exception is the tag editor, which shows what will be written into
   the file, capitals and all.
 - **no lines.** columns stand apart by whitespace. a plate says where the
-  hand is: a light one under the pointer, a darker one — the marker, a
-  highlighter stroke the width of the column — under the keyboard's row and
-  the one just clicked, its name regular. weight says what is chosen where
+  hand is: a light one under the pointer, the same tone a little stronger
+  under the keyboard's row and the one just clicked, its name regular. weight says what is chosen where
   the hand is not: the artist whose albums are showing, the album whose
   tracks are, in bold and without a plate (before, those wore a fainter
   marker and stayed regular, and the keyboard's row was bold). a chosen or
@@ -1025,7 +1040,9 @@ can stand:
   under the last row, wherever its column ends, and its end slides with the
   column. what the status line says goes
   down to the bottom right-hand corner, in short (`last.fm zählt in 0:39` — the
-  time until the track counts for last.fm, gone while paused — `ipod 14
+  time until the track counts for last.fm, said for the first five seconds of
+  a track and then faded, and `last.fm gezählt` for five seconds once it
+  counted; gone while paused — `ipod 14
   titel · 4.8 gb frei`, `auswerfen`), in a band of its own, its baseline as
   far from the window's bottom edge as the sides are from its sides (24
   points; 28 before): the lists end a little earlier in this place, so the
@@ -1570,7 +1587,10 @@ on (else they say `nur mit rand`): `bibliothekszahlen` (see above) and
 **uhr** (`[ui] foot_clock`, off): `uhrzeit` or `datum und uhrzeit` at the
 foot's right end, faint as the library's counts at the other, as the
 language writes them (`24.11.2026  7:00`); what the status says then stands
-left of it. the margin can be on with neither.
+left of it. while the queue is put away, the foot's right end (left of the
+clock) says what it plays next — `danach` and the track, at most a third of
+the window — and a click opens the queue; nothing when nothing comes next, or
+while a station, an episode or the ipod's shelf is on. it comes and goes with the status line's fade — in quickly, out slowly — as the queue is put away or opened. the margin can be on with neither.
 
 **ansichten überblenden** (`[ui] view_fade`, on): a change of view — the
 music, the radio, the podcasts, the ipod — comes up out of the ground under
@@ -1621,7 +1641,10 @@ again, as the schemes' does, so one after the other can be tried; how the
 dots are laid down: geordnet, halbton, streuung, atkinson, rauschen, and
 blaues rauschen — blue noise, dots as scattered as the grain's but kept
 apart, no clumps and no holes) and `feinheit` (from a mosaic to nearly the
-picture back) — `[ui] cover_dither`, `dither_method`, `dither_fineness`.
+picture back; under halbton how far apart the dots stand — round dots on a
+45° screen, worked out at the screen's own pixels, as print has them, and in
+three or four tones each tone on its own angle, 15° and 75° beside the ink's
+45°, as the plates of four-colour print lie) — `[ui] cover_dither`, `dither_method`, `dither_fineness`.
 `umrandung` (`[ui] picture_outline`, off at first) draws a hairline, one
 pixel of the screen, inside the edge of every picture — and of the tile
 with an initial that stands in for a missing one — round its corner:
@@ -1693,7 +1716,8 @@ short one. and under `funktionen` what kessler does at all, each on or off:
 - `podcasts` (`[ui] podcasts`, off). on, the masthead's switch offers
   `podcasts`.
 
-`abgleich` and `aufs iphone` each stand behind `aktivieren` (`[ui] sync_on`,
+`abgleich` (under allgemein) and `aufs iphone` (under musik, below the
+library) each stand behind `aktivieren` (`[ui] sync_on`,
 `[ui] to_phone_on`); off, only the switch and a line on what it is are
 shown, and `aufs iphone` leaves the right-click menu. both are off on a
 first start; in a config from before the switch, unsaid, both are on where a
@@ -1712,14 +1736,25 @@ sound; a place is noted once it rests, not every second of playing. it looks
 at the start, whenever the window comes to the front, and a few seconds after
 anything changed here or in the file; `abgleichen` looks now and says when it
 last did — `datei nicht lesbar` for a file it cannot read (left as it is),
-`neuere version nötig` for one written by a newer kessler. `ordner vergessen`
+`neuere version nötig` for one written by a newer kessler; one far larger
+than any sync file is not read either. what the file says is held to what can
+be: a time more than a day ahead counts as a day ahead, one before 1970 and a
+place past a week are left out, of addresses only `http` and `https` are
+taken, and pictures and pages from the file (a station's logo and home page,
+a podcast's picture) only from out in the internet, never from the home
+network (`localhost`, private numbers, names without a dot, `.local`,
+`fritz.box` …). a station or a feed there stays: the station plays only when
+chosen, and such a feed is read only when its podcast is opened, not with
+all the others. no more than 2000 stations, 2000 podcasts, 20000 episodes
+and 5000 songs are read from it, and no text longer than 1000 characters.
+`ordner vergessen`
 stops it; the file stays. the first look takes everything kept here as new,
 so nothing of it goes; the order of the stations is this computer's then. the
 format and the rules: `docs/sync.md`.
 
-with a folder chosen, the right-click menu of a track, a record or an artist
-has `aufs iphone`: the files are copied into `zum iphone/<artist>/<record>/`
-in that folder, the record's picture with them, and kessler on the iphone
+with a folder chosen (over wi-fi: or an iphone paired), the right-click menu
+of a track, a record or an artist has `aufs iphone`; through the folder, the
+files are copied into `zum iphone/<artist>/<record>/` in that folder, the record's picture with them, and kessler on the iphone
 takes them into its own library at its next look — where they play without
 the network — and empties the folder again. what the iphone does not play
 (ogg vorbis, wma) stays behind, and the note at the foot says how much; a
@@ -1727,15 +1762,55 @@ file already waiting there is not copied twice.
 
 `aufs iphone` → `weg` in the menu chooses how: `ordner`, as above, or `wlan
 (beta)`. over wi-fi nothing is copied: the tracks are set out where they are,
-and while any wait, kessler offers them on the home network by bonjour
-(`_kessler._tcp`); kessler on the iphone, open on the same wi-fi with menu →
-musik → `im wlan` on, fetches them straight into its own library and says
-when it has each one. then the service is off again. it answers only
-addresses of the local network — any device there could load what waits,
-nobody else. the first time, macos asks whether kessler may accept
-connections. tracks wait only while kessler is open; `wartet` shows how many,
-and a click takes them all back. this way needs no sync folder, so the music
-need not lie in one.
+and while any wait (and for 20 seconds after), kessler offers them on the
+home network by bonjour (`_kessler._tcp`, `v=3`); kessler on the iphone, open
+on the same wi-fi with menu → musik → `im wlan` on, fetches them straight
+into its own library and says when it has each one. then the service is off
+again. it answers only addresses of the local network, and only over tls 1.3
+with `kessler/3` — anything else on the port gets no word. the announcement
+names nothing of this computer.
+
+the iphone knows this computer by its identity: a p-256 key and a
+certificate it signed itself (`CN=kessler`, nothing else), made once and kept
+in `wlan-identity.json` beside the settings, readable by this user alone and
+never in the sync folder. the iphone checks the sha-256 of its public key,
+the fingerprint; `dieser mac` shows its first eight hex digits (`9cc7 9a61`)
+to recognise it by. `neue identität` makes a new one — the first click says
+`sicher? noch einmal klicken`, the second does it: every paired iphone lets
+go, and the old fingerprint leaves the sync folder's key file.
+
+the iphone shows who it is with a key, one of two:
+
+- the key in `kessler-wlan.json` beside the sync file —
+  `{"format":2,"key":…,"macs":[…]}`, made by kessler here when this way is on
+  and there is none, its key never changed, so several computers share one,
+  and carried to the iphone by the folder itself. each computer adds its own
+  fingerprint to `macs` and leaves the others (16 at most); a file of the
+  first format becomes one of the second, its key kept.
+- pairing, without a sync folder: `iphone koppeln…` opens a window for two
+  minutes (`noch 1:52`); on the iphone, menu → musik → `im wlan` → `mit einem
+  mac koppeln`. once the iphone has said its part, the menu asks `welche zahl
+  zeigt „<name>“?` and shows three numbers, its own and two others; tap the one
+  the iphone shows, or `keine passt`. the right one: `angenommen — jetzt am
+  iphone koppeln`; confirmed there, `„<name>“ ist gekoppelt` and the window
+  closes. a wrong number says `andere zahl — abgebrochen`. one iphone at a
+  time: another that asks meanwhile is turned away, and the window warns
+  `vorsicht: noch ein gerät wollte koppeln`. three attempts that come to
+  nothing close it (`fenster zu: drei versuche`), as does the time
+  (`fenster zu: zeit um`); `abbrechen` closes it at once. each paired iphone
+  has a secret of its own, kept in `wlan-iphones.json` beside the settings
+  (this user alone); `gekoppelte iphones` lists them with the day, and
+  `entkoppeln` lets one go — the iphone then lets go of this computer too.
+
+every request is signed with the iphone's key and a number used once; one
+that fits no key known here, or comes a second time, gets nothing but `401`.
+the list comes signed with the same key, with a sha-256 of each file. without
+a sync folder and with no iphone paired the menu says `ordner oder kopplung
+nötig`; `schlüssel nicht lesbar` or `neuere version nötig` for a key file it
+cannot use. the music need not lie in the sync folder. the first time, macos
+asks whether kessler may accept connections. tracks wait only while kessler
+is open; `wartet` shows how many, and a click takes them all back. the rules
+are in `docs/sync.md`.
 
 either way a track is sent only once while it stays the same: each file goes
 with a mark — the same file here, whatever its tags say, and its size and
@@ -1984,8 +2059,8 @@ without scrolling: **system** (macos, gnome, ubuntu), **klassiker** (solarisiert
 nord, nord frost, dracula, sublime, soulseek), **geräte** (ipod classic,
 hu-card, pc engine, pc-fx, fm towns, pc-98, x68000), **eigene welten** (公園,
 paysage d'hiver, coco壱番屋, runebending, rubrik, wilder mann, ochsenblut,
-lehmgefach, rgb, zeitvogel) and **selbst gemacht** (eigenes) — this last
-only while `alt` (⌥) is held, or while it is the scheme in use. `shift` +
+lehmgefach, rgb, zeitvogel, kleines rotes schülerbuch) and **selbst gemacht** (eigenes) — this last
+only while `alt` (⌥) is held, or while it is the scheme in use. beside each name stand three small dots in its colours — what plays, the heads, the words — in the half the window shows, so a scheme can be told before it is tried. each column is as wide as its longest name and the dots need. `shift` +
 `f` leafs through them in that order (`theme::Theme::GROUPS`), past
 `eigenes` unless it is in use.
 
@@ -2010,6 +2085,7 @@ colours round. most come from machines that never left japan:
 | `lehmgefach` | the clay of the panels between the timbers: a cream ground, names in the timbers' dark, heads in burnt clay, what stands beside the names in moss green, figures in a dull violet, what plays in blue; by night the clay dark and every colour lifted|
 | `rgb` | only the colours whose channels are all full or off: white names on black, green beside them, cyan figures, magenta heads, red for what plays, pure blue behind the picked row, in the search field and in the rule (the hover a blue at half, the one exception). on white only blue, red and magenta read, with yellow, cyan and green behind the words. louder behind the words than the contrast test lets any other scheme be|
 | `zeitvogel` | the bird that lives in time, from a toy's tile with a cuckoo clock printed on it, lime and lavender tiles round it: by day the lime, paled to a linden, as the ground, dark green words, the roof's teal beside the names, heads in coral, the lavender deepened for what plays, the lavender tile behind the picked row; by night the lavender darkened to a deep violet, the clock's green lightened beside the names, the roof's teal for the heads, the lavender lit up for what plays, the lime behind the picked row. no other scheme has either ground.|
+| `kleines rotes schülerbuch` | a school book in a red cover: the cream of its pages as the ground, words in a black just short of black, and every picture screened in the cover's red rather than in the ink; what plays in a deeper red. by night the black as the ground, the page's cream as the words, the red lifted. |
 | `eigenes` | one's own, made in the menu: under „farben" four colours — ground, text, accent, heads — each with three rules (lightness, colourfulness, hue, in oklab). the rest is worked out from them: the second and third tones step from the text towards the ground, the marker, search field, rule and hover step from the ground towards the text, the faint accent goes halfway to the ground. the other half turns every lightness over and keeps the hues. kept in `[ui] custom_colours` as a code like `k1-282828-ebdbb2-fb4934-fabd2f`; under the three rules, „hex" takes the colour typed in (`#fb4934`, `fb4934` or `#f43`, enter takes it); a click on „code" copies it, „code einfügen…" takes somebody else's (with or without `k1`, `#` or spaces)|
 | `paysage d'hiver` | grey and nothing else, after the band's page: black and the greys of snow at night, what plays in pure white; light, the static grey of its header with black words |
 
@@ -2604,10 +2680,11 @@ rule draws itself in to the dot, drawn along behind it.
 
 `gerade gehört` has the newest at the top. in the radio view the library's
 figures stay away from the foot, and while a station plays the foot says where
-its song stands with last.fm, by the radio's rule: `last.fm zählt in 0:12` for
-the first thirty seconds, then `zählt beim nächsten lied` for ten seconds, then
-nothing; the song already under way when the station came on counts down four
-minutes instead, and `zählt nicht` stays for one without an artist. paused,
+its song stands with last.fm, by the radio's rule: `last.fm zählt in 0:30` for
+the first five seconds of a song, then nothing until it has been heard thirty
+seconds, then `zählt beim nächsten lied` for five seconds, then nothing; the
+song already under way when the station came on counts four minutes instead,
+and `zählt nicht` is said for five seconds for one without an artist. paused,
 the line goes, and the time paused is not counted as heard.
 `entfernen` takes a station or a kept song out.
 
@@ -3030,7 +3107,10 @@ columns, so it can go again as easily as it came. choosing `musik` or
   every episode begun and not heard to the end, under its own head
   `angefangen` at the top, then every one not begun that came out since its
   podcast was followed, under `heute`, `diese woche`, `älter`; never one
-  archived — what is heard to the end leaves by itself. then `heruntergeladen` with
+  archived — what is heard to the end leaves by itself. heard to the end,
+  or marked heard, an episode is archived with it, out of every list;
+  marked unheard it comes back (one archived while unheard stays archived),
+  and its file stays until it is archived by hand. then `heruntergeladen` with
   what the episodes fetched take on the disk beside it — while archived
   episodes are hidden, what of it is theirs too: `56.4 mb archiviert` where
   it is all theirs, `84 mb · 56 archiviert` where part, and the empty list
@@ -3152,7 +3232,9 @@ column's head under the pointer, looks (both say `sehe nach` while it does,
 their dots going round, one to three) — at rest that place says how many
 podcasts are followed, or how many a search found, as the stations' head
 does — (the feeds are still read once as the view first opens, to have
-something to show). an episode out since the podcasts were last left, and
+something to show). a feed in the home network (`localhost`, a private
+number, a name without a dot, `.local` …) is not read with the others, only
+while its podcast is chosen. the foot says `sehe nach neuen folgen` while feeds are read, except for the look at the start while kessler starts somewhere other than the podcasts: that one stays quiet until the podcasts are opened. an episode out since the podcasts were last left, and
 not yet begun, heard or archived, is new: `neu` (`new`, `新`), small and set
 close in the ground on a small plate of the accent in the top right corner of
 its picture, the same air round its letters on every side; how many beside each podcast in the first column and as `{n} neu`
@@ -3191,7 +3273,7 @@ going.
   while it is fetched to play how far —; `datei` — `datei löschen` for one
   fetched, to have the room back (playing, it stops first), for one not
   fetched `herunterladen`, to have it without playing it (see below), and
-  while it downloads how far and `herunterladen abbrechen` —; `liste` —
+  while it downloads `abbrechen` with how far small after it, `9 %` —; `liste` —
   `merken`, `archivieren` (an episode archived is greyed in the lists, or
   left out of them — see below), `als gehört markieren`, `teilen`. its
   **chapters**, where it has any — numbered as a record's tracks are, the
@@ -3295,7 +3377,7 @@ column (there while any are kept), says `gemerkt` in its row, and is never
 archived or let go of by itself — not by `ab hier archivieren`, `archivierte
 dateien löschen` or `heruntergeladene löschen nach`. `als gehört markieren` / `als
 ungehört markieren` there too, for the ones picked together as well. while
-an episode plays, its column has the sleep timer: `einschlafen: aus`, then a
+an episode plays, its column has the sleep timer: `einschlafen`, then a
 click each for 15, 30 or 60 minutes or the episode's end; the last eight
 seconds fade out, then it pauses (at the episode's end, nothing from the
 queue follows). while it runs, the foot says how long is left, `einschlafen
@@ -3319,6 +3401,11 @@ too once they are read. nothing matching, the list says so.
 
 the second column's head offers `archivierte ausblenden` / `archivierte
 einblenden` at its end under the pointer (`[ui] podcast_show_archived`).
+its name says what it holds and which list, as on the iphone: `folgen
+(neueste)`, `folgen (offen)`, `folgen (heruntergeladen)`, `folgen
+(gemerkt)`, or the podcast's own name. the music's records' column likewise:
+`alben (alle)`, `alben (zuletzt)`, `alben (kompilationen)`, under an artist
+plain `alben`.
 
 while an episode plays, the header's arrows are how far they skip — `−10`
 and `+10`, as far as the podcasts' tab says — and repeat and shuffle are not
@@ -3346,7 +3433,9 @@ radio's columns too — a drag holds until kessler is quit).
   tone, in the ink with a hand under the pointer: a time goes there in the
   episode playing, or starts the episode there; an address opens in the
   browser (a mail address in the mail program). a podcast's own description
-  has its addresses to click the same way.
+  has its addresses to click the same way. only web and mail addresses open,
+  wherever they come from (a feed, show notes, a station's entry); anything
+  else — a file, a program, another kind of link — is not handed on.
 - **downloaded without playing.** `herunterladen` — on the episode's page, in its
   right-click menu, and for several picked at once — fetches it in the
   background while nothing plays, one after the other beside an episode
@@ -3852,6 +3941,9 @@ left as drawn) or `aus` (the outline as the face draws it, as a pdf shows it
 — softer at small sizes, but no letter bent out of shape: in muto at label
 size the h could come out oddly).
 
+`trenner` under schrift (`[ui] fact_comma`) says what stands between the
+facts on one line — `2018 · jazz` (the default) or `2018, jazz`.
+
 **junicode** (peter s. a config still naming it gets asap. a stylistic set
 that redraws most of the alphabet is still one row under `alternativen`
 (`ss06:*`), not a row a letter.
@@ -3994,7 +4086,9 @@ whether the terminal may steer the finder). where swift, `tiffutil` or the
 finder are not to be had, the plain image as before. the steps live in
 `bundle/dmg-dress.sh`, which `notarize.sh` uses too. an image of the same
 version still open from the last build is ejected first; the finder is given
-up to 20 seconds to see the new one and up to three tries to dress it.
+up to 20 seconds to see the new one and up to three tries to dress it; when
+another disk of the same name is still mounted, the build says so and stops
+instead.
 `KESSLER_REQUIRE_DMG_BACKGROUND=1` makes `notarize.sh` stop rather than sign
 and notarize a dmg without the picture.
 
@@ -4057,8 +4151,8 @@ coco壱番屋, ochsenblut, rgb hell, zeitvogel), else the grey tinted in one
 of its hues, so no two schemes' icons come out alike (gnome dunkel,
 soulseek, x68000, runebending, wilder mann, lehmgefach dunkel); paysage
 d'hiver's night takes its marker's dark grey, or the running app would be
-the closed one's white k on black —, as tall as the shipped one shows (on a mac 0.48 of the tile, as
-macos 26 draws the layered icon, and elsewhere 0.48 of the canvas — set
+the closed one's white k on black —, as tall as the shipped one shows (0.48 of the tile on every desktop —
+the mac's, gnome's, kde's — as macos 26 draws the layered icon; set
 a little finer, as on the iphone) and
 centred halfway between its outline and its weight, across and down, so its
 stem does not pull it to the left nor its bowl and legs down, and again whenever the scheme or the typeface changes

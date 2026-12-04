@@ -332,6 +332,9 @@ pub struct UiConfig {
     /// beside the radio's „gerade gehört" do, rather than at the title's. Off:
     /// as big as the title.
     pub small_length: bool,
+    /// What stands between facts on one line — „2018 · experimental": the
+    /// middle dot, or a plain comma. Off: the dot.
+    pub fact_comma: bool,
     /// Whether every one of the iPod, the information, the words, the others
     /// and the log can stand open at once, each in a column of its own right of
     /// the queue, rather than one of them at a time. Only in a window wide
@@ -682,6 +685,7 @@ impl Default for UiConfig {
             merged_bitrate: true,
             numbers_right: false,
             small_length: false,
+            fact_comma: false,
             device_mark: "wort".into(),
             notify: false,
             update_on_start: false,

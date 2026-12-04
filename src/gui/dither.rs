@@ -25,7 +25,9 @@ pub enum Screen {
     Ordered,
     /// A clustered-dot screen at 45°, the way a newspaper is printed: the dots
     /// grow and shrink rather than scattering, so mid tones read as grey from
-    /// a step back and as rosettes up close.
+    /// a step back and as rosettes up close. Covers draw it with round dots at
+    /// the screen's own pixels ([`halftone_levels`]), each tone on its own
+    /// angle; elsewhere the 8×8 table.
     Halftone,
     /// Floyd–Steinberg: the error at each dot is handed on to its neighbours.
     /// No pattern at all, which reads as photographic — and as noise when the
@@ -302,6 +304,101 @@ pub fn screen_levels(grey: &[u8], width: u32, height: u32, method: Screen, tones
     }
 }
 
+/// A printed screen of round dots, worked out at the screen's own pixels
+/// rather than one decision a dot: `period` pixels from one dot to the next,
+/// at 45° as print sets a single ink, the dots growing until they touch at
+/// mid grey and the gaps shrinking to holes past it. In three or four tones
+/// each tone has its own angle, as each plate has in four-colour print —
+/// the ink at 45°, the others at 15° and 75° — so they lie beside one
+/// another in rosettes rather than on top of one another.
+pub fn halftone_levels(grey: &[u8], width: u32, height: u32, tones: u8, period: f32) -> Vec<u8> {
+    let count = (width as usize).saturating_mul(height as usize);
+    if grey.len() < count || count == 0 {
+        return vec![0; count];
+    }
+    let top = tones.clamp(2, 4) - 1;
+    let period = period.max(2.0);
+    let angles: Vec<(f32, f32)> = (0..top)
+        .map(|step| {
+            let degrees = if step + 1 == top { 45.0f32 } else if (top - 1 - step) % 2 == 1 { 15.0 } else { 75.0 };
+            degrees.to_radians().sin_cos()
+        })
+        .collect();
+    levelled_by(grey, width, height, tones, |x, y, step| {
+        let (sin, cos) = angles[usize::from(step).min(angles.len() - 1)];
+        dot_threshold(x, y, period, sin, cos)
+    })
+}
+
+/// The threshold of a round-dot screen at (`x`, `y`): lowest at each dot's
+/// middle, so a dot grows outwards from it. The spot — the two waves across
+/// the cell added — is not spread evenly between its ends, so it is put
+/// through its own distribution: a grey of a third sets a third of the
+/// pixels, and the tone is kept as by the other screens.
+fn dot_threshold(x: u32, y: u32, period: f32, sin: f32, cos: f32) -> i16 {
+    use std::f32::consts::TAU;
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let u = (fx * cos + fy * sin) / period;
+    let v = (fy * cos - fx * sin) / period;
+    let spot = ((u * TAU).cos() + (v * TAU).cos()) / 2.0;
+    let share = spot_share(spot);
+    ((1.0 - share) * 254.0).round() as i16
+}
+
+/// How much of a dot's cell has a spot no higher than `spot` (-1 … 1).
+fn spot_share(spot: f32) -> f32 {
+    const BINS: usize = 1024;
+    static TABLE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        use std::f32::consts::TAU;
+        const SIDE: usize = 256;
+        let mut counts = vec![0u32; BINS];
+        for a in 0..SIDE {
+            for b in 0..SIDE {
+                let (u, v) = ((a as f32 + 0.5) / SIDE as f32, (b as f32 + 0.5) / SIDE as f32);
+                let spot = ((u * TAU).cos() + (v * TAU).cos()) / 2.0;
+                let bin = (((spot + 1.0) / 2.0) * BINS as f32) as usize;
+                counts[bin.min(BINS - 1)] += 1;
+            }
+        }
+        let mut sum = 0u32;
+        counts
+            .iter()
+            .map(|c| {
+                sum += c;
+                sum as f32 / (SIDE * SIDE) as f32
+            })
+            .collect()
+    });
+    let bin = (((spot + 1.0) / 2.0) * BINS as f32) as usize;
+    table[bin.min(BINS - 1)]
+}
+
+/// [`levelled`], with a threshold that may differ from one step between
+/// tones to the next.
+fn levelled_by(grey: &[u8], width: u32, height: u32, tones: u8, threshold: impl Fn(u32, u32, u8) -> i16) -> Vec<u8> {
+    let top = i16::from(tones.clamp(2, 4)) - 1;
+    let mut out = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let stretched = grey[(y * width + x) as usize] as i16 * top;
+            let step = (stretched / 255).min(top);
+            let within = stretched - step * 255;
+            let up = step < top && within > threshold(x, y, step as u8);
+            out.push(step as u8 + up as u8);
+        }
+    }
+    out
+}
+
+/// How far apart a halftone's dots stand, in pixels of a picture `pixels`
+/// across that would otherwise be screened `grain` dots across: two and a
+/// half of those dots — finer than the table's eight did, and round dots
+/// still at the finest, three pixels apart.
+pub fn halftone_period(pixels: u32, grain: u32) -> f32 {
+    (2.5 * pixels as f32 / grain.max(1) as f32).max(3.0)
+}
+
 /// [`thresholded`] between `tones` levels: the brightness stretched over
 /// one step fewer, and the threshold deciding within the step it falls in.
 fn levelled(grey: &[u8], width: u32, height: u32, tones: u8, threshold: impl Fn(u32, u32) -> i16) -> Vec<u8> {
@@ -470,6 +567,25 @@ const GRAIN_MAX: f32 = 768.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The round dots keep the tone: a grey of a quarter, a half, three
+    /// quarters sets about as many pixels, at any spacing and in more tones.
+    #[test]
+    fn round_dots_keep_the_tone() {
+        for period in [3.0, 5.0, 11.3] {
+            for v in [64u8, 128, 192] {
+                let field = vec![v; 128 * 128];
+                let set = halftone_levels(&field, 128, 128, 2, period).iter().filter(|l| **l == 1).count();
+                let share = set as f32 / (128.0 * 128.0);
+                let want = f32::from(v) / 255.0;
+                assert!((share - want).abs() < 0.06, "period {period}, grey {v}: {share} against {want}");
+            }
+        }
+        let field = vec![128u8; 128 * 128];
+        let levels = halftone_levels(&field, 128, 128, 3, 6.0);
+        let mean = levels.iter().map(|l| f32::from(*l)).sum::<f32>() / levels.len() as f32;
+        assert!((mean - 1.0).abs() < 0.1, "three tones: {mean}");
+    }
 
     /// Three tones keep the tone as two do: black stays empty, white all
     /// ink, a mid grey mostly the second colour, and every method agrees

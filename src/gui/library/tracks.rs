@@ -137,7 +137,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
 
         if merged {
             let line = text::row_line(ui, m.row, Role::Label);
-            let name = text::line(ui, tr!("alben"), Role::Label, palette.heading());
+            let name = text::line(ui, &app.albums_head(), Role::Label, palette.heading());
             let at = egui::pos2(content.left(), text::on_line(&name, rect.top(), line));
             let name_width = name.size().x;
             head_field(ui, at, name_width);
@@ -262,7 +262,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                                 line.push(if len == 1 { tr!("1 titel").to_string() } else { tr!("{} titel", text::count(len as u64)) });
                             }
                             line.extend(app.config.ui.merged_bitrate.then(|| heading_bitrate(run)).flatten());
-                            (vec![line.join(" · ")], None)
+                            (vec![line.join(crate::gui::text::dot())], None)
                         } else if artist.is_none() && !two_lines {
                             (split_facts(ui, &under, words_room(head_cover, width, m)), artist)
                         } else {
@@ -649,7 +649,7 @@ pub(super) fn facts_line(facts: &[String], count: Option<usize>, bitrate: Option
     }
     under.extend(facts.iter().cloned());
     under.extend(bitrate.map(str::to_string));
-    under.join(" · ")
+    under.join(crate::gui::text::dot())
 }
 
 /// The facts as the lines they take in `room`: one where they fit, else two,
@@ -659,10 +659,10 @@ pub(super) fn split_facts(ui: &Ui, said: &str, room: f32) -> Vec<String> {
     if wide(said) <= room {
         return vec![said.to_string()];
     }
-    let parts: Vec<&str> = said.split(" · ").collect();
-    let fit = (1..parts.len()).rev().find(|&n| wide(&parts[..n].join(" · ")) <= room);
+    let parts: Vec<&str> = said.split(crate::gui::text::dot()).collect();
+    let fit = (1..parts.len()).rev().find(|&n| wide(&parts[..n].join(crate::gui::text::dot())) <= room);
     match fit {
-        Some(n) => vec![parts[..n].join(" · "), parts[n..].join(" · ")],
+        Some(n) => vec![parts[..n].join(crate::gui::text::dot()), parts[n..].join(crate::gui::text::dot())],
         None => vec![said.to_string()],
     }
 }

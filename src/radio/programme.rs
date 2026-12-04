@@ -411,14 +411,10 @@ fn strip_tags(text: &str) -> String {
     out
 }
 
-/// NTS writes some titles with their HTML entities still in.
+/// NTS writes some titles with their HTML entities still in — numbered
+/// ones too, „&#039;" — read as a feed's are.
 fn unescape(title: &str) -> String {
-    title
-        .replace("&amp;", "&")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
+    crate::podcast::feed::unescape(title)
 }
 
 /// Where a show's picture is kept, by its address.
@@ -574,6 +570,14 @@ impl Programme {
 
 #[cfg(test)]
 mod tests {
+
+    /// Numbered entities as well as named ones, as NTS sends them.
+    #[test]
+    fn titles_lose_their_entities() {
+        assert_eq!(super::unescape("asher g&#039;s caribbean memories (R)"), "asher g's caribbean memories (R)");
+        assert_eq!(super::unescape("soup to nuts w/ anu &amp; anna"), "soup to nuts w/ anu & anna");
+    }
+
     use super::*;
 
     #[test]

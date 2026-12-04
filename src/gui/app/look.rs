@@ -614,13 +614,14 @@ impl GuiApp {
         if now.scrobbled {
             return None;
         }
-        if now.artist.is_none() {
-            return Some(OnAirScrobble::Never);
-        }
         let heard = now.heard_secs(chrono::Local::now(), self.radio_paused_since);
+        if now.artist.is_none() {
+            return (heard < SCROBBLE_SAID_SECS as i64).then_some(OnAirScrobble::Never);
+        }
         let needed = if now.from_start { super::radio::RADIO_SCROBBLE_AFTER } else { crate::lastfm::watch::ENOUGH_SECS as i64 };
         Some(match needed - heard {
-            left if left > 0 => OnAirScrobble::Listening(left as u64),
+            left if left > 0 && heard < SCROBBLE_SAID_SECS as i64 => OnAirScrobble::Listening(left as u64),
+            left if left > 0 => return None,
             left if left > -COUNTS_SAID_SECS => OnAirScrobble::Counts,
             _ => return None,
         })
@@ -657,12 +658,16 @@ impl GuiApp {
                     OnAirScrobble::Never => tr!("last.fm  zählt nicht").to_string(),
                 });
             }
+            let (heard, since) = self.scrobble_watch.heard().unwrap_or((0.0, None));
+            let fresh = heard < SCROBBLE_SAID_SECS;
             match self.scrobble_watch.standing() {
-                Some(Standing::Counted) => return Some(tr!("last.fm  gezählt").to_string()),
-                Some(Standing::Never) if short => return Some(tr!("last.fm  nicht").to_string()),
-                Some(Standing::Never) => return Some(tr!("last.fm  zählt nicht").to_string()),
-                Some(Standing::Listening { left }) => return Some(counting(left.ceil() as u64)),
-                None => {}
+                Some(Standing::Counted) if since.is_some_and(|s| s < SCROBBLE_SAID_SECS) => {
+                    return Some(tr!("last.fm  gezählt").to_string())
+                }
+                Some(Standing::Never) if fresh && short => return Some(tr!("last.fm  nicht").to_string()),
+                Some(Standing::Never) if fresh => return Some(tr!("last.fm  zählt nicht").to_string()),
+                Some(Standing::Listening { left }) if fresh => return Some(counting(left.ceil() as u64)),
+                _ => {}
             }
         }
         match scrobbler.waiting() {
@@ -686,7 +691,7 @@ impl GuiApp {
         if self.total_bytes > 0 {
             said.push(crate::ipod::format_bytes(self.total_bytes));
         }
-        Some(said.join(" · "))
+        Some(said.join(crate::gui::text::dot()))
     }
 
     /// The same, short enough for the compact header line: the time left and
@@ -769,7 +774,11 @@ impl GuiApp {
 /// Where the song on the air stands with last.fm — see
 /// [`GuiApp::radio_scrobble_standing`]. How long „last.fm zählt" stands once a
 /// station's song has been heard long enough.
-const COUNTS_SAID_SECS: i64 = 10;
+const COUNTS_SAID_SECS: i64 = 5;
+
+/// How long the foot says where a track stands with last.fm — at its start,
+/// and once it has counted — before the words fade.
+const SCROBBLE_SAID_SECS: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::gui) enum OnAirScrobble {

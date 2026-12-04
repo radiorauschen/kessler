@@ -475,7 +475,7 @@ fn html_entity(name: &str) -> Option<char> {
 
 /// The entities XML names, the numbered ones, and HTML's named ones (see
 /// [`html_entity`]).
-fn unescape(text: &str) -> String {
+pub fn unescape(text: &str) -> String {
     if !text.contains('&') {
         return text.to_string();
     }

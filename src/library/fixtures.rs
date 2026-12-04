@@ -7,7 +7,7 @@
 //! arrive exactly as they left.
 //!
 //! One silent fragment per format Kessler claims to play, each a real file
-//! made by a real encoder: MPEG frames, a FLAC stream, AAC and Apple Lossless in an MP4 box, Vorbis in Ogg, and PCM in RIFF, in AIFF and in AIFF-C. None carries a tag;
+//! made by a real encoder: MPEG frames, a FLAC stream, AAC and Apple Lossless in an MP4 box, Vorbis and Opus in Ogg, and PCM in RIFF, in AIFF and in AIFF-C. None carries a tag;
 //! all are enough for a tag library to identify the format, and for the
 //! decoder to prove it can open it. The MP4 one is written the way iTunes
 //! writes one — its index in front of its audio — because with the two the
@@ -244,6 +244,17 @@ pub const AIFC: &str = concat!(
     "0000000000000000000000000000000000000000000000000000000000000000000000000000",
     "0000000000000000000000000000000000000000000000000000000000000000000000000000",
     "000000000000000000000000000000000000000000000000000000000000000000000000",
+);
+
+/// Opus in Ogg, mono, a tenth of a second of silence.
+pub const OPUS: &str = concat!(
+    "4f6767530002000000000000000000000000000000000228b57201134f707573486561640101",
+    "380180bb00000000004f6767530000000000000000000000000000010000004995be54012e4f",
+    "707573546167730600000066666d7065670100000014000000656e636f6465723d4c61766320",
+    "6c69626f7075734f6767530004f8130000000000000000000002000000e6c9676b060f111212",
+    "1212780be4c136ecc58d8c494699a426b07807c97227e144ea55f1f0c0d5dde952607807c979",
+    "c8c957c0a21223faef67f364c0e07807c979c8c957c0a21223faef67f364c0e07807c979c8c9",
+    "57c0a21223faef67f364c0e07807c979c8c957c0a21223faef67f364c0e0"
 );
 
 pub fn bytes(hex: &str) -> Vec<u8> {

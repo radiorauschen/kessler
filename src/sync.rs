@@ -36,6 +36,38 @@ const KEPT_DAYS: i64 = 180;
 /// whole seconds in the file.
 const SAME_PLACE_SECS: i64 = 1;
 
+/// How far ahead of this machine's clock a time read may lie: clocks differ a
+/// little, but a time far in the future would win every comparison forever.
+const AHEAD_SECS: i64 = 86_400;
+
+/// The furthest an episode can have been left, in seconds: a week. A place
+/// further on is not a place but a broken number.
+const FURTHEST_PLACE_SECS: i64 = 7 * 86_400;
+
+/// The highest bit rate believed, in kbit/s; above it, unknown.
+const HIGHEST_BITRATE: u32 = 100_000;
+
+/// The largest sync file read. Even a long-kept one is a few hundred
+/// kilobytes; anything far bigger is not one, and is not read whole into
+/// memory. The same on every side, so none writes what another refuses.
+pub const LARGEST_FILE: u64 = 8 * 1024 * 1024;
+
+/// The most entries taken from the file, per list: far more than anyone
+/// keeps, few enough that a file stuffed with them does not have this side
+/// read tens of thousands of feeds. What lies beyond is left unread.
+const MOST_STATIONS: usize = 2_000;
+const MOST_SHOWS: usize = 2_000;
+const MOST_EPISODES: usize = 20_000;
+const MOST_SONGS: usize = 5_000;
+/// The most files the phone is said to hold.
+const MOST_ON_PHONE: usize = 100_000;
+
+/// The longest text taken from the file, in characters; longer is cut.
+const LONGEST_TEXT: usize = 1_000;
+
+/// The longest address taken from the file; a longer one is none.
+const LONGEST_ADDRESS: usize = 2_048;
+
 /// A station, as the book and the file keep it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -183,6 +215,11 @@ pub enum Problem {
     Newer,
     /// The folder, or a file, could not be written.
     Failed(String),
+    /// iCloud Drive has taken the file off this Mac and left its stand-in
+    /// (`library::cloud_stand_in`). It has been asked back; nothing is
+    /// written meanwhile, or the file would be written over from this side
+    /// alone and iCloud would keep two of them.
+    InTheCloud,
 }
 
 /// How a look went: whether what this side holds changed.
@@ -266,7 +303,98 @@ impl ShowEntry {
     }
 }
 
+/// Whether an address is one to go out to: `http` or `https`, nothing a
+/// file of this machine could be read through, no spaces or control
+/// characters, and not overlong. Addresses in the local network are fine —
+/// see [`public`] for where they are not.
+pub fn web(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    (lower.starts_with("http://") || lower.starts_with("https://"))
+        && url.len() <= LONGEST_ADDRESS
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Whether a web address points out into the internet rather than at this
+/// machine or the network it stands in ([`crate::net::in_home_network`]).
+/// What is fetched without being asked — a picture, a station's page —
+/// comes from the file only with such an address: otherwise whoever writes
+/// in the folder could have every side of the sync send requests to a
+/// router or a device at home. A station and a feed may stay at home: the
+/// station plays only when chosen, and such a feed is read only when its
+/// podcast is opened, not with all the others.
+pub fn public(url: &str) -> bool {
+    web(url) && !crate::net::in_home_network(url)
+}
+
+/// `text` cut to [`LONGEST_TEXT`] characters.
+fn clipped(text: &str) -> String {
+    text.chars().take(LONGEST_TEXT).collect()
+}
+
 impl Book {
+    /// The book held to what can be: times not before 1970 and not more
+    /// than [`AHEAD_SECS`] ahead of `now`, places within a week, bit rates
+    /// believable. An entry with a time before 1970 or a place beyond a week
+    /// goes. A file from elsewhere is read through this, and so is the book,
+    /// which may have taken such numbers in before.
+    pub fn tamed(mut self, now: i64) -> Book {
+        let latest = now.saturating_add(AHEAD_SECS);
+        let time = |t: i64| t.min(latest);
+        self.order = if self.order < 0 { 0 } else { time(self.order) };
+        self.stations.retain(|s| s.changed >= 0);
+        for s in &mut self.stations {
+            s.changed = time(s.changed);
+            if s.bitrate > HIGHEST_BITRATE {
+                s.bitrate = 0;
+            }
+        }
+        self.shows.retain(|s| s.changed >= 0);
+        for s in &mut self.shows {
+            s.changed = time(s.changed);
+        }
+        self.episodes.retain(|e| e.changed >= 0 && e.place <= FURTHEST_PLACE_SECS);
+        for e in &mut self.episodes {
+            e.changed = time(e.changed);
+            e.place = e.place.max(0);
+        }
+        self.songs.retain(|s| s.changed >= 0);
+        for s in &mut self.songs {
+            s.changed = time(s.changed);
+        }
+        if self.phone.changed < 0 {
+            self.phone = PhoneHas::default();
+        }
+        self.phone.changed = time(self.phone.changed);
+        self
+    }
+
+    /// The book as the file holds it: only web addresses ([`web`]), and a
+    /// picture or a station's page only from out in the internet
+    /// ([`public`]). A station or podcast whose own address is none stays
+    /// out; a picture or home page that is none, or not public, is left
+    /// empty. A station and a feed in the home network stay: the station
+    /// plays only when chosen, and such a feed is read only when its podcast
+    /// is opened. Read from a file, an address could otherwise point at a
+    /// file of this machine or a device at home; what this side holds with
+    /// such an address stays here, untouched, and is not passed on.
+    pub fn webbed(mut self) -> Book {
+        let address = |a: &mut String| {
+            if !public(a) {
+                a.clear();
+            }
+        };
+        self.stations.retain(|s| web(&s.url));
+        for s in &mut self.stations {
+            address(&mut s.favicon);
+            address(&mut s.homepage);
+        }
+        self.shows.retain(|s| web(&s.feed));
+        for s in &mut self.shows {
+            address(&mut s.artwork);
+        }
+        self
+    }
+
     /// The addresses of the stations kept, in their order.
     fn kept_order(&self) -> Vec<&str> {
         self.stations.iter().filter(|s| !s.gone).map(|s| s.url.as_str()).collect()
@@ -521,25 +649,26 @@ pub fn merge(ours: &Book, theirs: &Book, now: i64) -> Book {
     Book { order: ours.order.max(theirs.order), stations, shows, episodes, songs, phone }
 }
 
-/// What the file says, or why it cannot be used.
-pub fn parse(text: &str) -> Result<Book, Problem> {
+/// What the file says, held to what can be at `now` ([`Book::tamed`]), or
+/// why it cannot be used.
+pub fn parse(text: &str, now: i64) -> Result<Book, Problem> {
     let json = Json::parse(text).ok_or(Problem::Unreadable)?;
     let format = json.get("format").and_then(Json::as_number).ok_or(Problem::Unreadable)?;
     if format > FORMAT {
         return Err(Problem::Newer);
     }
     let number = |j: &Json, key: &str| j.get(key).and_then(Json::as_number).unwrap_or(0.0);
-    let text = |j: &Json, key: &str| j.text(key).unwrap_or("").to_string();
+    let text = |j: &Json, key: &str| clipped(j.text(key).unwrap_or(""));
     let mut book = Book::default();
 
     let stations = json.get("stations");
     if let Some(stations) = stations {
         book.order = number(stations, "order") as i64;
-        for s in stations.list("kept") {
+        for s in stations.list("kept").iter().take(MOST_STATIONS) {
             let (Some(url), Some(name)) = (s.text("url"), s.text("name")) else { continue };
             book.stations.push(StationEntry {
                 url: url.to_string(),
-                name: name.to_string(),
+                name: clipped(name),
                 changed: number(s, "changed") as i64,
                 gone: false,
                 favicon: text(s, "favicon"),
@@ -549,33 +678,33 @@ pub fn parse(text: &str) -> Result<Book, Problem> {
                 language: text(s, "language"),
                 tags: text(s, "tags"),
                 codec: text(s, "codec"),
-                bitrate: number(s, "bitrate").max(0.0) as u32,
+                bitrate: number(s, "bitrate").clamp(0.0, f64::from(u32::MAX)) as u32,
             });
         }
-        for s in stations.list("gone") {
+        for s in stations.list("gone").iter().take(MOST_STATIONS) {
             let Some(url) = s.text("url") else { continue };
             book.stations.push(StationEntry { url: url.to_string(), changed: number(s, "changed") as i64, gone: true, ..Default::default() });
         }
     }
     if let Some(podcasts) = json.get("podcasts") {
-        for s in podcasts.list("followed") {
+        for s in podcasts.list("followed").iter().take(MOST_SHOWS) {
             let (Some(feed), Some(title)) = (s.text("feed"), s.text("title")) else { continue };
             book.shows.push(ShowEntry {
                 feed: feed.to_string(),
-                title: title.to_string(),
+                title: clipped(title),
                 changed: number(s, "changed") as i64,
                 gone: false,
                 author: text(s, "author"),
                 artwork: text(s, "artwork"),
             });
         }
-        for s in podcasts.list("gone") {
+        for s in podcasts.list("gone").iter().take(MOST_SHOWS) {
             let Some(feed) = s.text("feed") else { continue };
             book.shows.push(ShowEntry { feed: feed.to_string(), changed: number(s, "changed") as i64, gone: true, ..Default::default() });
         }
     }
-    for e in json.list("episodes") {
-        let Some(audio) = e.text("audio") else { continue };
+    for e in json.list("episodes").iter().take(MOST_EPISODES) {
+        let Some(audio) = e.text("audio").filter(|a| a.len() <= LONGEST_ADDRESS) else { continue };
         book.episodes.push(EpisodeEntry {
             audio: audio.to_string(),
             place: number(e, "place").max(0.0).round() as i64,
@@ -584,37 +713,56 @@ pub fn parse(text: &str) -> Result<Book, Problem> {
         });
     }
     if let Some(songs) = json.get("songs") {
-        for s in songs.list("kept") {
+        for s in songs.list("kept").iter().take(MOST_SONGS) {
             let Some(title) = s.text("title") else { continue };
             book.songs.push(SongEntry {
                 artist: text(s, "artist"),
-                title: title.to_string(),
+                title: clipped(title),
                 changed: number(s, "changed") as i64,
                 gone: false,
                 station: text(s, "station"),
                 at: text(s, "at"),
             });
         }
-        for s in songs.list("gone") {
+        for s in songs.list("gone").iter().take(MOST_SONGS) {
             let Some(title) = s.text("title") else { continue };
-            book.songs.push(SongEntry { artist: text(s, "artist"), title: title.to_string(), changed: number(s, "changed") as i64, gone: true, ..Default::default() });
+            book.songs.push(SongEntry { artist: text(s, "artist"), title: clipped(title), changed: number(s, "changed") as i64, gone: true, ..Default::default() });
         }
     }
     if let Some(phone) = json.get("iphone") {
         book.phone.changed = number(phone, "changed") as i64;
         if let Some(Json::Object(pairs)) = phone.get("has") {
-            for (key, stamp) in pairs {
-                if let Some(stamp) = stamp.as_str() {
+            for (key, stamp) in pairs.iter().take(MOST_ON_PHONE) {
+                if let Some(stamp) = stamp.as_str().filter(|s| s.len() <= 64 && key.len() <= 64) {
                     book.phone.has.insert(key.clone(), stamp.to_string());
                 }
             }
         }
     }
-    Ok(book)
+    Ok(book.webbed().tamed(now))
 }
 
-/// The file's text for `book`, written by `by` at `written`.
+/// The sync file's text in `folder`, if there is one: `Ok(None)` without
+/// one, and unreadable when it is far larger than any sync file is.
+fn read_file(folder: &Path) -> Result<Option<String>, Problem> {
+    let file = folder.join(FILE);
+    match std::fs::metadata(&file) {
+        Ok(meta) if meta.len() > LARGEST_FILE => return Err(Problem::Unreadable),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Problem::Failed(e.to_string())),
+    }
+    match std::fs::read(&file) {
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| Problem::Unreadable),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Problem::Failed(e.to_string())),
+    }
+}
+
+/// The file's text for `book`, written by `by` at `written` — its web
+/// addresses only ([`Book::webbed`]).
 pub fn write(book: &Book, by: &str, written: i64) -> String {
+    let book = &book.clone().webbed();
     let mut out = String::new();
     out.push_str("{\n");
     out.push_str("  \"format\": 1,\n");
@@ -720,7 +868,8 @@ pub fn write(book: &Book, by: &str, written: i64) -> String {
 /// What kessler on the iPhone holds of what was sent to it, by key and
 /// stamp, as it said in the file in `folder` — empty without one.
 pub fn phone_has(folder: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(folder.join(FILE)).ok().and_then(|text| parse(&text).ok()).map(|book| book.phone.has).unwrap_or_default()
+    let now = chrono::Utc::now().timestamp();
+    read_file(folder).ok().flatten().and_then(|text| parse(&text, now).ok()).map(|book| book.phone.has).unwrap_or_default()
 }
 
 /// A JSON array of written items, one to a line.
@@ -881,14 +1030,17 @@ fn apply(result: &Book, kept: &mut Kept, by_audio: &HashMap<String, String>) -> 
 /// what this side holds changed.
 pub fn run(folder: &Path) -> Outcome {
     let file = folder.join(FILE);
-    let theirs = match std::fs::read_to_string(&file) {
-        Ok(text) => Some(parse(&text)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(Problem::Failed(e.to_string())),
-    };
+    if crate::library::in_the_cloud(&file) {
+        crate::library::fetch_from_cloud(&file);
+        return Err(Problem::InTheCloud);
+    }
     let now = chrono::Utc::now().timestamp();
+    let theirs = match read_file(folder)? {
+        Some(text) => Some(parse(&text, now)?),
+        None => None,
+    };
     let mut kept = Kept::read();
-    let book = read_book().unwrap_or_default();
+    let book = read_book().unwrap_or_default().tamed(now);
     let mut feeds: Vec<String> = kept.show.iter().map(|s| s.feed.clone()).collect();
     if let Some(theirs) = &theirs {
         feeds.extend(theirs.shows.iter().filter(|s| !s.gone).map(|s| s.feed.clone()));
@@ -906,12 +1058,32 @@ pub fn run(folder: &Path) -> Outcome {
     if result != book {
         write_book(&result)?;
     }
-    if theirs.as_ref().map(Book::normalised) != Some(result.normalised()) {
+    if theirs.as_ref().map(Book::normalised) != Some(result.clone().webbed().normalised()) {
         let text = write(&result, by(), now);
         let aside = folder.join(format!("{FILE}.tmp"));
-        std::fs::write(&aside, text).and_then(|()| std::fs::rename(&aside, &file)).map_err(|e| Problem::Failed(e.to_string()))?;
+        let written = write_new(&aside, text.as_bytes()).and_then(|()| std::fs::rename(&aside, &file));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&aside);
+            return Err(Problem::Failed(e.to_string()));
+        }
     }
     Ok(changed)
+}
+
+/// A file made anew where `path` is: whatever was there before — a link
+/// someone left to a file elsewhere above all — taken away, not written
+/// through. Whoever can write in the sync folder can leave such a link under
+/// a name kessler writes; renaming onto a link replaces the link, writing
+/// into one would write wherever it pointed.
+pub fn new_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let _ = std::fs::remove_file(path);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+/// `bytes` in a file made anew where `path` is ([`new_file`]).
+pub fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    new_file(path)?.write_all(bytes)
 }
 
 /// Who writes, for the file to say.
@@ -936,7 +1108,23 @@ pub fn fingerprint(folder: &Path) -> Vec<Option<(std::time::SystemTime, u64)>> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A sync file iCloud Drive took off the Mac is waited for, not written
+    /// over: only its stand-in is there, and it stays the only thing there.
+    #[test]
+    fn a_file_waiting_in_icloud_is_not_written_over() {
+        let folder = std::env::temp_dir().join("kessler-sync-icloud");
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!(".{FILE}.icloud")), b"stand-in").unwrap();
+        assert_eq!(run(&folder), Err(Problem::InTheCloud));
+        assert!(!folder.join(FILE).exists());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
     use super::*;
+
+    /// A time to read files at, a little after those in them.
+    const NOW: i64 = 1_800_000_000;
 
     fn station(url: &str, name: &str) -> Station {
         Station { url: url.into(), name: name.into(), ..Default::default() }
@@ -1056,7 +1244,7 @@ mod tests {
                 StationEntry { url: "https://a/\"fip\"".into(), name: "fip".into(), changed: 5, codec: "AAC".into(), bitrate: 192, ..Default::default() },
                 StationEntry { url: "https://b".into(), changed: 3, gone: true, ..Default::default() },
             ],
-            shows: vec![ShowEntry { feed: "https://f".into(), title: "the daily".into(), changed: 4, author: "nyt".into(), ..Default::default() }],
+            shows: vec![ShowEntry { feed: "https://f.example".into(), title: "the daily".into(), changed: 4, author: "nyt".into(), ..Default::default() }],
             episodes: vec![EpisodeEntry { audio: "https://e.mp3".into(), place: 1312, heard: false, changed: 6 }],
             songs: vec![
                 SongEntry { artist: "nina simone".into(), title: "sinnerman".into(), changed: 8, station: "fip".into(), at: "2026-11-27 21:30".into(), ..Default::default() },
@@ -1065,7 +1253,7 @@ mod tests {
             phone: PhoneHas { changed: 10, has: BTreeMap::from([("0123abcd".into(), "4567-1764000000".into()), ("ffee".into(), "1-2".into())]) },
         };
         let text = write(&book, "mac", 9);
-        assert_eq!(parse(&text), Ok(book));
+        assert_eq!(parse(&text, NOW), Ok(book));
     }
 
     #[test]
@@ -1075,24 +1263,190 @@ mod tests {
         assert_eq!(merge(&said(9, "mine"), &said(5, "theirs"), 100).phone, said(9, "mine").phone);
         let noted = note_local(&said(9, "kept"), &Local::default(), 100);
         assert_eq!(noted.phone, said(9, "kept").phone);
-        let phone = parse(r#"{"format":1,"iphone":{"changed":1795922285,"has":{"k1":"100-2","k2":"7-9"}}}"#).unwrap().phone;
+        let phone = parse(r#"{"format":1,"iphone":{"changed":1795922285,"has":{"k1":"100-2","k2":"7-9"}}}"#, NOW).unwrap().phone;
         assert_eq!(phone.changed, 1_795_922_285);
         assert_eq!(phone.has.get("k1").map(String::as_str), Some("100-2"));
         assert_eq!(phone.has.len(), 2);
-        assert_eq!(parse("{\"format\": 1}").unwrap().phone, PhoneHas::default());
+        assert_eq!(parse("{\"format\": 1}", NOW).unwrap().phone, PhoneHas::default());
     }
 
     #[test]
     fn a_newer_or_broken_file_is_not_used() {
-        assert_eq!(parse("{\"format\": 2}"), Err(Problem::Newer));
-        assert_eq!(parse("{\"format\": 1, \"stations\": "), Err(Problem::Unreadable));
-        assert_eq!(parse("{\"format\": 1}"), Ok(Book::default()), "everything but the format may be missing");
+        assert_eq!(parse("{\"format\": 2}", NOW), Err(Problem::Newer));
+        assert_eq!(parse("{\"format\": 1, \"stations\": ", NOW), Err(Problem::Unreadable));
+        assert_eq!(parse("{\"format\": 1}", NOW), Ok(Book::default()), "everything but the format may be missing");
+    }
+
+    /// `place`, `changed`, `order` and `bitrate` at the end of i64, as a
+    /// broken or hostile file might hold them: read without a panic and held
+    /// to what can be, and put together and written back without one.
+    #[test]
+    fn huge_numbers_are_held_to_what_can_be() {
+        let max = i64::MAX;
+        let text = format!(
+            r#"{{"format":1,"stations":{{"order":{max},"kept":[{{"url":"https://a","name":"a","changed":{max},"bitrate":{max}}}],"gone":[]}},"episodes":[{{"audio":"https://e.mp3","place":{max},"heard":false,"changed":5}},{{"audio":"https://f.mp3","place":60,"heard":false,"changed":{max}}}],"iphone":{{"changed":{max},"has":{{}}}}}}"#
+        );
+        let book = parse(&text, NOW).unwrap();
+        assert_eq!(book.order, NOW + AHEAD_SECS);
+        assert_eq!(book.stations[0].changed, NOW + AHEAD_SECS);
+        assert_eq!(book.stations[0].bitrate, 0, "a bit rate past belief is unknown");
+        assert_eq!(book.episodes.len(), 1, "a place past a week is no place");
+        assert_eq!(book.episodes[0].audio, "https://f.mp3");
+        assert_eq!(book.episodes[0].changed, NOW + AHEAD_SECS);
+        assert_eq!(book.phone.changed, NOW + AHEAD_SECS);
+        let book = parse(r#"{"format":1,"episodes":[{"audio":"https://e","place":1e999,"changed":1e999}]}"#, NOW).unwrap();
+        assert!(book.episodes.is_empty());
+        let local = Local { episodes: BTreeMap::from([("https://f.mp3".into(), (FURTHEST_PLACE_SECS, false))]), ..Default::default() };
+        let noted = note_local(&Book::default(), &local, NOW);
+        let merged = merge(&noted, &book, NOW);
+        let _ = write(&merged, "linux", NOW);
+    }
+
+    #[test]
+    fn times_from_the_future_are_held_to_a_day_ahead_and_before_1970_go() {
+        let text = format!(
+            r#"{{"format":1,"stations":{{"order":-5,"kept":[{{"url":"https://a","name":"a","changed":{}}},{{"url":"https://b","name":"b","changed":-1}}],"gone":[{{"url":"https://c","changed":-1}}]}},"podcasts":{{"followed":[{{"feed":"https://f","title":"f","changed":-3}}]}},"episodes":[{{"audio":"https://e","place":5,"changed":-1}}],"songs":{{"kept":[{{"artist":"a","title":"t","changed":-1}}]}}}}"#,
+            NOW + 10 * 365 * 86_400
+        );
+        let book = parse(&text, NOW).unwrap();
+        assert_eq!(book.order, 0);
+        assert_eq!(book.stations.len(), 1);
+        assert_eq!(book.stations[0].changed, NOW + AHEAD_SECS);
+        assert!(book.shows.is_empty() && book.episodes.is_empty() && book.songs.is_empty());
+        let later = NOW + AHEAD_SECS + 60;
+        let mine = Book { stations: vec![StationEntry { url: "https://a".into(), name: "renamed".into(), changed: later, ..Default::default() }], ..Default::default() };
+        assert_eq!(merge(&book, &mine, later).stations[0].name, "renamed");
+        let old = Book { order: i64::MAX, episodes: vec![EpisodeEntry { audio: "x".into(), place: i64::MAX, heard: false, changed: 1 }], ..Default::default() };
+        let tamed = old.tamed(NOW);
+        assert_eq!(tamed.order, NOW + AHEAD_SECS);
+        assert!(tamed.episodes.is_empty());
+    }
+
+    #[test]
+    fn what_is_fetched_unasked_comes_only_from_out_in_the_internet() {
+        for out in ["https://feeds.example.org/a.xml", "http://example.de:8080/x", "https://user@host.example/x", "https://[2001:db8::1]/x", "https://93.184.216.34/x", "https://müller.example/x"] {
+            assert!(public(out), "{out}");
+        }
+        for home in [
+            "http://192.168.178.1/?aktion=reboot",
+            "http://10.0.0.1/",
+            "http://172.20.1.1/",
+            "http://127.0.0.1:631/",
+            "http://169.254.1.1/",
+            "http://100.64.0.1/",
+            "http://0.0.0.0/",
+            "http://[::1]/",
+            "http://[fe80::1]/",
+            "http://[fd00::1]/",
+            "http://[::ffff:192.168.1.1]/",
+            "http://localhost/",
+            "http://LOCALHOST./",
+            "http://drucker.local/",
+            "http://fritz.box/",
+            "http://nas.lan/",
+            "http://router/",
+            "http://3232235777/",
+            "http://0xc0a80001/",
+            "http://192.168.1/",
+            "http://user@192.168.1.1/",
+            "http://evil.example@192.168.1.1/",
+            "file:///etc/passwd",
+        ] {
+            assert!(!public(home), "{home}");
+        }
+        let text = r#"{"format":1,"stations":{"kept":[
+            {"url":"http://192.168.1.4:8000/live","name":"at home","changed":1,"favicon":"http://192.168.1.4/logo.png","homepage":"http://fritz.box/"}
+          ]},
+          "podcasts":{"followed":[
+            {"feed":"http://192.168.178.1/feed?aktion=x","title":"x","changed":1},
+            {"feed":"https://f.example/a.xml","title":"f","changed":1,"artwork":"http://10.0.0.2/a.png"}
+          ]}}"#;
+        let book = parse(text, NOW).unwrap();
+        assert_eq!(book.stations.len(), 1, "a station at home stays: it plays only when chosen");
+        assert_eq!((book.stations[0].favicon.as_str(), book.stations[0].homepage.as_str()), ("", ""));
+        let feeds: Vec<&str> = book.shows.iter().map(|s| s.feed.as_str()).collect();
+        assert_eq!(feeds, ["http://192.168.178.1/feed?aktion=x", "https://f.example/a.xml"], "a feed at home stays: it is read only when asked for");
+        assert_eq!(book.shows[1].artwork, "");
+        let mine = Book { stations: vec![StationEntry { url: "https://x.example".into(), name: "x".into(), changed: 1, favicon: "http://router/x.png".into(), ..Default::default() }], ..Default::default() };
+        assert!(!write(&mine, "linux", NOW).contains("router"));
+    }
+
+    #[test]
+    fn a_file_stuffed_with_entries_is_read_only_so_far() {
+        let shows: Vec<String> = (0..MOST_SHOWS + 50).map(|i| format!(r#"{{"feed":"https://f{i}.example/x","title":"t","changed":1}}"#)).collect();
+        let long = "a".repeat(LONGEST_TEXT * 3);
+        let text = format!(
+            r#"{{"format":1,"podcasts":{{"followed":[{}]}},"songs":{{"kept":[{{"artist":"{long}","title":"{long}","changed":1}}]}},"episodes":[{{"audio":"https://e.example/{long}{long}","place":1,"changed":1}}]}}"#,
+            shows.join(",")
+        );
+        let book = parse(&text, NOW).unwrap();
+        assert_eq!(book.shows.len(), MOST_SHOWS);
+        assert_eq!(book.songs[0].title.chars().count(), LONGEST_TEXT);
+        assert_eq!(book.songs[0].artist.chars().count(), LONGEST_TEXT);
+        assert!(book.episodes.is_empty(), "an overlong address is none");
+    }
+
+    #[test]
+    fn only_web_addresses_are_taken_from_the_file() {
+        let text = r#"{"format":1,"stations":{"kept":[
+            {"url":"file:///etc/passwd","name":"x","changed":1},
+            {"url":"HTTP://192.168.1.4:8000/live","name":"at home","changed":1,"favicon":"file:///Users/x/.ssh/id_ed25519","homepage":"javascript:alert(1)"},
+            {"url":"https://ok.example","name":"ok","changed":1,"favicon":"https://ok.example/f.png","homepage":"http://ok.example"}
+          ],"gone":[{"url":"smb://nas/x","changed":1}]},
+          "podcasts":{"followed":[
+            {"feed":"feed://x","title":"x","changed":1},
+            {"feed":"https://f.xml","title":"f","changed":1,"artwork":"file:///tmp/a.png"},
+            {"feed":"https://g.xml
+file:///x","title":"g","changed":1}
+          ]}}"#;
+        let book = parse(text, NOW).unwrap();
+        let urls: Vec<&str> = book.stations.iter().map(|s| s.url.as_str()).collect();
+        assert_eq!(urls, ["HTTP://192.168.1.4:8000/live", "https://ok.example"], "a station may be at home");
+        assert_eq!((book.stations[0].favicon.as_str(), book.stations[0].homepage.as_str()), ("", ""));
+        assert_eq!((book.stations[1].favicon.as_str(), book.stations[1].homepage.as_str()), ("https://ok.example/f.png", "http://ok.example"));
+        assert_eq!(book.shows.len(), 1);
+        assert_eq!(book.shows[0].artwork, "");
+        let mine = Book { stations: vec![StationEntry { url: "rtsp://cam".into(), name: "cam".into(), changed: 1, ..Default::default() }], ..Default::default() };
+        assert!(!write(&mine, "linux", NOW).contains("rtsp://"));
+    }
+
+    /// A link left under the hidden name, to a file elsewhere, is replaced
+    /// rather than written through.
+    #[test]
+    fn links_in_the_folder_are_not_written_through() {
+        let root = std::env::temp_dir().join(format!("kessler-sync-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("precious"), b"keep").unwrap();
+        let aside = root.join(format!("{FILE}.tmp"));
+        std::os::unix::fs::symlink(root.join("precious"), &aside).unwrap();
+        write_new(&aside, b"new").unwrap();
+        assert_eq!(std::fs::read(root.join("precious")).unwrap(), b"keep");
+        assert!(std::fs::symlink_metadata(&aside).unwrap().is_file());
+        assert_eq!(std::fs::read(&aside).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_far_too_large_is_not_read_and_not_overwritten() {
+        let folder = std::env::temp_dir().join(format!("kessler-sync-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(read_file(&folder), Ok(None));
+        let file = std::fs::File::create(folder.join(FILE)).unwrap();
+        file.set_len(LARGEST_FILE + 1).unwrap();
+        assert_eq!(read_file(&folder), Err(Problem::Unreadable));
+        assert!(phone_has(&folder).is_empty());
+        assert_eq!(std::fs::metadata(folder.join(FILE)).unwrap().len(), LARGEST_FILE + 1);
+        std::fs::write(folder.join(FILE), [0xff, 0xfe, b'{']).unwrap();
+        assert_eq!(read_file(&folder), Err(Problem::Unreadable));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn the_iphones_file_reads() {
         let text = r#"{"format":1,"written":1764230000,"by":"iphone","stations":{"order":1764229000,"kept":[{"url":"https://icecast.radiofrance.fr/fip-hifi.aac","name":"fip","changed":1764228000,"favicon":"https://x/fip.png"}],"gone":[{"url":"https://old","changed":1764100000}]},"podcasts":{"followed":[{"feed":"https://f.xml","title":"t","changed":1764228000}],"gone":[]},"episodes":[{"audio":"https://e.mp3","place":1312,"heard":false,"changed":1764228500},{"audio":"https://d.mp3","place":0,"heard":true,"changed":1}]}"#;
-        let book = parse(text).unwrap();
+        let book = parse(text, NOW).unwrap();
         assert_eq!(book.order, 1_764_229_000);
         assert_eq!(book.stations.len(), 2);
         assert!(book.stations[1].gone);
@@ -1125,15 +1479,19 @@ mod whole {
         kept.write();
         let folder = home.join("icloud");
         std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(home.join("precious"), b"keep").unwrap();
+        std::os::unix::fs::symlink(home.join("precious"), folder.join(format!("{FILE}.tmp"))).unwrap();
         std::fs::write(folder.join(FILE), r#"{"format":1,"written":5,"by":"iphone","stations":{"order":5,"kept":[{"url":"https://fip","name":"fip","changed":5}],"gone":[]},"podcasts":{"followed":[{"feed":"https://phone.xml","title":"phone show","changed":5}],"gone":[]},"episodes":[{"audio":"https://mac/1.mp3","place":900,"heard":false,"changed":1}]}"#).unwrap();
 
         assert_eq!(run(&folder), Ok(true));
+        assert_eq!(std::fs::read(home.join("precious")).unwrap(), b"keep");
+        assert!(std::fs::symlink_metadata(folder.join(format!("{FILE}.tmp"))).is_err());
         let stations: Vec<String> = crate::radio::kept_stations().into_iter().map(|s| s.name).collect();
         assert_eq!(stations, ["nts 1", "fip"]);
         let kept = Kept::read();
         assert!(kept.follows("https://mac.xml") && kept.follows("https://phone.xml"));
         assert_eq!(kept.left("guid-1").map(|l| l.at), Some(300.0), "the mac's place is newer than the phone's seeded one");
-        let file = parse(&std::fs::read_to_string(folder.join(FILE)).unwrap()).unwrap();
+        let file = parse(&std::fs::read_to_string(folder.join(FILE)).unwrap(), chrono::Utc::now().timestamp()).unwrap();
         assert_eq!(file.stations.iter().filter(|s| !s.gone).count(), 2);
         assert_eq!(file.episodes[0].place, 300);
         assert_eq!(run(&folder), Ok(false));

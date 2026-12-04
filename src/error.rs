@@ -27,6 +27,11 @@ pub enum KesslerError {
     #[error("{}", crate::lang::t("die datei ist nicht mehr da"))]
     Gone(std::path::PathBuf),
 
+    /// The file is waiting in iCloud Drive and has been asked for; it can be
+    /// played once it has arrived (`library::cloud_stand_in`).
+    #[error("{}", crate::lang::t("liegt in icloud — wird geladen, gleich noch einmal"))]
+    InTheCloud(std::path::PathBuf),
+
     #[error("Metadata error: {0}")]
     Metadata(String),
 

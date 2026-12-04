@@ -124,7 +124,18 @@ pub fn request_session(key: &str, secret: &str, token: &str) -> Result<(String, 
 }
 
 /// Open a URL in whatever the system uses for the web.
+///
+/// Only `http`, `https` and `mailto`: many of the addresses opened come from
+/// elsewhere — a podcast's feed, its show notes, a station's directory entry —
+/// and the system's opener takes far more than web pages. Handed
+/// `file:///Applications/…` or a bare path, `open` starts that program;
+/// `xdg-open` runs what a `.desktop` file says. Anything else is refused here
+/// and never reaches the opener.
 pub fn open_in_browser(url: &str) -> bool {
+    if !openable(url) {
+        tracing::warn!("nicht geöffnet, keine web-adresse: {url}");
+        return false;
+    }
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "windows") {
@@ -139,6 +150,14 @@ pub fn open_in_browser(url: &str) -> bool {
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
+}
+
+/// Whether `url` is one [`open_in_browser`] hands on: a web or mail address,
+/// with nothing in it a shell or an opener could take for more.
+fn openable(url: &str) -> bool {
+    let lower = url.trim_start().to_ascii_lowercase();
+    let scheme_ok = ["https://", "http://", "mailto:"].iter().any(|s| lower.starts_with(s) && lower.len() > s.len());
+    scheme_ok && url == url.trim_start() && !url.chars().any(char::is_control)
 }
 
 /// Connect an account from inside the window, without a terminal.
@@ -481,6 +500,27 @@ fn trouble(error: KesslerError) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_and_mail_addresses_are_opened() {
+        for fine in ["https://example.org/a?b=1", "http://example.org", "HTTPS://Example.org", "mailto:hey@example.org"] {
+            assert!(openable(fine), "{fine}");
+        }
+        for refused in [
+            "file:///Applications/Calculator.app",
+            "/System/Applications/Calculator.app",
+            "-a Calculator",
+            "smb://server/share",
+            "javascript:alert(1)",
+            "vnc://host",
+            " https://example.org",
+            "https://",
+            "https://example.org\n-x",
+            "",
+        ] {
+            assert!(!openable(refused), "{refused}");
+        }
+    }
 
     /// The window puts „last.fm: " in front of every report; the error type
     /// carries one too. Exactly one of them survives.

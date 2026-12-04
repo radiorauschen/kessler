@@ -685,19 +685,80 @@ impl AudioEngine {
 ///
 /// Which is why the panic is caught as well. One odd file in eight thousand
 /// should be a sentence in the status line, not the end of the evening.
-pub fn open(
-    path: &Path,
-) -> std::result::Result<super::gapless::Trimmed<Decoder<BufReader<File>>>, String> {
+pub fn open(path: &Path) -> std::result::Result<super::gapless::Trimmed<FileSound>, String> {
+    if super::opus::is_opus(path) {
+        let path = path.to_path_buf();
+        return match quietly(move || super::opus::OpusFile::open(&path)) {
+            Ok(result) => result.map(|opus| super::gapless::Trimmed::new(FileSound::Opus(Box::new(opus)), None)),
+            Err(_) => Err("the decoder gave up on this file".to_string()),
+        };
+    }
     let trim = super::gapless::trim_for(path);
     let path = path.to_path_buf();
     let opened = quietly(move || {
         let file = File::open(&path).map_err(|e| e.to_string())?;
-        Decoder::try_from(file).map_err(|e| e.to_string())
+        Decoder::try_from(file).map(FileSound::Common).map_err(|e| e.to_string())
     });
 
     match opened {
         Ok(result) => result.map(|decoder| super::gapless::Trimmed::new(decoder, trim)),
         Err(_) => Err("the decoder gave up on this file".to_string()),
+    }
+}
+
+/// A file being decoded: by rodio's decoder, or — Opus, which it has no
+/// decoder for — by [`super::opus::OpusFile`].
+pub enum FileSound {
+    Common(Decoder<BufReader<File>>),
+    Opus(Box<super::opus::OpusFile>),
+}
+
+impl Iterator for FileSound {
+    type Item = rodio::Sample;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Common(d) => d.next(),
+            Self::Opus(o) => o.next(),
+        }
+    }
+}
+
+impl Source for FileSound {
+    fn current_span_len(&self) -> Option<usize> {
+        match self {
+            Self::Common(d) => d.current_span_len(),
+            Self::Opus(o) => o.current_span_len(),
+        }
+    }
+
+    fn channels(&self) -> rodio::ChannelCount {
+        match self {
+            Self::Common(d) => d.channels(),
+            Self::Opus(o) => o.channels(),
+        }
+    }
+
+    fn sample_rate(&self) -> rodio::SampleRate {
+        match self {
+            Self::Common(d) => d.sample_rate(),
+            Self::Opus(o) => o.sample_rate(),
+        }
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        match self {
+            Self::Common(d) => d.total_duration(),
+            Self::Opus(o) => o.total_duration(),
+        }
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> std::result::Result<(), rodio::source::SeekError> {
+        match self {
+            Self::Common(d) => d.try_seek(pos),
+            Self::Opus(o) => o.try_seek(pos),
+        }
     }
 }
 
@@ -1016,6 +1077,7 @@ mod format_support {
             "m4a" => fixtures::M4A,
             "aif" | "aiff" => fixtures::AIFF,
             "aifc" => fixtures::AIFC,
+            "opus" => fixtures::OPUS,
             _ => return None,
         })
     }

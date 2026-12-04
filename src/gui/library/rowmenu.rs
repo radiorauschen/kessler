@@ -100,6 +100,21 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
     let count = app.track_selection.len();
     let to_device = app.attached.is_some() && !app.showing_ipod();
     let on_device = app.attached.is_some() && app.showing_ipod();
+    let any_gone = about == About::Tracks && {
+        let key = egui::Id::unique("row-menu-gone");
+        let opened = (at.x.to_bits(), at.y.to_bits(), count);
+        match ctx.data(|d| d.get_temp::<((u32, u32, usize), bool)>(key)) {
+            Some((asked, gone)) if asked == opened => gone,
+            _ => {
+                let gone = app
+                    .selected_tracks()
+                    .iter()
+                    .any(|t| !t.path.exists() && !crate::library::in_the_cloud(&t.path));
+                ctx.data_mut(|d| d.insert_temp(key, (opened, gone)));
+                gone
+            }
+        }
+    };
     let entries: Vec<(&str, bool)> = match about {
         About::Tracks => vec![
             (tr!("abspielen"), count == 1),
@@ -111,6 +126,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
             (tr!("informationen anzeigen"), count == 1),
             (crate::lang::t(crate::gui::reveal::WORD), count >= 1),
             (tr!("über künstler:in"), count >= 1),
+            (tr!("aus der bibliothek"), any_gone),
         ]
         .into_iter()
         .chain(on_device.then_some((tr!("vom ipod entfernen…"), count >= 1)))
@@ -516,6 +532,10 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
         (About::Artist(at), Some(0)) => {
             app.row_menu = None;
             app.play_artist(at)
+        }
+        (About::Tracks, Some(n)) if entries.get(n).is_some_and(|(label, _)| *label == tr!("aus der bibliothek")) => {
+            app.row_menu = None;
+            app.forget_missing_tracks()
         }
         (about, Some(n)) if entries.get(n).is_some_and(|(label, _)| *label == to_phone) => {
             app.row_menu = None;

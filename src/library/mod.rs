@@ -57,6 +57,40 @@ pub fn one_name_for(path: &Path) -> PathBuf {
     }
 }
 
+/// The stand-in iCloud Drive leaves for a file it has moved off this Mac.
+///
+/// Up to macOS 13, a file in iCloud Drive that „Optimise Mac Storage" took
+/// away is no longer there under its own name; a hidden `.<name>.icloud`
+/// stands beside it instead. To everything else the file is simply gone — and
+/// a library that took it at its word dropped the track, its plays and its
+/// places in lists with it. Later systems keep the name and fetch the file
+/// when it is opened, so this finds nothing there.
+pub fn cloud_stand_in(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let stand_in = path.parent()?.join(format!(".{name}.icloud"));
+    stand_in.is_file().then_some(stand_in)
+}
+
+/// Whether the file is not here but waiting in iCloud Drive — see
+/// [`cloud_stand_in`].
+pub fn in_the_cloud(path: &Path) -> bool {
+    !path.exists() && cloud_stand_in(path).is_some()
+}
+
+/// Ask iCloud Drive to bring the file back to this Mac. Nothing waits for it:
+/// the system fetches it in the background, and it is there under its own name
+/// when it has arrived.
+pub fn fetch_from_cloud(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSFileManager, NSString, NSURL};
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        let _ = NSFileManager::defaultManager().startDownloadingUbiquitousItemAtURL_error(&url);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+}
+
 /// What the folders along a path are really called.
 ///
 /// `canonicalize` above straightens out links and `..`, but whether it also
@@ -142,6 +176,36 @@ impl<'a> LibraryManager<'a> {
         dirs: &[impl AsRef<Path>],
         progress_tx: Option<&mpsc::Sender<scanner::ScanProgress>>,
     ) -> Result<(u32, u32, u32)> {
+        let (total, added, updated, _) = self.read_dirs(dirs, progress_tx, false)?;
+        Ok((total, added, updated))
+    }
+
+    /// [`Self::scan_dirs`], and after each folder its library put in order:
+    /// what has gone from it goes, and a row under another spelling of a file
+    /// is folded into the file's own (`Database::fold_unseen_under`). What the
+    /// window does each time it reads the library. The fourth number is how
+    /// many rows went.
+    ///
+    /// A folder that is not there, or where the scan found no music at all, is
+    /// passed over rather than emptied: that is an unplugged disk or a folder
+    /// the system will not let us read, and taking it at its word would throw
+    /// away the whole library — its lists and its play counts with it — on a
+    /// day the drive was simply not connected.
+    pub fn scan_and_tidy(
+        &self,
+        dirs: &[impl AsRef<Path>],
+        progress_tx: Option<&mpsc::Sender<scanner::ScanProgress>>,
+    ) -> Result<(u32, u32, u32, u32)> {
+        self.read_dirs(dirs, progress_tx, true)
+    }
+
+    fn read_dirs(
+        &self,
+        dirs: &[impl AsRef<Path>],
+        progress_tx: Option<&mpsc::Sender<scanner::ScanProgress>>,
+        tidy: bool,
+    ) -> Result<(u32, u32, u32, u32)> {
+        let mut removed = 0u32;
         let mut total_files = 0u32;
         let mut total_added = 0u32;
         let mut total_updated = 0u32;
@@ -181,6 +245,10 @@ impl<'a> LibraryManager<'a> {
             total_files += swept.files;
             total_added += swept.added;
             total_updated += swept.updated;
+            if tidy && dir.is_dir() && swept.files > 0 {
+                removed += self.db.remove_missing_under(dir)?;
+                removed += self.db.fold_unseen_under(dir, &swept.seen)?;
+            }
             scanner::merge_foreign(&mut foreign, swept.foreign);
         }
 
@@ -197,32 +265,12 @@ impl<'a> LibraryManager<'a> {
             });
         }
 
-        Ok((total_files, total_added, total_updated))
+        Ok((total_files, total_added, total_updated, removed))
     }
 
     /// Remove tracks from the database whose files no longer exist on disk.
     pub fn clean_missing(&self) -> Result<u32> {
         self.db.remove_missing_tracks()
-    }
-
-    /// The same, after a scan of these folders, and only within them: what the
-    /// window does each time it reads the library.
-    ///
-    /// A folder that is not there, or holds no music at all, is passed over
-    /// rather than emptied: that is an unplugged disk or a folder the system
-    /// will not let us read, and taking it at its word would throw away the
-    /// whole library — its lists and its play counts with it — on a day the
-    /// drive was simply not connected.
-    pub fn clean_missing_in(&self, dirs: &[impl AsRef<Path>]) -> Result<u32> {
-        let mut removed = 0;
-        for dir in dirs {
-            let dir = dir.as_ref();
-            if !dir.is_dir() || scanner::count_files(dir) == 0 {
-                continue;
-            }
-            removed += self.db.remove_missing_under(dir)?;
-        }
-        Ok(removed)
     }
 }
 
@@ -266,6 +314,8 @@ mod pruning_tests {
     fn a_read_takes_out_what_has_gone_and_nothing_else() {
         let root = std::env::temp_dir().join("kessler-pruning");
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = one_name_for(&root);
         let music = root.join("music");
         std::fs::create_dir_all(&music).unwrap();
         let kept = music.join("kept.mp3");
@@ -279,9 +329,127 @@ mod pruning_tests {
         for path in [&kept, &gone, &elsewhere, &on_the_disk] {
             db.upsert_track(&track(path)).unwrap();
         }
-        let removed = LibraryManager::new(&db).clean_missing_in(&[&music, &unplugged]).unwrap();
+        let (_, _, _, removed) = LibraryManager::new(&db).scan_and_tidy(&[&music, &unplugged], None).unwrap();
         assert_eq!(removed, 1);
         assert_eq!(db.track_count().unwrap(), 3);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod linked_folder_tests {
+    use super::*;
+
+    /// A music folder entered through a link still has its gone files taken
+    /// out.
+    ///
+    /// Tracks are filed under the name the disk gives (`one_name_for`), the
+    /// folder was matched under the name in the settings, and the two never
+    /// met: a file renamed outside the program kept its old row next to the
+    /// new one, a title twice where the disk had it once.
+    #[test]
+    #[cfg(unix)]
+    fn a_renamed_file_leaves_no_twin_behind() {
+        let root = std::env::temp_dir().join("kessler-linked-folder");
+        let _ = std::fs::remove_dir_all(&root);
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let linked = root.join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        std::fs::write(real.join("01 eins.mp3"), fixtures::bytes(fixtures::MP3)).unwrap();
+
+        let db = Database::open_memory().unwrap();
+        let manager = LibraryManager::new(&db);
+        manager.scan_dirs(&[&linked], None).unwrap();
+        assert_eq!(db.track_count().unwrap(), 1);
+        let swept = scanner::scan_directory(&linked, &db, None, None, scanner::Arrival::Now).unwrap();
+        let row = one_name_for(&real.join("01 eins.mp3"));
+        assert!(swept.seen.contains(&*row.to_string_lossy()));
+
+        std::fs::rename(real.join("01 eins.mp3"), real.join("01 - eins.mp3")).unwrap();
+        manager.scan_and_tidy(&[&linked], None).unwrap();
+        assert_eq!(db.track_count().unwrap(), 1);
+
+        assert_eq!(db.remove_tracks_under(&linked).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A file renamed only in its capitals stays one track, with its plays.
+    ///
+    /// On a Mac `song.mp3` still opens after the file became `Song.mp3`, so
+    /// the old row was never taken for gone, and the scan filed the new name
+    /// beside it. Linux has no such filesystem; there the old row is simply
+    /// gone, and still one track is what comes out.
+    #[test]
+    fn a_file_renamed_in_its_capitals_stays_one_track() {
+        let root = std::env::temp_dir().join("kessler-capitals");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("song.mp3"), fixtures::bytes(fixtures::MP3)).unwrap();
+
+        let db = Database::open_memory().unwrap();
+        let manager = LibraryManager::new(&db);
+        manager.scan_and_tidy(&[&root], None).unwrap();
+        let old = one_name_for(&root.join("song.mp3"));
+        let id = db.get_track_by_path(&old.to_string_lossy()).unwrap().unwrap().id;
+        db.add_plays(id, 5, chrono::NaiveDateTime::default(), 0.0).unwrap();
+
+        std::fs::rename(root.join("song.mp3"), root.join("song.tmp")).unwrap();
+        std::fs::rename(root.join("song.tmp"), root.join("Song.mp3")).unwrap();
+        manager.scan_and_tidy(&[&root], None).unwrap();
+
+        assert_eq!(db.track_count().unwrap(), 1);
+        if old.exists() {
+            let new = one_name_for(&root.join("Song.mp3"));
+            let kept = db.get_track_by_path(&new.to_string_lossy()).unwrap().unwrap();
+            assert_eq!(kept.play_count, 5);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A file iCloud Drive moved off the Mac keeps its track, plays and all;
+    /// one simply deleted goes.
+    #[test]
+    fn a_file_waiting_in_icloud_keeps_its_track() {
+        let root = std::env::temp_dir().join("kessler-icloud-stand-in");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = one_name_for(&root);
+        for name in ["01.mp3", "02.mp3", "03.mp3"] {
+            std::fs::write(root.join(name), fixtures::bytes(fixtures::MP3)).unwrap();
+        }
+        let db = Database::open_memory().unwrap();
+        let manager = LibraryManager::new(&db);
+        manager.scan_and_tidy(&[&root], None).unwrap();
+
+        std::fs::remove_file(root.join("01.mp3")).unwrap();
+        std::fs::write(root.join(".01.mp3.icloud"), b"stand-in").unwrap();
+        std::fs::remove_file(root.join("02.mp3")).unwrap();
+        assert!(in_the_cloud(&root.join("01.mp3")));
+        assert!(!in_the_cloud(&root.join("02.mp3")));
+
+        manager.scan_and_tidy(&[&root], None).unwrap();
+        assert_eq!(db.track_count().unwrap(), 2);
+        assert!(db.get_track_by_path(&root.join("01.mp3").to_string_lossy()).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The hidden twin a non-Mac disk writes beside every file is not read.
+    #[test]
+    fn hidden_files_are_not_read() {
+        let root = std::env::temp_dir().join("kessler-hidden-twins");
+        let _ = std::fs::remove_dir_all(&root);
+        let album = root.join("a").join("b");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::create_dir_all(root.join(".Trashes")).unwrap();
+        std::fs::write(album.join("01.mp3"), fixtures::bytes(fixtures::MP3)).unwrap();
+        std::fs::write(album.join("._01.mp3"), fixtures::bytes(fixtures::MP3)).unwrap();
+        std::fs::write(root.join(".Trashes").join("02.mp3"), fixtures::bytes(fixtures::MP3)).unwrap();
+
+        assert_eq!(scanner::count_files(&root), 1);
+        let db = Database::open_memory().unwrap();
+        LibraryManager::new(&db).scan_dirs(&[&root], None).unwrap();
+        assert_eq!(db.track_count().unwrap(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

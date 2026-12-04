@@ -13,7 +13,7 @@ use crate::error::{KesslerError, Result};
 /// Adding an extension without adding a fixture fails that test, which is the
 /// point — a library full of tracks that go silent when clicked is worse than
 /// a library that admits what it cannot take.
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp3", "flac", "ogg", "oga", "wav", "m4a", "aif", "aiff", "aifc"];
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp3", "flac", "ogg", "oga", "opus", "wav", "m4a", "aif", "aiff", "aifc"];
 
 /// Music Kessler walks straight past, because it could not play it.
 ///
@@ -25,7 +25,7 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["mp3", "flac", "ogg", "oga", "wav", 
 /// That is what this count is for: it names the format worth the next
 /// afternoon's work.
 pub const FOREIGN_EXTENSIONS: &[&str] = &[
-    "aac", "m4b", "alac", "opus", "wma", "ape", "wv", "mpc", "dsf",
+    "aac", "m4b", "alac", "wma", "ape", "wv", "mpc", "dsf",
 ];
 
 /// The extension, lowercased, or an empty string.
@@ -697,7 +697,6 @@ mod format_tests {
             ("a.aac", "aac"),
             ("a.AAC", "aac"),
             ("a.m4b", "m4b"),
-            ("a.opus", "opus"),
             ("a.wma", "wma"),
             ("a.ape", "ape"),
         ] {

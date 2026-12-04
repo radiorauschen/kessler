@@ -2443,6 +2443,7 @@ impl eframe::App for GuiApp {
         }
         columns::set_numbers_right(self.config.ui.numbers_right);
         columns::set_small_length(self.config.ui.small_length);
+        text::set_fact_comma(self.config.ui.fact_comma);
         self.lap("spektrum");
         self.take_media_commands(ctx);
         self.lap("medientasten");
@@ -2539,6 +2540,7 @@ impl eframe::App for GuiApp {
 
         saver::watch(self, ctx);
         if (self.untouched || self.podcasts.untouched)
+            && !self.menu_open
             && ctx.input(|i| {
                 i.pointer.any_pressed() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
             })

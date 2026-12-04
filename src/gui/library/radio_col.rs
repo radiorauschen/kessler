@@ -502,7 +502,7 @@ fn station_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
                 let sound = [facts.codec, facts.bitrate].into_iter().filter(|f| !f.is_empty()).collect::<Vec<_>>().join(" ");
                 let said: Vec<&str> =
                     [word, genre, facts.land, sound.as_str()].into_iter().filter(|f| !f.is_empty()).collect();
-                name_row(ui, id, width, &station.name, &said.join(" · "), FOUND_ROLE, state, m, palette)
+                name_row(ui, id, width, &station.name, &said.join(crate::gui::text::dot()), FOUND_ROLE, state, m, palette)
             }
             _ => name_row(ui, id, width, &station.name, word, Role::Label, state, m, palette),
         };
@@ -810,7 +810,7 @@ impl Known {
         let silent = if self.station.silent { tr!("zuletzt stumm, laut verzeichnis").to_string() } else { String::new() };
         let sent_as_hls = self.station.hls || self.intro.hls || crate::player::hls::is_hls(&self.station.url, "");
         let hls = if sent_as_hls { "hls" } else { "" };
-        let said = |parts: &[&str]| parts.iter().filter(|p| !p.trim().is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        let said = |parts: &[&str]| parts.iter().filter(|p| !p.trim().is_empty()).copied().collect::<Vec<_>>().join(crate::gui::text::dot());
         [
             said(&[&self.station.country, &self.station.language]),
             genre,
@@ -1150,6 +1150,7 @@ fn station_picture(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, station
 pub(super) fn picture_at(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, path: &std::path::Path, name: &str) {
     let dithered = app.config.ui.cover_dither;
     let grain = crate::gui::dither::grain_for(rect.width(), ui.ctx().pixels_per_point(), app.config.ui.picture_fineness());
+    let pixels = (rect.width() * ui.ctx().pixels_per_point()).round() as u32;
     let method = crate::gui::dither::Look::of(&app.config.ui);
     let negative = palette.screens_negative();
     let generation = PICTURES_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
@@ -1158,7 +1159,7 @@ pub(super) fn picture_at(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, p
     if held.is_none() {
         let loaded = decoded_picture(ui.ctx(), path).map(|decoded| {
             let image = if dithered {
-                crate::gui::covers::screened(&decoded, grain, method, negative)
+                crate::gui::covers::screened(&decoded, grain, pixels, method, negative)
             } else {
                 let rgba = decoded.to_rgba8();
                 egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
@@ -1172,7 +1173,7 @@ pub(super) fn picture_at(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, p
     }
     match held.flatten() {
         Some(handle) => {
-            let tint = if dithered { palette.ink } else { Color32::WHITE };
+            let tint = if dithered { palette.dots() } else { Color32::WHITE };
             if dithered {
                 crate::gui::covers::halftone_ground(ui, rect, palette);
             }
@@ -1203,6 +1204,7 @@ pub(super) fn wide_picture(app: &GuiApp, ui: &mut Ui, width: f32, most_tall: f32
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let dithered = app.config.ui.cover_dither;
     let grain = crate::gui::dither::grain_for(rect.width(), ui.ctx().pixels_per_point(), app.config.ui.picture_fineness());
+    let pixels = (rect.width() * ui.ctx().pixels_per_point()).round() as u32;
     let method = crate::gui::dither::Look::of(&app.config.ui);
     let negative = palette.screens_negative();
     let generation = PICTURES_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
@@ -1210,7 +1212,7 @@ pub(super) fn wide_picture(app: &GuiApp, ui: &mut Ui, width: f32, most_tall: f32
     let fresh = held_texture(id).or_else(|| {
         let image = if dithered {
             let tall = (grain as f32 * height / width).round() as u32;
-            screened_later(ui.ctx(), id, move || crate::gui::covers::screened_wide(&decoded, grain, tall, method, negative))?
+            screened_later(ui.ctx(), id, move || crate::gui::covers::screened_wide(&decoded, grain, tall, pixels, method, negative))?
         } else {
             let rgba = decoded.to_rgba8();
             egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
@@ -1228,7 +1230,7 @@ pub(super) fn wide_picture(app: &GuiApp, ui: &mut Ui, width: f32, most_tall: f32
         }
         return;
     };
-    let tint = if dithered { palette.ink } else { Color32::WHITE };
+    let tint = if dithered { palette.dots() } else { Color32::WHITE };
     if dithered {
         crate::gui::covers::halftone_ground(ui, rect, palette);
     }
