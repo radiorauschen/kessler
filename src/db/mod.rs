@@ -843,16 +843,23 @@ impl Database {
         } else {
             "ASC"
         };
+        // In artist order the list is grouped by the album artist (artist_key here,
+        // then the shelf sort below), never by each track's own artist: a guest
+        // on track 3 or a soundtrack's many singers would otherwise pull tracks
+        // out of their album's running order.
+        let lead = if matches!(sort, SortField::Artist) {
+            String::new()
+        } else {
+            format!("{} {}, ", sort.sql_column(), order.sql())
+        };
         let sql = format!(
-            "SELECT * FROM tracks {} ORDER BY {} {}, \
+            "SELECT * FROM tracks {} ORDER BY {lead}\
              artist_key COLLATE NOCASE {rest}, \
              (SELECT MIN(r.year) FROM tracks r \
                WHERE r.artist_key = tracks.artist_key AND r.album_key = tracks.album_key) {rest}, \
              album_key COLLATE NOCASE {rest}, disc_number {rest}, \
              track_number {rest}, title COLLATE NOCASE {rest}",
             where_clause,
-            sort.sql_column(),
-            order.sql()
         );
 
         let mut stmt = self.conn.prepare(&sql)?;
@@ -1941,6 +1948,41 @@ mod ordering_tests {
                 "signals",
             ]
         );
+    }
+
+    /// An album keeps its running order when its tracks name different
+    /// artists: a guest on one track, a soundtrack sung by many. The album
+    /// artist groups the list; the track artist must not reorder it.
+    #[test]
+    fn guests_on_an_album_keep_its_running_order() {
+        let db = Database::open_memory().unwrap();
+        let guest = |artist: &str, nr: u32, title: &str| {
+            let mut t = track("Band", "Record", 2021, nr, title);
+            t.artist = artist.into();
+            t
+        };
+        for t in [
+            guest("Band feat. Guest", 2, "two"),
+            guest("Band", 1, "one"),
+            guest("Band", 3, "three"),
+            guest("Another Singer", 4, "four"),
+        ] {
+            db.upsert_track(&t).unwrap();
+        }
+
+        let read = |order| -> Vec<String> {
+            db.get_tracks(Some("Band"), None, SortField::Artist, order, None)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.title)
+                .collect()
+        };
+
+        let wanted = vec!["one", "two", "three", "four"];
+        assert_eq!(read(SortOrder::Ascending), wanted);
+        let mut backwards = wanted;
+        backwards.reverse();
+        assert_eq!(read(SortOrder::Descending), backwards);
     }
 
     /// And the same list read from the back.
