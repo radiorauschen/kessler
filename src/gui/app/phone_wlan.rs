@@ -446,8 +446,14 @@ struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
     fn take(open: &Arc<AtomicUsize>) -> Option<Slot> {
-        let taken = open.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < AT_ONCE).then_some(n + 1)).is_ok();
-        taken.then(|| Slot(Arc::clone(open)))
+        let mut seen = open.load(Ordering::Acquire);
+        while seen < AT_ONCE {
+            match open.compare_exchange_weak(seen, seen + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(Slot(Arc::clone(open))),
+                Err(now) => seen = now,
+            }
+        }
+        None
     }
 }
 

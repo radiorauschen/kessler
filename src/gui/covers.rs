@@ -139,7 +139,7 @@ impl CoverCache {
     /// Draw them this way from now on, throwing away what was built the other
     /// way.
     fn dress(&mut self, dithered: bool, grain: u32, method: Look, negative: bool, fit: u32) {
-        let refit = (!dithered || method.screen == dither::Screen::Halftone) && self.fit != fit;
+        let refit = (!dithered || method.screen.at_pixels()) && self.fit != fit;
         self.fit = fit;
         if self.dithered != dithered
             || self.grain != grain
@@ -164,7 +164,7 @@ impl CoverCache {
 
     /// Let go of the least recently loaded covers that are not on screen.
     fn trim(&mut self) {
-        let side = if self.dithered && self.method.screen != dither::Screen::Halftone { self.grain } else { self.fit };
+        let side = if self.dithered && !self.method.screen.at_pixels() { self.grain } else { self.fit };
         let each = (side.max(1) as usize).pow(2) * 4;
         let budget = (TEXTURE_BYTES / each).clamp(TEXTURES_AT_LEAST, TEXTURES_AT_MOST);
         while self.slots.len() > budget {
@@ -349,11 +349,14 @@ pub(super) fn screened(
     negative: bool,
 ) -> egui::ColorImage {
     let grain = grain.max(8);
-    if method.screen == dither::Screen::Halftone {
+    if method.screen.at_pixels() {
         let side = pixels.clamp(grain, GRAIN_PIXELS_MOST);
         let mut grey = sized(&source.to_luma8(), side);
         if negative {
             image::imageops::invert(&mut grey);
+        }
+        if !method.screen.has_dots() {
+            return tinted(grey.as_raw(), side as usize, side as usize);
         }
         let levels = dither::halftone_levels(grey.as_raw(), side, side, method.tones, dither::halftone_period(side, grain));
         return layered(&levels, side as usize, side as usize, method.tones);
@@ -393,6 +396,17 @@ pub(super) fn screened(
     }
 }
 
+/// A picture as a stencil for the one ink, as thick everywhere as the picture
+/// is bright there (from the negative: dark); tinted when drawn, as the dots
+/// are.
+fn tinted(grey: &[u8], w: usize, h: usize) -> egui::ColorImage {
+    egui::ColorImage {
+        size: [w, h],
+        pixels: grey.iter().map(|value| Color32::from_white_alpha(*value)).collect(),
+        source_size: egui::vec2(w as f32, h as f32),
+    }
+}
+
 /// The most pixels across a halftone is worked out at.
 const GRAIN_PIXELS_MOST: u32 = 1600;
 
@@ -415,12 +429,15 @@ fn layered(levels: &[u8], w: usize, h: usize, tones: u8) -> egui::ColorImage {
 /// drawn `pixels` screen pixels across.
 pub(super) fn screened_wide(source: &image::DynamicImage, width: u32, height: u32, pixels: u32, method: Look, negative: bool) -> egui::ColorImage {
     let (width, height) = (width.max(8), height.max(8));
-    if method.screen == dither::Screen::Halftone {
+    if method.screen.at_pixels() {
         let w = pixels.clamp(width, GRAIN_PIXELS_MOST);
         let h = ((w as u64 * height as u64) / width as u64).max(1) as u32;
         let mut grey = image::imageops::resize(&source.to_luma8(), w, h, image::imageops::FilterType::Triangle);
         if negative {
             image::imageops::invert(&mut grey);
+        }
+        if !method.screen.has_dots() {
+            return tinted(grey.as_raw(), w as usize, h as usize);
         }
         let levels = dither::halftone_levels(grey.as_raw(), w, h, method.tones, dither::halftone_period(w, width));
         return layered(&levels, w as usize, h as usize, method.tones);
@@ -657,6 +674,23 @@ fn blank_colours(palette: &Palette, lit: bool) -> (Color32, Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without dots a picture is as thick as it is bright, at the screen's
+    /// pixels, and the other way round from the negative.
+    #[test]
+    fn a_tinted_picture_keeps_its_shades() {
+        let ramp = image::GrayImage::from_fn(256, 256, |x, _| image::Luma([x as u8]));
+        let source = image::DynamicImage::ImageLuma8(ramp);
+        let look = Look { screen: dither::Screen::Tinted, tones: 2 };
+        for negative in [false, true] {
+            let made = screened(&source, 64, 256, look, negative);
+            assert_eq!(made.size, [256, 256]);
+            for x in [0usize, 60, 128, 200, 255] {
+                let wanted = if negative { 255 - x } else { x };
+                assert!(usize::from(made.pixels[x].a()).abs_diff(wanted) <= 1, "{x}: {}", made.pixels[x].a());
+            }
+        }
+    }
 
     /// Up and down, the picture keeps its shape: a light left half stays a
     /// light left half, and nothing comes out of the edges.

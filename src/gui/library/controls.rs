@@ -825,6 +825,9 @@ pub(super) fn paint_key(
     }
     let letters = if hovered && letters != palette.accent { palette.ink } else { letters };
 
+    if paint_sign(ui, plate, label, letters) {
+        return;
+    }
     if role != Role::Label {
         if let Some(mark) = KeyMark::of(label) {
             let colour = letters;
@@ -945,6 +948,75 @@ pub(super) fn paint_mark(ui: &Ui, mark: KeyMark, at: egui::Pos2, colour: Color32
 /// looks like a key that has not been pressed.
 pub(in crate::gui) const PLAY_WORDS: [&str; 2] = ["play", "pause"];
 
+/// Whether the transport keys carry signs rather than words — `[ui]
+/// key_look`, noted once a frame with the other settings.
+static KEY_SIGNS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(in crate::gui) fn note_key_signs(on: bool) {
+    KEY_SIGNS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn key_signs() -> bool {
+    KEY_SIGNS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The signs the keys carry under „zeichen": ▶ out of the face, and two of
+/// them for a track back and on. The pause is drawn, to the triangle's
+/// measure: few faces have one, and none in the triangle's weight.
+const SIGN_PLAY: &str = "▶";
+const SIGN_PAUSE: &str = "pause-sign";
+const SIGN_BACK: &str = "◀◀";
+const SIGN_ON: &str = "▶▶";
+
+/// Paint a sign key's face, centred on its ink; false for anything else.
+fn paint_sign(ui: &Ui, plate: Rect, label: &str, colour: Color32) -> bool {
+    match label {
+        SIGN_PLAY | SIGN_BACK | SIGN_ON => {
+            let g = text::line(ui, label, Role::Content, colour);
+            let at = text::ink_centred(&g, plate);
+            ui.painter().galley(at, g, colour);
+            true
+        }
+        SIGN_PAUSE => {
+            let g = text::line(ui, SIGN_PLAY, Role::Content, colour);
+            let px = ui.ctx().pixels_per_point();
+            let snap = |v: f32| (v * px).round() / px;
+            let tall = snap(text::ink_size(&g).y);
+            let bar = snap(tall * 0.32).max(1.0 / px);
+            let wide = snap(tall * 0.93);
+            let left = snap(plate.center().x - wide / 2.0);
+            let top = snap(plate.center().y - tall / 2.0);
+            let painter = ui.painter();
+            painter.rect_filled(Rect::from_min_size(egui::pos2(left, top), Vec2::new(bar, tall)), 0.0, colour);
+            painter.rect_filled(Rect::from_min_size(egui::pos2(left + wide - bar, top), Vec2::new(bar, tall)), 0.0, colour);
+            true
+        }
+        _ => paint_skip(ui, plate, label, colour),
+    }
+}
+
+/// An episode's skip, „−15" or „+30", with its sign set on the middle of the
+/// figures rather than of the small letters — what a face's case-sensitive
+/// forms do, which egui cannot ask the face for. False for anything else.
+fn paint_skip(ui: &Ui, plate: Rect, label: &str, colour: Color32) -> bool {
+    let Some(sign) = label.chars().next().filter(|c| *c == '−' || *c == '+') else { return false };
+    let figures = &label[sign.len_utf8()..];
+    if figures.is_empty() || !figures.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let sign_g = text::line(ui, &sign.to_string(), Role::FiguresLabel, colour);
+    let figures_g = text::line(ui, figures, Role::FiguresLabel, colour);
+    let whole = text::line(ui, label, Role::FiguresLabel, colour);
+    let at = text::ink_centred(&whole, plate);
+    let figures_x = at.x + sign_g.size().x;
+    let middle = at.y + figures_g.mesh_bounds.center().y;
+    let sign_y = middle - sign_g.mesh_bounds.center().y;
+    let painter = ui.painter();
+    painter.galley(egui::pos2(at.x, sign_y), sign_g, colour);
+    painter.galley(egui::pos2(figures_x, at.y), figures_g, colour);
+    true
+}
+
 /// What the play key says for `state`, and whether it is lit.
 pub(super) fn play_word(state: crate::player::PlaybackState) -> (&'static str, bool) {
     match state {
@@ -961,6 +1033,9 @@ pub(super) fn play_word(state: crate::player::PlaybackState) -> (&'static str, b
 /// measured on the one shown, the key jumped sideways each time play turned
 /// into pause.
 pub(super) fn on_air_nudge(ui: &Ui, palette: &Palette) -> f32 {
+    if key_signs() {
+        return 0.0;
+    }
     let widest = PLAY_WORDS
         .iter()
         .map(|w| text::line(ui, w, Role::Label, palette.ink).size().x)
@@ -980,6 +1055,9 @@ pub(super) const MODES_APART: f32 = CONTROL_GAP - 2.0 * KEY_AIR;
 /// never narrower than the other keys. Fixed, so the arrows either side do not
 /// move when it changes its word.
 pub(super) fn play_key_width(ui: &Ui, palette: &Palette) -> f32 {
+    if key_signs() {
+        return RING_CELL;
+    }
     let widest = PLAY_WORDS
         .iter()
         .map(|w| text::line(ui, w, Role::Label, palette.ink).size().x)
@@ -987,15 +1065,45 @@ pub(super) fn play_key_width(ui: &Ui, palette: &Palette) -> f32 {
     (widest + PLAY_PAD * 2.0).max(RING_CELL)
 }
 
+/// How wide the keys of the transport are, and how much further play stands
+/// from the two beside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct KeyWidths {
+    pub play: f32,
+    /// Back and on.
+    pub skip: f32,
+    /// Added to the gap either side of play.
+    pub apart: f32,
+}
+
+/// The air either side of play added under signs: the three marks are of a
+/// size there, and stood at the arrows' spacing they ran together.
+pub(super) const SIGNS_APART: f32 = 4.0;
+
+pub(super) fn key_widths(ui: &Ui, palette: &Palette) -> KeyWidths {
+    KeyWidths { play: play_key_width(ui, palette), skip: skip_key_width(ui, palette), apart: if key_signs() { SIGNS_APART } else { 0.0 } }
+}
+
+/// How wide back and on are: a mark's cell, or under signs as wide as ◀◀
+/// plus the same air either side as above and below it, so the plate under
+/// the pointer stands as far from the sign all round.
+pub(super) fn skip_key_width(ui: &Ui, palette: &Palette) -> f32 {
+    if !key_signs() {
+        return RING_CELL;
+    }
+    let ink = text::ink_size(&text::line(ui, SIGN_ON, Role::Content, palette.ink));
+    (ink.x + (RING_CELL - ink.y)).max(RING_CELL)
+}
+
 /// Where the five keys stand, left to right: back, play, on, repeat, shuffle.
 /// The row ends at `right`, the corner of the header. Two groups: the
 /// transport, then the modes, further off.
 ///
 /// Lifted out so the arithmetic can be checked without a window.
-pub(super) fn key_cells(right: f32, bottom: f32, play: f32) -> [Rect; 5] {
-    let widths = [RING_CELL, play, RING_CELL, RING_CELL, RING_CELL];
+pub(super) fn key_cells(right: f32, bottom: f32, widths: KeyWidths) -> [Rect; 5] {
     let gap = RING_STEP - RING_CELL;
-    let after = [gap, gap, MODES_APART, gap];
+    let after = [gap + widths.apart, gap + widths.apart, MODES_APART, gap];
+    let widths = [widths.skip, widths.play, widths.skip, RING_CELL, RING_CELL];
     let mut cells = [Rect::NOTHING; 5];
     let mut x = right;
     for (index, width) in widths.iter().enumerate().rev() {
@@ -1015,14 +1123,14 @@ pub(super) fn key_cells(right: f32, bottom: f32, play: f32) -> [Rect; 5] {
 /// five, or the three of the transport when `modes` (repeat and shuffle)
 /// stand over the queue instead.
 pub(super) fn keys_width(ui: &Ui, palette: &Palette, modes: bool) -> f32 {
-    let cells = header_cells(0.0, 0.0, play_key_width(ui, palette), modes);
+    let cells = header_cells(0.0, 0.0, key_widths(ui, palette), modes);
     -cells[0].left()
 }
 
 /// The keys' cells in the header, ending at `right`: all five, or — without
 /// the modes — the first three moved along to end there themselves.
-pub(super) fn header_cells(right: f32, bottom: f32, play: f32, modes: bool) -> Vec<Rect> {
-    let cells = key_cells(right, bottom, play);
+pub(super) fn header_cells(right: f32, bottom: f32, widths: KeyWidths, modes: bool) -> Vec<Rect> {
+    let cells = key_cells(right, bottom, widths);
     if modes {
         cells.to_vec()
     } else {
@@ -1107,7 +1215,7 @@ pub(super) fn transport_keys(
     palette: &Palette,
     modes: bool,
 ) {
-    let cells = header_cells(corner.x, corner.y, play_key_width(ui, palette), modes);
+    let cells = header_cells(corner.x, corner.y, key_widths(ui, palette), modes);
     let state = app.player.state();
     let [repeat, shuffle] = mode_keys(app);
     let switch = |(label, role, on): (&'static str, Role, bool)| (label.to_string(), role, Key::Switch(on));
@@ -1116,6 +1224,8 @@ pub(super) fn transport_keys(
             (format!("−{}", app.config.ui.podcast_back), Role::FiguresLabel),
             (format!("+{}", app.config.ui.podcast_ahead), Role::FiguresLabel),
         )
+    } else if key_signs() {
+        ((SIGN_BACK.to_string(), Role::Content), (SIGN_ON.to_string(), Role::Content))
     } else {
         ((RING[0].to_string(), Role::Content), (RING[1].to_string(), Role::Content))
     };
@@ -1123,7 +1233,12 @@ pub(super) fn transport_keys(
         (back.0, back.1, Key::Plain),
         {
             let (word, lit) = play_word(state);
-            (word.to_string(), Role::Label, Key::Play(lit))
+            if key_signs() {
+                let sign = if word == PLAY_WORDS[1] { SIGN_PAUSE } else { SIGN_PLAY };
+                (sign.to_string(), Role::Content, Key::Play(lit))
+            } else {
+                (word.to_string(), Role::Label, Key::Play(lit))
+            }
         },
         (on.0, on.1, Key::Plain),
         switch(repeat),

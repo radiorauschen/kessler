@@ -129,12 +129,14 @@ fn letter_jump_id() -> egui::Id {
 
 /// The letter bar: the register's letters in the gap to the right of the
 /// names, standing in the middle of the list's height, shown while the pointer
-/// is over the column or the gap. It opens from its middle outwards with the
-/// fade the lists have at their edges, and closes the same way. An arrow
+/// is over the column or the gap. The letters come in out of the right edge
+/// one by one, each at its own pace, and go back out the same way; the panel
+/// behind them only fades. An arrow
 /// pushes in before the letter whose names stand at the top — or before the one
 /// under the pointer — as the rows' arrows do. A click on a letter, or the
 /// pointer drawn down the bar with the button held, brings its names to the
-/// top. Only letters the column has, in its order.
+/// top. Only letters the column has, in its order. When the order turns
+/// round, the letters go out and come back in the new order.
 fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list_top: f32, m: Metrics, palette: &Palette) {
     if letters.is_empty() {
         return;
@@ -145,19 +147,30 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
     let id = egui::Id::unique("artist-letter-bar");
     let held = ui.ctx().is_being_dragged(id);
     let near = held || pointer.is_some_and(|p| zone.contains(p));
-    let shown = super::slide_for(ui.ctx(), egui::Id::unique("artist-letter-bar-shown"), near, false, LETTER_BAR_SLIDE);
-    if shown <= 0.001 {
+    let motion_id = egui::Id::unique("artist-letter-bar-motion");
+    let now_t = ui.input(|i| i.time);
+    let mut motion: BarMotion = ui.data(|d| d.get_temp(motion_id)).unwrap_or_default();
+    let before = motion.clone();
+    motion.follow(letters, near, now_t);
+    if !motion.same(&before) {
+        ui.data_mut(|d| d.insert_temp(motion_id, motion.clone()));
+    }
+    if motion.moving(now_t) {
+        ui.ctx().request_repaint();
+    } else if !motion.inward {
         return;
     }
+    let letters = motion.shown.as_slice();
     let sample = text::line(ui, "m", Role::Label, palette.heading());
     let least = sample.size().y;
     let height = (gap.bottom() - list_top).max(least);
     let room = ((height / least) as usize).max(1);
-    let picked: Vec<&String> = if letters.len() <= room {
-        letters.iter().collect()
+    let whole: Vec<usize> = if letters.len() <= room {
+        (0..letters.len()).collect()
     } else {
-        (0..room).map(|i| &letters[i * letters.len() / room]).collect()
+        (0..room).map(|i| i * letters.len() / room).collect()
     };
+    let picked: Vec<&String> = whole.iter().map(|&i| &letters[i]).collect();
     let step = (height / picked.len() as f32).min(m.row * LETTER_BAR_STEP_MOST);
     let tall = step * picked.len() as f32;
     let probe = text::line(ui, "m", Role::FiguresLabel, palette.heading());
@@ -168,7 +181,8 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
     let box_left_rest = flush + LETTER_BAR_PAD_X - box_width;
     let bar_top = list_top + (height - tall) / 2.0;
     let bar = Rect::from_min_max(egui::pos2(box_left_rest - LETTER_BAR_HIT_MORE, bar_top), egui::pos2(edge, bar_top + tall));
-    let response = ui.interact(bar, id, Sense::click_and_drag());
+    let sense = if motion.inward && near { Sense::click_and_drag() } else { Sense::hover() };
+    let response = ui.interact(bar, id, sense);
     let at = |y: f32| (((y - bar.top()) / step).floor().max(0.0) as usize).min(picked.len() - 1);
     let under = pointer.filter(|p| bar.contains(*p) || held).map(|p| at(p.y));
     if response.clicked() || response.dragged() || response.drag_started() {
@@ -191,7 +205,6 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
     let pressing = held || response.is_pointer_button_down_on();
     let wanted = if pressing { under.or(current) } else { current };
     let settle_id = id.with("settled");
-    let now_t = ui.input(|i| i.time);
     let (mut candidate, mut since, mut settled): (Option<usize>, f64, Option<usize>) =
         ui.data(|d| d.get_temp(settle_id)).unwrap_or((wanted, f64::NEG_INFINITY, wanted));
     if wanted != candidate {
@@ -207,14 +220,13 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
     ui.data_mut(|d| d.insert_temp(settle_id, (candidate, since, settled)));
     let target = settled;
 
-    let dx = (edge - box_left_rest) * (1.0 - shown);
-    let box_left = box_left_rest + dx;
+    let box_left = box_left_rest;
     let painter = ui.painter().with_clip_rect(Rect::from_min_max(egui::pos2(box_left_rest - 1.0, gap.top() - 1.0), egui::pos2(edge, gap.bottom() + 1.0)));
 
     {
         let panel = Rect::from_min_max(
             egui::pos2(box_left - LETTER_BAR_PANEL_PAD, bar.top() - LETTER_BAR_PANEL_PAD),
-            egui::pos2(edge + dx + LETTER_BAR_PANEL_RADIUS, bar.bottom() + LETTER_BAR_PANEL_PAD),
+            egui::pos2(edge + LETTER_BAR_PANEL_RADIUS, bar.bottom() + LETTER_BAR_PANEL_PAD),
         );
         let corners = egui::CornerRadius {
             nw: LETTER_BAR_PANEL_RADIUS as u8,
@@ -222,7 +234,7 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
             ne: 0,
             se: 0,
         };
-        let ground = palette.ground.gamma_multiply(shown);
+        let ground = palette.ground.gamma_multiply(motion.panel(now_t));
         let clipped = ui.painter().with_clip_rect(Rect::from_min_max(egui::pos2(column.left(), gap.top()), egui::pos2(edge, gap.bottom())));
         let shadow = egui::epaint::Shadow { offset: [0, 0], blur: LETTER_BAR_PANEL_SOFT as u8, spread: (LETTER_BAR_PANEL_SOFT / 2.0) as u8, color: ground };
         clipped.add(shadow.as_shape(panel, corners));
@@ -233,10 +245,15 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
     let room = LETTER_BAR_ARROW_GAP + arrow_probe.size().x;
     for (i, letter) in picked.iter().enumerate() {
         let lit = target == Some(i);
-        let colour = if lit { palette.ink } else { palette.heading() };
+        let there = motion.letter(whole[i], now_t);
+        if there <= 0.001 {
+            continue;
+        }
+        let colour = (if lit { palette.ink } else { palette.heading() }).gamma_multiply(there);
         let said = if letter.chars().count() > 1 { "…" } else { letter.as_str() };
         let g = text::line(ui, said, Role::FiguresLabel, colour);
-        let cell = Rect::from_min_size(egui::pos2(box_left, bar.top() + step * i as f32), Vec2::new(box_width, step));
+        let away = LETTER_BAR_OUT * (1.0 - there);
+        let cell = Rect::from_min_size(egui::pos2(box_left + away, bar.top() + step * i as f32), Vec2::new(box_width, step));
         let pushed = ui.ctx().animate_bool_with_time(id.with(("arrow", i)), lit, ARROW_SECS);
         let slot = cell.right() - LETTER_BAR_PAD_X - probe.size().x - room * pushed;
         let middle = cell.center().y;
@@ -245,7 +262,7 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
                 egui::pos2(slot - LETTER_BAR_PAD_X, middle - ink / 2.0 - LETTER_BAR_PAD_X),
                 egui::pos2(cell.right(), middle + ink / 2.0 + LETTER_BAR_PAD_X),
             );
-            painter.rect_filled(plate, crate::gui::theme::ROW_RADIUS, palette.hover);
+            painter.rect_filled(plate, crate::gui::theme::ROW_RADIUS, palette.hover.gamma_multiply(there));
         }
         let left = slot + (probe.size().x - g.size().x) / 2.0;
         painter.galley(egui::pos2(left, middle - ink_offset), g, colour);
@@ -257,8 +274,143 @@ fn letter_bar(ui: &Ui, letters: &[String], now: Option<&str>, column: Rect, list
             let within = Rect::from_min_max(egui::pos2(rest - 1.0, cell.top()), egui::pos2(cell.right(), cell.bottom()));
             painter
                 .with_clip_rect(within.intersect(painter.clip_rect()))
-                .galley(egui::pos2(x, middle - arrow_ink_offset), arrow, palette.ink.gamma_multiply(pushed));
+                .galley(egui::pos2(x, middle - arrow_ink_offset), arrow, palette.ink.gamma_multiply(pushed * there));
         }
+    }
+}
+
+/// Where the letter bar's coming and going stands: the letters it draws,
+/// which way they went last and when, how far each had come at that moment,
+/// the wait and pace each was given for the way, and, while the order turns,
+/// the letters that come in once the old ones are out.
+#[derive(Clone)]
+struct BarMotion {
+    shown: Vec<String>,
+    near: bool,
+    inward: bool,
+    since: f64,
+    from: Vec<f32>,
+    paces: Vec<(f64, f64)>,
+    panel_from: f32,
+    turning: Option<(Vec<String>, f64)>,
+}
+
+impl Default for BarMotion {
+    /// Gone, long since: the first frame has nothing to bring in.
+    fn default() -> Self {
+        BarMotion {
+            shown: Vec::new(),
+            near: false,
+            inward: false,
+            since: f64::NEG_INFINITY,
+            from: Vec::new(),
+            paces: Vec::new(),
+            panel_from: 0.0,
+            turning: None,
+        }
+    }
+}
+
+impl BarMotion {
+    /// The longest the way can take: the last letter's wait and pace, or the
+    /// panel's fade.
+    const WHOLE: f64 = {
+        let letters = LETTER_BAR_WAIT_MOST + LETTER_BAR_PACE.1;
+        if letters > LETTER_BAR_PANEL_FADE { letters } else { LETTER_BAR_PANEL_FADE }
+    };
+
+    /// Brings the motion up to `now`: the pointer came or went, the column's
+    /// letters turned round, or the old ones are out and the new come in.
+    fn follow(&mut self, letters: &[String], near: bool, now: f64) {
+        if self.shown.is_empty() {
+            self.shown = letters.to_vec();
+        }
+        if near != self.near {
+            if let Some((new, _)) = self.turning.take() {
+                self.shown = new;
+            }
+            self.set_off(near, now, true);
+            self.near = near;
+        }
+        let wanted = self.turning.as_ref().map_or(&self.shown, |(new, _)| new);
+        if wanted.as_slice() != letters {
+            let mut was: Vec<&String> = self.shown.iter().collect();
+            let mut will: Vec<&String> = letters.iter().collect();
+            was.sort();
+            will.sort();
+            if near && self.turning.is_none() && was == will {
+                self.turning = Some((letters.to_vec(), now + LETTER_BAR_TURN));
+                self.set_off(false, now, true);
+            } else {
+                self.turning = None;
+                self.shown = letters.to_vec();
+                if self.inward != near {
+                    self.set_off(near, now, true);
+                }
+            }
+        }
+        if let Some((new, at)) = &self.turning {
+            if now >= *at {
+                self.shown = new.clone();
+                self.turning = None;
+                self.set_off(self.near, now, false);
+            }
+        }
+    }
+
+    /// Sets the letters off towards in or out from `now`, each with a fresh
+    /// wait and pace, each from where it stands — or, for a new order, all
+    /// from out past the edge. The panel goes with the pointer only.
+    fn set_off(&mut self, inward: bool, now: f64, from_here: bool) {
+        use rand::Rng;
+        let mut rng = rand::thread_rng();
+        let count = self.shown.len();
+        let from = if from_here { (0..count).map(|i| self.letter(i, now)).collect() } else { vec![0.0; count] };
+        self.panel_from = self.panel(now);
+        self.from = from;
+        self.paces = (0..count)
+            .map(|_| (rng.gen_range(0.0..=LETTER_BAR_WAIT_MOST), rng.gen_range(LETTER_BAR_PACE.0..=LETTER_BAR_PACE.1)))
+            .collect();
+        self.inward = inward;
+        self.since = now;
+    }
+
+    /// Whether anything is still on its way at `now`.
+    fn moving(&self, now: f64) -> bool {
+        self.turning.is_some() || now - self.since < Self::WHOLE
+    }
+
+    /// Whether two states are the same, so an unchanged one is not written
+    /// back every frame.
+    fn same(&self, other: &Self) -> bool {
+        self.since == other.since && self.shown == other.shown && self.turning.is_some() == other.turning.is_some()
+    }
+
+    fn target(&self) -> f32 {
+        if self.inward { 1.0 } else { 0.0 }
+    }
+
+    /// How far in letter `i` stands at `now`, from 0 (out past the edge) to
+    /// 1 (in its place). Easing out on the way in, in on the way out, so a
+    /// letter is quick at the edge and slow where it is seen. A letter the
+    /// bar did not have at the turn starts from the other end, at a middling
+    /// pace.
+    fn letter(&self, i: usize, now: f64) -> f32 {
+        let target = self.target();
+        let from = self.from.get(i).copied().unwrap_or(1.0 - target);
+        let (wait, pace) = self.paces.get(i).copied().unwrap_or((0.0, LETTER_BAR_PACE.0));
+        let t = ((now - self.since - wait) / pace).clamp(0.0, 1.0) as f32;
+        let eased = if self.inward { egui::emath::easing::quadratic_out(t) } else { egui::emath::easing::quadratic_in(t) };
+        from + (target - from) * eased
+    }
+
+    /// How far up the panel behind the letters has come at `now`: it follows
+    /// the pointer, not a turn of the order, so it stays while the letters
+    /// change places.
+    fn panel(&self, now: f64) -> f32 {
+        let target = if self.near { 1.0 } else { 0.0 };
+        let t = ((now - self.since) / LETTER_BAR_PANEL_FADE).clamp(0.0, 1.0) as f32;
+        self.panel_from + (target - self.panel_from) * egui::emath::easing::quadratic_in_out(t)
     }
 }
 
@@ -282,8 +434,23 @@ const LETTER_BAR_ARROW_DELAY: f32 = 0.18;
 /// How much further left than the boxes a press still counts.
 const LETTER_BAR_HIT_MORE: f32 = 6.0;
 
-/// How long the bar takes to slide in or out, the whole way.
-const LETTER_BAR_SLIDE: f32 = 0.34;
+/// How far right of its place a letter stands when it is out: past the edge,
+/// where the clip hides it.
+const LETTER_BAR_OUT: f32 = 28.0;
+
+/// The longest a letter waits before it sets off, in seconds; each draws its
+/// own wait up to this, so they leave and arrive one after another.
+const LETTER_BAR_WAIT_MOST: f64 = 0.12;
+
+/// The shortest and longest a letter's way takes, in seconds.
+const LETTER_BAR_PACE: (f64, f64) = (0.14, 0.24);
+
+/// How long after the order turns the letters in the new order set off: the
+/// old ones are out by then.
+const LETTER_BAR_TURN: f64 = 0.38;
+
+/// How long the panel behind the letters takes to fade in or out.
+const LETTER_BAR_PANEL_FADE: f64 = 0.3;
 
 /// How far short of the divider the bar stops.
 const LETTER_BAR_CLEAR: f32 = 1.5;
@@ -1035,5 +1202,63 @@ mod register_tests {
         assert_eq!(super::register_letter("6955"), "#");
         assert_eq!(super::register_letter("工藤冬里"), super::register_letter("たゆたう"));
         assert_eq!(super::register_letter(""), "");
+    }
+}
+
+#[cfg(test)]
+mod letter_bar_tests {
+    use super::BarMotion;
+
+    fn letters(s: &str) -> Vec<String> {
+        s.chars().map(String::from).collect()
+    }
+
+    /// A turn of the order: the old letters go out, the new order comes in
+    /// once they are gone, and the panel stays all the while.
+    #[test]
+    fn a_turned_order_goes_out_and_comes_back_in() {
+        let mut motion = BarMotion::default();
+        motion.follow(&letters("abc"), true, 0.0);
+        assert!(motion.inward);
+        motion.follow(&letters("abc"), true, 1.0);
+        assert!((0..3).all(|i| motion.letter(i, 1.0) == 1.0));
+
+        motion.follow(&letters("cba"), true, 1.0);
+        assert!(!motion.inward, "the old letters go out first");
+        assert_eq!(motion.shown, letters("abc"));
+        motion.follow(&letters("cba"), true, 1.3);
+        assert_eq!(motion.shown, letters("abc"), "not before they are gone");
+        assert!(motion.panel(1.3) > 0.99, "the panel stays");
+
+        motion.follow(&letters("cba"), true, 1.4);
+        assert!(motion.inward);
+        assert_eq!(motion.shown, letters("cba"));
+        assert_eq!(motion.letter(0, 1.4), 0.0, "the new order comes in from out past the edge");
+        motion.follow(&letters("cba"), true, 2.0);
+        assert!((0..3).all(|i| motion.letter(i, 2.0) == 1.0));
+        assert!(!motion.moving(2.0));
+    }
+
+    /// The pointer leaving during a turn: the new order stands, going out.
+    #[test]
+    fn leaving_during_a_turn_keeps_the_new_order() {
+        let mut motion = BarMotion::default();
+        motion.follow(&letters("abc"), true, 0.0);
+        motion.follow(&letters("cba"), true, 1.0);
+        motion.follow(&letters("cba"), false, 1.1);
+        assert_eq!(motion.shown, letters("cba"));
+        assert!(!motion.inward);
+        assert!(motion.turning.is_none());
+    }
+
+    /// Letters gained or lost just stand anew, without going out.
+    #[test]
+    fn other_letters_just_stand() {
+        let mut motion = BarMotion::default();
+        motion.follow(&letters("abc"), true, 0.0);
+        motion.follow(&letters("abd"), true, 1.0);
+        assert_eq!(motion.shown, letters("abd"));
+        assert!(motion.inward);
+        assert!(motion.turning.is_none());
     }
 }

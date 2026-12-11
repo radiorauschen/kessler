@@ -901,6 +901,16 @@ saying what is playing behaves the same way; there, title, artist and album are
 laid out as a single line that happens to change colour, so a long one scrolls
 as a whole instead of as three pieces sliding apart.
 
+**menü → darstellung → kopfzeile → tasten** (`[ui] key_look`) says what
+the transport keys carry: `worte` (the default: `play` or `pause` written
+out, the arrows for a track back and on) or `zeichen`, as on the iphone —
+▶ out of the face, the pause drawn as two bars as tall as the triangle, on
+whole pixels, ◀◀ and ▶▶ for the tracks, their plates as much wider than the
+sign as they are taller, play a little further from the two; the play key
+then as narrow as the others. an episode's skips stay figures, `−15` and
+`+30`, either way, with the true minus, the sign set on the figures' middle
+as a face's case-sensitive forms set it.
+
 **menü → darstellung → kopfzeile → fensterknöpfe** (`[ui] window_buttons`,
 mac only): the window's three buttons as plain circles in the scheme's own
 colours, where the mac's stand — `einfarbig` (the default), all three in the
@@ -974,7 +984,7 @@ cover of what plays — a station's picture, an episode's — 30 points square,
 and beside it title · artist on one line (a station's name and what it says
 it plays, an episode and its podcast), cut short at the end where it is long
 (at most 180 points), small as the window writes them unless
-`grossbuchstaben` is on; `kessler` while nothing is loaded. a little way on,
+`groß-/kleinschreibung` is on; `kessler` while nothing is loaded. a little way on,
 200 points wide and 30 tall, a picture in light grey dots on the bar's black, as `bild`
 (`[ui] touchbar_view`) says: `wie im suchfeld` (the default: whichever
 kopfzeile → `im suchfeld` shows, nothing while it shows nothing), any of the
@@ -1172,9 +1182,12 @@ radio → register** (`[ui] radio_letters`), both on.
 buchstabenleiste (beta)**, `[ui] artist_letter_bar`, off): while the pointer
 is over the artist column, the letters it has stand small in the mono cut in
 the middle of the list's height, flush at the right with the figures — the
-count in the head and at the rows' ends. it slides in from the right as the
-side columns do, and out the same way, stopping short of the divider between
-the columns; `andere` is `…` there. behind it lies a panel of the ground,
+count in the head and at the rows' ends, stopping short of the divider
+between the columns. the letters come in out of the right edge one by one,
+each after its own short wait and at its own pace, and go back out the same
+way. when the column's order turns round (a–z, z–a), the letters go out the
+same way and come back in the new order. `andere` is `…` there. behind them
+lies a panel of the ground, which only fades in and out with the pointer,
 rounded at its left corners and so soft at its edge that what it covers fades
 away under it, over the figures at the rows' ends. under the pointer a letter gets the plate the header's small words get,
 the same air on every side of it. an arrow `←` pushes in from the right and
@@ -1632,20 +1645,25 @@ step.
 
 ### pictures
 
-**menu → darstellung → bilder** says how every picture is drawn: the covers
+**menu → darstellung → bilder** (right under the colours, before
+kopfzeile) says how every picture is drawn: the covers
 on the headings and beside what is playing, the artist's picture under
-`informationen`, the turning iPod in the device column. `anzeige` —
+`informationen`, the turning iPod in the device column. `darstellung` —
 `gerastert` (screened into dots in the ink, the default) or `im original`;
 while screened, `raster` (its list stays open until the row is clicked
 again, as the schemes' does, so one after the other can be tried; how the
-dots are laid down: geordnet, halbton, streuung, atkinson, rauschen, and
+dots are laid down: geordnet, halbton, streuung, atkinson, rauschen,
 blaues rauschen — blue noise, dots as scattered as the grain's but kept
-apart, no clumps and no holes) and `feinheit` (from a mosaic to nearly the
+apart, no clumps and no holes —, zhou-fang — an error diffusion whose shares
+and threshold change with the tone, without worms or checkerboards —, and
+eingefärbt: no dots at all, the picture itself in the one colour, without
+`töne` and `feinheit`) and `feinheit` (from a mosaic to nearly the
 picture back; under halbton how far apart the dots stand — round dots on a
 45° screen, worked out at the screen's own pixels, as print has them, and in
 three or four tones each tone on its own angle, 15° and 75° beside the ink's
 45°, as the plates of four-colour print lie) — `[ui] cover_dither`, `dither_method`, `dither_fineness`.
-`umrandung` (`[ui] picture_outline`, off at first) draws a hairline, one
+`umrandung` (`[ui] picture_outline`, off at first; between `töne` and
+`feinheit`, under `im original` right after `darstellung`) draws a hairline, one
 pixel of the screen, inside the edge of every picture — and of the tile
 with an initial that stands in for a missing one — round its corner:
 `zart` in the third tone, `tinte` in the ink, `akzent` in the receded accent
@@ -2005,7 +2023,7 @@ keyboard does nothing else meanwhile. your own scheme is in it only while it
 is the one in use. the scheme you had comes back after, and the config is
 never touched.
 
-**menü → darstellung**, two rows `farben` chooses the scheme (`[ui]
+**menü → darstellung**, two rows `farbschema` chooses the scheme (`[ui]
 ground`), and `hell, dunkel` whether it is light, dark or `system` (`[ui]
 brightness`) — every scheme comes in a light and a dark half. under `system`
 the half follows the operating system and switches while the window is open
@@ -2021,11 +2039,12 @@ names it. the config keeps the half that is painted; one with no
 (macos on a mac, gnome on linux) under `system`, any other name that half,
 fixed.
 
-`kopf und fuß` (`[ui] bars`; only while ⌥ is held, or while it is not
-`wie die liste`) sets the ground the head of the window
-stands on, as kessler on the iphone does: `wie die liste` (the list's own,
-as always: the lists fade where they run out under it), `leicht` (the tone
-a row has under the pointer) or `deutlich` (the marker's). set off, the
+`leisten` (`[ui] bars`; only while ⌥ is held, or while it is not
+`einfarbig`) sets the ground the head of the window
+stands on, as kessler on the iphone does: `einfarbig` (stored `wie die liste`:
+the list's own, as always: the lists fade where they run out under it),
+`leicht eingefärbt` (stored `leicht`, the tone a row has under the pointer) or
+`deutlich eingefärbt` (stored `deutlich`, the marker's). set off, the
 head is a band down to just above the columns' heads, what stands on it in
 the same colours, the search field a window of the list's ground let into
 the band, and the foot stays on
@@ -2039,15 +2058,15 @@ them as they do with `wie die liste`.
 
 the settled schemes:
 `macos`, built from the system's own values so the window sits in a mac
-desktop rather than on it; `gnome`, the same for gnome — adwaita's window
+desktop rather than on it; `adwaita`, the same for gnome — adwaita's window
 ground, its text at the opacities libadwaita sets labels at, and gnome's
-blue; `ubuntu`, yaru as ubuntu paints it now — the same window grounds,
+blue; `yaru`, yaru as ubuntu paints it now — the same window grounds,
 yaru's warmer grey text, ubuntu orange for what plays (darkened on the
 light ground until it reads as words) and aubergine for the heads, the dark
 half's icon on ubuntu's dark aubergine; `solarisiert`, `nord`, `dracula` and `sublime` — the schemes people
 already read code in all day, the last being mariana, the one sublime text
 opens with, with its caret's orange as the accent (nord's light half is its
-snow storm, dracula's is alucard); and `ipod classic`, which comes from an
+snow storm, dracula's is alucard); and `altes lcd`, which comes from an
 object rather than a screen: the grey of the panel and the ink on it. two
 colours, no third; dark, the panel unlit. and `soulseek`, a homage: the
 file-sharing client as it looked on windows 2000 — the grey of its buttons as
@@ -2055,14 +2074,20 @@ the ground, black text, the white of its lists behind the picked row and the
 navy of its title bar as the accent, taken off a screenshot of it.
 
 the list stands in groups, two columns side by side so all of them fit
-without scrolling: **system** (macos, gnome, ubuntu), **klassiker** (solarisiert,
-nord, nord frost, dracula, sublime, soulseek), **geräte** (ipod classic,
-hu-card, pc engine, pc-fx, fm towns, pc-98, x68000), **eigene welten** (公園,
-paysage d'hiver, coco壱番屋, runebending, rubrik, wilder mann, ochsenblut,
+without scrolling: **system** (macos, adwaita, yaru), **klassiker** (solarisiert,
+nord, nord frost, dracula, sublime, soulseek), **geräte** (altes lcd,
+hu karte, pc engine, fx, towns, pc 98, 68000), **eigene welten** (公園,
+paysage d'hiver, カレー屋, runebending, rubrik, wilder mann, ochsenblut,
 lehmgefach, rgb, zeitvogel, kleines rotes schülerbuch) and **selbst gemacht** (eigenes) — this last
 only while `alt` (⌥) is held, or while it is the scheme in use. beside each name stand three small dots in its colours — what plays, the heads, the words — in the half the window shows, so a scheme can be told before it is tried. each column is as wide as its longest name and the dots need. `shift` +
 `f` leafs through them in that order (`theme::Theme::GROUPS`), past
 `eigenes` unless it is in use.
+
+schemes that were named after someone else's mark are named for what they
+show instead: `altes lcd` (was ipod classic), `hu karte` (hu-card), `fx`
+(pc-fx), `towns` (fm towns), `pc 98` (pc-98), `68000` (x68000), `カレー屋`
+(coco壱番屋), `adwaita` (gnome) and `yaru` (ubuntu). a config with the old
+name opens on the new one.
 
 and louder ones, each with its other half made by turning its machine's
 colours round. most come from machines that never left japan:
@@ -2070,14 +2095,14 @@ colours round. most come from machines that never left japan:
 | scheme | from |
 | --- | --- |
 | `nord frost` | nord's frost blue as the ground, polar night on it, aurora's red |
-| `hu-card` | (`hudson` is read as it) hudson soft's blue, white on it, and the bee's yellow for the heads, the figures, the rule and what plays; by day the yellow paled as the ground and full behind the picked row, the logo's blue beside the names, a hucard's red for the heads |
+| `hu karte` | (`hudson` and `hu-card` are read as it) hudson soft's blue, white on it, and the bee's yellow for the heads, the figures, the rule and what plays; by day the yellow paled as the ground and full behind the picked row, the logo's blue beside the names, a hucard's red for the heads |
 | `pc engine` | the white console, navy words, and its colours in the words: the blue of its name beside them, the box's orange for heads, figures and the marker, the logo's red for what plays; dark on its navy |
-| `pc-fx` | white, and the faces of its cube in the words: the spiral's purple for the heads, pink beside the names, yellow figures and the yellow marker, blue for what plays |
-| `pc-98` | the pc-9801 at night, kept apart from pc-fx: navy, a blue white, and its sixteen colours in the words — cyan beside the names, green figures, yellow heads, magenta for what plays; light on a pale cyan |
-| `x68000` | sharp's black tower and the red of its x |
-| `fm towns` | townsos: white windows, the pink title bar, the red menu bar |
+| `fx` | white, and the faces of its cube in the words: the spiral's purple for the heads, pink beside the names, yellow figures and the yellow marker, blue for what plays |
+| `pc 98` | the pc-9801 at night, kept apart from fx: navy, a blue white, and its sixteen colours in the words — cyan beside the names, green figures, yellow heads, magenta for what plays; light on a pale cyan |
+| `68000` | sharp's black tower and the red of its x |
+| `towns` | townsos: white windows, the pink title bar, the red menu bar |
 | `公園` | a park in japan in autumn, with a shōwa playground's kitsch wet gravel, names in the yellow of the bar's joint, a tiled mint beside them, salmon figures, tangerine heads, the red bar as the marker, the covers in the yellow — the marked one in the blue of the pole; by day a warm gravel, green, salmon and the pole's blue for the heads|
-| `coco壱番屋` | the curry house's sign: its yellow, paled as the ground, the curry's brown as the words, dark gold figures, curry-orange heads, a curry red for what plays; dark, the roux as the ground, rice-white words, golden rice beside them, terracotta figures, the sign's yellow for the heads|
+| `カレー屋` | a curry house's sign: its yellow, paled as the ground, the curry's brown as the words, dark gold figures, curry-orange heads, a curry red for what plays; dark, the roux as the ground, rice-white words, golden rice beside them, terracotta figures, the sign's yellow for the heads|
 | `runebending` | (the colourful `runebender` beside it is gone, as are `famicom`, `disk system` and `virtual boy` — a config naming one opens on `pc engine`) runebender the other way round, for the type: the grounds a quiet warm grey, everything behind the words a shade of it, and the colour all in the words — names in ink, what stands beside them in the grid's green, the figures in its orange, what plays in the comb's violet, the column heads in a lilac of their own; dark, the toolbar's black with the green and orange lifted, pink for what plays and the comb's lilac for the heads|
 | `rubrik` | rubrication, as old books were printed: black and red on a verdigris paper — names in black, what stands beside them in the rubricator's red, the figures in a slate blue-grey, what plays in blue, nothing behind the words but the paper a shade darker; dark, by lamplight, cream on a dark paper with a warmer red and a lighter blue|
 | `wilder mann` | gruvbox's colours, every kind of thing in one of its own, so a head, a name, what stands beside it, a figure and what plays are told apart before they are read: column heads in yellow, names in gruvbox's cream, what stands beside them in blue, figures in grey, what plays in aqua; by day on gruvbox's light ground in its deeper colours. named after the „wilder mann", the brace figure of a hessian half-timbered house|
@@ -2085,7 +2110,7 @@ colours round. most come from machines that never left japan:
 | `lehmgefach` | the clay of the panels between the timbers: a cream ground, names in the timbers' dark, heads in burnt clay, what stands beside the names in moss green, figures in a dull violet, what plays in blue; by night the clay dark and every colour lifted|
 | `rgb` | only the colours whose channels are all full or off: white names on black, green beside them, cyan figures, magenta heads, red for what plays, pure blue behind the picked row, in the search field and in the rule (the hover a blue at half, the one exception). on white only blue, red and magenta read, with yellow, cyan and green behind the words. louder behind the words than the contrast test lets any other scheme be|
 | `zeitvogel` | the bird that lives in time, from a toy's tile with a cuckoo clock printed on it, lime and lavender tiles round it: by day the lime, paled to a linden, as the ground, dark green words, the roof's teal beside the names, heads in coral, the lavender deepened for what plays, the lavender tile behind the picked row; by night the lavender darkened to a deep violet, the clock's green lightened beside the names, the roof's teal for the heads, the lavender lit up for what plays, the lime behind the picked row. no other scheme has either ground.|
-| `kleines rotes schülerbuch` | a school book in a red cover: the cream of its pages as the ground, words in a black just short of black, and every picture screened in the cover's red rather than in the ink; what plays in a deeper red. by night the black as the ground, the page's cream as the words, the red lifted. |
+| `kleines rotes schülerbuch` | after *das kleine rote schülerbuch* („the little red schoolbook“, 1969), a handbook that encouraged pupils to question school, its german edition written all in lower case: the cream of its pages as the ground, words in a black just short of black, and every picture screened in the cover's red rather than in the ink; what plays in a deeper red. by night the black as the ground, the page's cream as the words, the red lifted. |
 | `eigenes` | one's own, made in the menu: under „farben" four colours — ground, text, accent, heads — each with three rules (lightness, colourfulness, hue, in oklab). the rest is worked out from them: the second and third tones step from the text towards the ground, the marker, search field, rule and hover step from the ground towards the text, the faint accent goes halfway to the ground. the other half turns every lightness over and keeps the hues. kept in `[ui] custom_colours` as a code like `k1-282828-ebdbb2-fb4934-fabd2f`; under the three rules, „hex" takes the colour typed in (`#fb4934`, `fb4934` or `#f43`, enter takes it); a click on „code" copies it, „code einfügen…" takes somebody else's (with or without `k1`, `#` or spaces)|
 | `paysage d'hiver` | grey and nothing else, after the band's page: black and the greys of snow at night, what plays in pure white; light, the static grey of its header with black words |
 
@@ -2615,7 +2640,8 @@ way (`Icy-MetaData: 1`) and takes the lines out of the stream before the
 decoder sees them. the masthead then shows the title, the artist and, faint,
 the station; a station that names its shows rather than songs shows the
 show. `gerade gehört` lists what the station on the air has said, newest
-first with the time it came (on 24 hours) (forty at most, forgotten when
+first with the time it came (on 24 hours, the hour without a leading nought,
+as every time kessler shows: „9:00“) (forty at most, forgotten when
 another station plays). with the radio open, `informationen` follows the
 artist playing now — when the station names one as „artist - title" — and a
 click on an older line shows that artist instead until the next song comes.
@@ -3187,8 +3213,11 @@ columns, so it can go again as easily as it came. choosing `musik` or
   in, in one line, as the music's does. an episode taken over by music or
   the radio goes back to the head of the queue, where it stood. the heads of
   the columns do nothing under the pointer where they have nothing to do,
-  only their words at the end do; the queue's says how many are in it, and
-  `leeren` under the pointer. podcasts that cannot be reached say so at the
+  only their words at the end do; the queue's says how many are still to
+  come (`noch 2`), and `leeren` under the pointer. each row of the queue is
+  set as a track of the music's queue is: the episode's title at the left,
+  its podcast at the right end in the same size, no length — played faint,
+  playing in the accent, to come in the second tone. podcasts that cannot be reached say so at the
   foot, where last.fm speaks, for a few seconds once the round of feeds is
   read — one by its name, several as how many (`3 podcasts sind gerade nicht
   zu erreichen`); the log has each with what went wrong (the message stood
@@ -3277,7 +3306,8 @@ going.
   `merken`, `archivieren` (an episode archived is greyed in the lists, or
   left out of them — see below), `als gehört markieren`, `teilen`. its
   **chapters**, where it has any — numbered as a record's tracks are, the
-  same numbers the timeline shows, lit while the hand is on that chapter
+  same numbers the timeline shows, each with where it begins at the right in
+  the mono figures, lit while the hand is on that chapter
   there; listed in the feed (podlove's `psc:chapter`), in a file the feed
   points at (podcasting 2.0's `podcast:chapters`, json), or, in the fetched
   mp3's own id3 tag (`CHAP` frames) — the one playing marked, a click going
@@ -3929,7 +3959,9 @@ always — ff, fi, fl, ffi, ffl, and in muto -> and <- as arrows and (c), (r),
 (p) as ©, ®, ℗. in muto the labels — the small tracked heads and words about
 the interface — are always set with the open a (`ss01`), whatever
 `alternativen` says for the rest: kessler gives the face a character of its
-own for it and sets a label's a with that.
+own for it and sets a label's a with that. the figures — times, lengths,
+counts, set in muto mono — always have its open zero (`ss10`; muto mono's
+plain zero is slashed), as on the iphone, whatever `alternativen` says.
 
 changing the face takes what goes with it at once — its tracking, the medium
 of the small sizes, its square ends, the labels' open a.
@@ -3941,7 +3973,7 @@ left as drawn) or `aus` (the outline as the face draws it, as a pdf shows it
 — softer at small sizes, but no letter bent out of shape: in muto at label
 size the h could come out oddly).
 
-`trenner` under schrift (`[ui] fact_comma`) says what stands between the
+`trennzeichen` under schrift (`[ui] fact_comma`) says what stands between the
 facts on one line — `2018 · jazz` (the default) or `2018, jazz`.
 
 **junicode** (peter s. a config still naming it gets asap. a stylistic set
@@ -3966,7 +3998,7 @@ mono's, for muto mono); without the file the labels stay regular.
 gone, and a config naming it opens in asap. it has no arrows; those come
 from asap, which stands behind every other face for the marks it lacks.
 
-**capitals**: with ⌥ held, under darstellung, a row **grossbuchstaben**
+**capitals**: with ⌥ held, under darstellung, a row **groß-/kleinschreibung**
 turns them on (`[ui] capitals = true`, off). the names from the files, the
 stations and the podcasts then stand as they were written — `Boards of
 Canada`, `NTS 1` — instead of all in small letters; the window's own words
@@ -4146,10 +4178,10 @@ window's own width and weight, so the k does not change as the app opens and
 closes; for another face its bold — in the scheme's accent, on the scheme's
 ground — or, where the scheme's ground is a grey that left a dock of these
 icons washed out, a colour of the scheme's own: its marker where that is
-more colourful and the k stands on it (pc-fx, pc-98, fm towns, koen,
-coco壱番屋, ochsenblut, rgb hell, zeitvogel), else the grey tinted in one
-of its hues, so no two schemes' icons come out alike (gnome dunkel,
-soulseek, x68000, runebending, wilder mann, lehmgefach dunkel); paysage
+more colourful and the k stands on it (fx, pc 98, towns, koen,
+カレー屋, ochsenblut, rgb hell, zeitvogel), else the grey tinted in one
+of its hues, so no two schemes' icons come out alike (adwaita dunkel,
+soulseek, 68000, runebending, wilder mann, lehmgefach dunkel); paysage
 d'hiver's night takes its marker's dark grey, or the running app would be
 the closed one's white k on black —, as tall as the shipped one shows (0.48 of the tile on every desktop —
 the mac's, gnome's, kde's — as macos 26 draws the layered icon; set

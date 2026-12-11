@@ -941,7 +941,7 @@ fn episode_queue_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette
     let queue: Vec<(Episode, Show)> = panel.kept.queue.iter().map(crate::podcast::Fetched::episode).collect();
     let spent: Vec<(Episode, Show)> = panel.kept.spent.iter().map(crate::podcast::Fetched::episode).collect();
     let clear = (!queue.is_empty() || !spent.is_empty()).then_some(tr!("leeren"));
-    let count = if queue.is_empty() { String::new() } else { queue.len().to_string() };
+    let count = if queue.is_empty() { String::new() } else { tr!("noch {}", text::count(queue.len() as u64)) };
     if still_heading_with(ui, tr!("warteschlange"), &count, clear, m, palette).beside_clicked() {
         *asked = Some(Asked::ClearQueue);
     }
@@ -970,10 +970,10 @@ fn episode_queue_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette
             let over = super::pointer_rests_on(ui, ahead);
             let key = egui::Id::unique(("podcast-spent-remove", &episode.id));
             let word = super::radio_col::removal_word(ui, key, over);
-            let figure = if word.is_empty() { episode.seconds.map(text::duration).unwrap_or_default() } else { word.to_string() };
+            let (figure, figure_role) = if word.is_empty() { (show.title.clone(), Role::Content) } else { (word.to_string(), Role::Label) };
             let here = in_picked(&episode.id) || (panel.picked.is_empty() || panel.focus != 3) && looked.as_deref() == Some(episode.id.as_str());
             let state = RowState { selected: here, focused: here && panel.focus == 3, offering: over, spent: true, ..Default::default() };
-            let response = name_row(ui, egui::Id::unique(("podcast-spent", i)), width, &format!("{} · {}", show.title, episode.title), &figure, Role::Label, state, m, palette);
+            let response = name_row(ui, egui::Id::unique(("podcast-spent", i)), width, &episode.title, &figure, figure_role, state, m, palette);
             if panel.focus == 3 && panel.follow.borrow().as_deref() == Some(episode.id.as_str()) {
                 response.scroll_to_me(Some(egui::Align::Center));
                 panel.follow.replace(None);
@@ -997,7 +997,7 @@ fn episode_queue_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette
         if let Some((id, title, show)) = &playing {
             let here = in_picked(id) || ((panel.picked.is_empty() || panel.focus != 3) && looked.as_deref() == Some(id.as_str()));
             let state = RowState { playing: true, selected: here, focused: here && panel.focus == 3, ..Default::default() };
-            let response = name_row(ui, egui::Id::unique("podcast-queue-now"), width, &format!("{show} · {title}"), "", Role::Label, state, m, palette);
+            let response = name_row(ui, egui::Id::unique("podcast-queue-now"), width, title, show, Role::Content, state, m, palette);
             if panel.focus == 3 && panel.follow.borrow().as_deref() == Some(id.as_str()) {
                 response.scroll_to_me(Some(egui::Align::Center));
                 panel.follow.replace(None);
@@ -1020,17 +1020,17 @@ fn episode_queue_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette
             let key = egui::Id::unique(("podcast-queued-remove", &episode.id));
             let word = super::radio_col::removal_word(ui, key, over);
             let coming = panel.fetching.as_ref().is_some_and(|(e, ..)| e.id == episode.id);
-            let figure = if !word.is_empty() {
-                word.to_string()
+            let (figure, figure_role) = if !word.is_empty() {
+                (word.to_string(), Role::Label)
             } else if coming {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
-                format!("{}{}", tr!("lädt"), ".".repeat(1 + (ui.input(|i| i.time) / 0.4) as usize % 3))
+                (format!("{}{}", tr!("lädt"), ".".repeat(1 + (ui.input(|i| i.time) / 0.4) as usize % 3)), Role::Label)
             } else {
-                episode.seconds.map(text::duration).unwrap_or_default()
+                (show.title.clone(), Role::Content)
             };
             let here = in_picked(&episode.id) || (panel.picked.is_empty() || panel.focus != 3) && looked.as_deref() == Some(episode.id.as_str());
             let state = RowState { selected: here, focused: here && panel.focus == 3, offering: over, muted: !here, ..Default::default() };
-            let response = name_row(ui, egui::Id::unique(("podcast-queued", i)), width, &format!("{} · {}", show.title, episode.title), &figure, Role::Label, state, m, palette);
+            let response = name_row(ui, egui::Id::unique(("podcast-queued", i)), width, &episode.title, &figure, figure_role, state, m, palette);
             if panel.focus == 3 && panel.follow.borrow().as_deref() == Some(episode.id.as_str()) {
                 response.scroll_to_me(Some(egui::Align::Center));
                 panel.follow.replace(None);
@@ -1281,9 +1281,9 @@ fn chapter_row(ui: &mut Ui, id: egui::Id, width: f32, number: usize, title: &str
     ui.painter().galley(egui::pos2(x, y), g, palette.ink);
     let left = content.left() + column.width() + crate::gui::columns::number_gap(CELL_GAP);
 
-    let g = text::line(ui, start, Role::Label, secondary);
+    let g = text::line(ui, start, Role::FiguresLabel, secondary);
     let start_width = g.size().x;
-    let y = text::beside_content(ui, &g, Role::Label, rect.top(), m.row);
+    let y = text::beside_content(ui, &g, Role::FiguresLabel, rect.top(), m.row);
     ui.painter().galley(egui::pos2(content.right() - start_width, y), g, palette.ink);
 
     let cell = Rect::from_min_max(egui::pos2(left, content.top()), egui::pos2((content.right() - start_width - 12.0).max(left + 1.0), content.bottom()));

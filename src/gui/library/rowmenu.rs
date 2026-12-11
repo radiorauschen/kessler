@@ -234,19 +234,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
     let x = at.x.min(window.right() - WIDTH - 8.0).max(window.left());
     let y = at.y.min(window.bottom() - height - 8.0).max(window.top());
 
-    let shade = palette.ground.to_srgba_unmultiplied();
-    let down = if palette.is_dark() { 0.35 } else { 0.55 };
-    let shadow = egui::epaint::Shadow {
-        offset: [0, 10],
-        blur: 40,
-        spread: 0,
-        color: Color32::from_rgba_unmultiplied(
-            (shade[0] as f32 * down) as u8,
-            (shade[1] as f32 * down) as u8,
-            (shade[2] as f32 * down) as u8,
-            if palette.is_dark() { 150 } else { 70 },
-        ),
-    };
+    let shadow = menu_shade(&palette);
 
     let (fill, lit) = (palette.field, palette.marked());
 
@@ -634,4 +622,22 @@ fn star_row(ui: &mut Ui, row: f32, rating: u8, palette: &Palette) -> Option<u8> 
         ui.painter().galley(at, g, colour);
     }
     clicked
+}
+
+/// The shadow under the row menu, and under what the settings say of
+/// themselves when the pointer rests on them.
+pub(in crate::gui) fn menu_shade(palette: &Palette) -> egui::epaint::Shadow {
+    let shade = palette.ground.to_srgba_unmultiplied();
+    let down = if palette.is_dark() { 0.35 } else { 0.55 };
+    egui::epaint::Shadow {
+        offset: [0, 10],
+        blur: 40,
+        spread: 0,
+        color: Color32::from_rgba_unmultiplied(
+            (shade[0] as f32 * down) as u8,
+            (shade[1] as f32 * down) as u8,
+            (shade[2] as f32 * down) as u8,
+            if palette.is_dark() { 150 } else { 70 },
+        ),
+    }
 }

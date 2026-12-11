@@ -467,6 +467,10 @@ pub struct UiConfig {
     /// set off, the lists still fade in under the columns' heads, and the
     /// foot's words stand in small fields of that tone.
     pub bars: String,
+    /// What the transport keys carry: „worte" (play and pause written out,
+    /// arrows for the tracks) or „zeichen" (▶ and the pause as signs, ◀◀ and
+    /// ▶▶ for the tracks), as on the iPhone.
+    pub key_look: String,
     /// A clock at the foot's right end: „aus", „uhr" (the time) or „datum"
     /// (the date and the time). Off.
     pub foot_clock: String,
@@ -722,6 +726,7 @@ impl Default for UiConfig {
             view_fade: true,
             columns_to_edge: true,
             bars: "wie die liste".into(),
+            key_look: "worte".into(),
             foot_clock: "aus".into(),
             dither_method: "blaues rauschen".into(),
             dither_fineness: 0.6,

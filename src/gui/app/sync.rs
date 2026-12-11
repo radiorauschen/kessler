@@ -209,7 +209,7 @@ impl GuiApp {
         }
         match &self.sync.said {
             None => tr!("jetzt").to_string(),
-            Some((Ok(_), at)) => tr!("zuletzt um {}", at.format("%H:%M").to_string()),
+            Some((Ok(_), at)) => tr!("zuletzt um {}", at.format("%-H:%M").to_string()),
             Some((Err(Problem::Unreadable), _)) => tr!("datei nicht lesbar").to_string(),
             Some((Err(Problem::Newer), _)) => tr!("neuere version nötig").to_string(),
             Some((Err(Problem::Failed(_)), _)) => tr!("ging nicht").to_string(),

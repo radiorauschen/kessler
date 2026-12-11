@@ -60,7 +60,7 @@ pub(super) use rows::{DeviceMark, DEVICE_MARKS};
 pub(in crate::gui) use rows::cursor_row;
 pub(super) use rows::{damp_scrolling, lead_arrow, note_below, paint_extent, paint_fade, without_a_bar, ARROW_SECS};
 pub(super) use masthead::PlayingAt;
-pub(super) use controls::{control_plate, paint_control_hover, PLAY_WORDS};
+pub(super) use controls::{control_plate, note_key_signs, paint_control_hover, PLAY_WORDS};
 pub(super) use switch::paint_underline;
 pub(super) use field_art::{field_rate, field_tick, grey_for as field_grey, on_the_second, FieldArt, FieldPicture, Reading, FIELD_RATES};
 pub(super) use picture::{live_mark, picture_step, scope_step, to_tick, EXPOSED_RATE, SECOND_RATE};
@@ -2129,8 +2129,8 @@ mod tests {
     /// where the five did, the same gap apart.
     #[test]
     fn the_header_keeps_three_keys_without_the_modes() {
-        let all = header_cells(1000.0, 800.0, 50.0, true);
-        let three = header_cells(1000.0, 800.0, 50.0, false);
+        let all = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, true);
+        let three = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, false);
         assert_eq!(all.len(), 5);
         assert_eq!(three.len(), 3);
         assert_eq!(three[2].right(), 1000.0);
@@ -2144,7 +2144,7 @@ mod tests {
     /// play key the only wide one.
     #[test]
     fn the_keys_line_up_in_the_corner() {
-        let cells = key_cells(1000.0, 800.0, 50.0);
+        let cells = key_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 });
         assert_eq!(cells[4].right(), 1000.0);
         assert_eq!(cells[1].width(), 50.0);
         let apart: Vec<f32> = cells.windows(2).map(|pair| pair[1].left() - pair[0].right()).collect();
@@ -2154,6 +2154,19 @@ mod tests {
             assert_eq!(cell.height(), RING_CELL);
         }
         assert_eq!(1000.0 - cells[0].left(), RING_CELL * 4.0 + 50.0 + apart.iter().sum::<f32>());
+    }
+
+    /// Under signs back and on are wider, and play stands further from them
+    /// than repeat stands from shuffle.
+    #[test]
+    fn signs_give_play_more_air() {
+        let cells = key_cells(1000.0, 800.0, KeyWidths { play: RING_CELL, skip: 30.0, apart: SIGNS_APART });
+        assert_eq!(cells[0].width(), 30.0);
+        assert_eq!(cells[2].width(), 30.0);
+        let gap = RING_STEP - RING_CELL;
+        assert_eq!(cells[1].left() - cells[0].right(), gap + SIGNS_APART);
+        assert_eq!(cells[2].left() - cells[1].right(), gap + SIGNS_APART);
+        assert_eq!(cells[4].left() - cells[3].right(), gap);
     }
 
     /// Every place reads back as itself, and the places that have been taken
