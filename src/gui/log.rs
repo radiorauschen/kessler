@@ -214,7 +214,7 @@ impl Log {
                 day = Some(date);
             }
             let text = entry.text.replace(['\n', '\r'], " ");
-            out.push_str(&format!("- {} `{}` {}\n", time(entry.at), entry.kind.word(), text));
+            out.push_str(&format!("- {} `{}` {}\n", time(entry.at).trim_start(), entry.kind.word(), text));
         }
         out
     }
@@ -225,9 +225,11 @@ impl Log {
     }
 }
 
-/// The time of an entry, for its line.
+/// The time of an entry, for its line: the hour without a leading nought,
+/// its place kept by a space, which the mono figures set as wide as a digit,
+/// so the times stand in a column.
 pub fn time(at: NaiveDateTime) -> String {
-    at.format("%H:%M").to_string()
+    at.format("%k:%M").to_string()
 }
 
 /// The day a run of entries happened, for the line above them: „heute",
@@ -315,6 +317,7 @@ mod tests {
     fn a_day_is_said_as_briefly_as_is_still_clear() {
         let today = at("2026-09-25 09:00:00").date();
         assert_eq!(time(at("2026-09-25 14:02:11")), "14:02");
+        assert_eq!(time(at("2026-09-25 09:02:11")), " 9:02");
         assert_eq!(day(today, today), "heute");
         assert_eq!(day(at("2026-09-24 23:59:00").date(), today), "gestern");
         assert_eq!(day(at("2026-09-02 10:00:00").date(), today), "2.9.");
@@ -332,7 +335,7 @@ mod tests {
         let lines: Vec<&str> = said.lines().filter(|l| !l.is_empty()).collect();
         assert!(lines[0].starts_with("# kessler "));
         assert_eq!(lines[1], "## 2026-10-22 (heute)");
-        assert_eq!(lines[2], "- 09:05 `scrobble` cluster — rosa zwei");
+        assert_eq!(lines[2], "- 9:05 `scrobble` cluster — rosa zwei");
         assert_eq!(lines[3], "## 2026-10-21 (gestern)");
         assert_eq!(lines[4], "- 23:10 `radio` nts 1: verbunden");
     }

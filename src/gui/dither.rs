@@ -44,17 +44,39 @@ pub enum Screen {
     /// kept as far from the next as it can be — no clumps and no holes, no
     /// pattern either. Calm and fine.
     BlueNoise,
+    /// Zhou and Fang's error diffusion: shares that change with the tone, the
+    /// threshold shaken where a plain diffusion falls into worms and
+    /// checkerboards. The most even of the diffused ones.
+    ZhouFang,
+    /// Not screened at all: the picture itself in the one ink, as much of it
+    /// as the picture is bright there. Pictures draw it so; where only dots
+    /// will do, it is the blue noise.
+    Tinted,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 6] = [
+    pub const ALL: [Screen; 8] = [
         Screen::Ordered,
         Screen::Halftone,
         Screen::Diffusion,
         Screen::Atkinson,
         Screen::Noise,
         Screen::BlueNoise,
+        Screen::ZhouFang,
+        Screen::Tinted,
     ];
+
+    /// Whether a picture is broken into dots, so their size and the number of
+    /// tones mean something.
+    pub fn has_dots(self) -> bool {
+        self != Screen::Tinted
+    }
+
+    /// Whether it is worked out at the screen's own pixels rather than one
+    /// decision a dot.
+    pub fn at_pixels(self) -> bool {
+        matches!(self, Screen::Halftone | Screen::Tinted)
+    }
 
     /// The name in the menu, and in the config file.
     pub fn name(self) -> &'static str {
@@ -65,6 +87,8 @@ impl Screen {
             Screen::Atkinson => "atkinson",
             Screen::Noise => "rauschen",
             Screen::BlueNoise => "blaues rauschen",
+            Screen::ZhouFang => "zhou-fang",
+            Screen::Tinted => "eingefärbt",
         }
     }
 
@@ -77,6 +101,8 @@ impl Screen {
             Screen::Atkinson => tr!("hart, mac 1984"),
             Screen::Noise => tr!("korn, ohne ordnung"),
             Screen::BlueNoise => tr!("verstreut, ohne klumpen"),
+            Screen::ZhouFang => tr!("gleichmässig gestreut"),
+            Screen::Tinted => tr!("ohne raster, in einer farbe"),
         }
     }
 
@@ -104,9 +130,10 @@ pub struct Look {
 impl Look {
     /// What darstellung → bilder says.
     pub fn of(ui: &crate::config::UiConfig) -> Look {
+        let screen = Screen::from_name(&ui.dither_method);
         Look {
-            screen: Screen::from_name(&ui.dither_method),
-            tones: ui.dither_tones.clamp(2, 4),
+            screen,
+            tones: if screen.has_dots() { ui.dither_tones.clamp(2, 4) } else { 2 },
         }
     }
 }
@@ -301,6 +328,8 @@ pub fn screen_levels(grey: &[u8], width: u32, height: u32, method: Screen, tones
         Screen::BlueNoise => levelled(grey, width, height, tones, blue),
         Screen::Diffusion => diffused_levels(grey, width, height, tones, FLOYD_STEINBERG, 16),
         Screen::Atkinson => diffused_levels(grey, width, height, tones, ATKINSON, 8),
+        Screen::ZhouFang => shaken_levels(grey, width, height, tones),
+        Screen::Tinted => levelled(grey, width, height, tones, blue),
     }
 }
 
@@ -464,6 +493,8 @@ pub fn screen(grey: &[u8], width: u32, height: u32, method: Screen) -> Vec<bool>
         Screen::BlueNoise => thresholded(grey, width, height, blue),
         Screen::Diffusion => diffused(grey, width, height, FLOYD_STEINBERG, 16),
         Screen::Atkinson => diffused(grey, width, height, ATKINSON, 8),
+        Screen::ZhouFang => shaken_levels(grey, width, height, 2).into_iter().map(|level| level > 0).collect(),
+        Screen::Tinted => thresholded(grey, width, height, blue),
     }
 }
 
@@ -497,6 +528,80 @@ const ATKINSON: Spill = &[
     (1, 1, 1),
     (0, 2, 1),
 ];
+
+/// Where Zhou and Fang's error goes by the tone, from their paper of 2003 —
+/// ahead, down and back, straight down — at its key levels; in between worked
+/// out along a straight line, the lighter half mirroring the darker.
+#[rustfmt::skip]
+const ZHOU_FANG_SHARES: [(usize, [f32; 3]); 18] = [
+    (0, [13.0, 0.0, 5.0]), (1, [1300249.0, 0.0, 499250.0]), (2, [214114.0, 287.0, 99357.0]),
+    (3, [351854.0, 0.0, 199965.0]), (4, [801100.0, 0.0, 490999.0]), (10, [704075.0, 297466.0, 303694.0]),
+    (22, [46613.0, 31917.0, 21469.0]), (32, [47482.0, 30617.0, 21900.0]), (44, [43024.0, 42131.0, 14826.0]),
+    (64, [36411.0, 43219.0, 20369.0]), (72, [38477.0, 53843.0, 7678.0]), (77, [40503.0, 51547.0, 7948.0]),
+    (85, [35865.0, 34108.0, 30026.0]), (95, [34117.0, 36899.0, 28983.0]), (102, [35132.0, 36059.0, 28807.0]),
+    (107, [16477.0, 18810.0, 14712.0]), (112, [33360.0, 37954.0, 28685.0]), (127, [35269.0, 36066.0, 28664.0]),
+];
+
+/// How far the threshold is shaken by the tone, from the same paper.
+#[rustfmt::skip]
+const ZHOU_FANG_SHAKES: [(usize, f32); 9] = [
+    (0, 0.0), (44, 0.34), (64, 0.5), (85, 1.0), (95, 0.17), (102, 0.5), (107, 0.7), (112, 0.79), (127, 1.0),
+];
+
+/// Both for every tone up to the middle: the three shares, adding up to one,
+/// and the shaking.
+fn zhou_fang_table() -> &'static [([f32; 3], f32); 128] {
+    static TABLE: std::sync::OnceLock<[([f32; 3], f32); 128]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        std::array::from_fn(|tone| {
+            let at = ZHOU_FANG_SHARES.iter().position(|(level, _)| *level >= tone).unwrap_or(0);
+            let (a, b) = (ZHOU_FANG_SHARES[at.saturating_sub(1)], ZHOU_FANG_SHARES[at]);
+            let t = if a.0 == b.0 { 0.0 } else { (tone - a.0) as f32 / (b.0 - a.0) as f32 };
+            let (whole_a, whole_b) = (a.1.iter().sum::<f32>(), b.1.iter().sum::<f32>());
+            let shares = std::array::from_fn(|i| a.1[i] / whole_a * (1.0 - t) + b.1[i] / whole_b * t);
+            let at = ZHOU_FANG_SHAKES.iter().position(|(level, _)| *level >= tone).unwrap_or(0);
+            let (a, b) = (ZHOU_FANG_SHAKES[at.saturating_sub(1)], ZHOU_FANG_SHAKES[at]);
+            let t = if a.0 == b.0 { 0.0 } else { (tone - a.0) as f32 / (b.0 - a.0) as f32 };
+            (shares, a.1 * (1.0 - t) + b.1 * t)
+        })
+    })
+}
+
+/// Zhou and Fang's diffusion in `tones` tones, back and forth across the rows,
+/// each pixel decided between the two levels its tone lies between. The
+/// shaking comes from the position, so the same picture always gets the same
+/// dots, and goes to both sides of the middle, so light and dark are treated
+/// alike.
+fn shaken_levels(grey: &[u8], width: u32, height: u32, tones: u8) -> Vec<u8> {
+    let top = i32::from(tones.clamp(2, 4)) - 1;
+    let (w, h) = (width as i32, height as i32);
+    let table = zhou_fang_table();
+    let mut work: Vec<f32> = grey[..(width * height) as usize].iter().map(|v| (i32::from(*v) * top) as f32).collect();
+    let mut out = vec![0u8; (width * height) as usize];
+    for y in 0..h {
+        let on = if y % 2 == 0 { 1 } else { -1 };
+        for step in 0..w {
+            let x = if on == 1 { step } else { w - 1 - step };
+            let at = (y * w + x) as usize;
+            let tone = i32::from(grey[at]) * top;
+            let part = tone - (tone / 255).min(top - 1) * 255;
+            let (shares, shake) = table[part.min(255 - part) as usize];
+            let value = work[at];
+            let under = ((value / 255.0) as i32).clamp(0, top - 1);
+            let threshold = 127.5 + (f32::from(scattered(x as u32, y as u32) % 128) - 63.5) * shake;
+            let level = under + i32::from(value - (under * 255) as f32 > threshold);
+            out[at] = level as u8;
+            let error = value - (level * 255) as f32;
+            for (dx, dy, share) in [(on, 0, shares[0]), (-on, 1, shares[1]), (0, 1, shares[2])] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx >= 0 && nx < w && ny < h {
+                    work[(ny * w + nx) as usize] += error * share;
+                }
+            }
+        }
+    }
+    out
+}
 
 /// Every pixel decided against the middle, with the difference handed on.
 ///
@@ -665,6 +770,20 @@ mod tests {
                 method.name(),
                 share * 100.0
             );
+        }
+    }
+
+    /// Zhou and Fang's comes out right for every grey, not only the middle.
+    #[test]
+    fn the_shaken_diffusion_keeps_every_tone() {
+        for tones in 2..=4u8 {
+            for value in (0..=255u32).step_by(5) {
+                let levels = screen_levels(&flat(value as u8, 96), 96, 96, Screen::ZhouFang, tones);
+                let sum: f32 = levels.iter().map(|level| f32::from(*level)).sum();
+                let share = sum / (levels.len() as f32 * f32::from(tones - 1));
+                let wanted = value as f32 / 255.0;
+                assert!((share - wanted).abs() < 0.02, "{value} in {tones} tones came out {share:.3}");
+            }
         }
     }
 

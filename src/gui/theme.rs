@@ -915,9 +915,10 @@ pub enum Theme {
     /// The same bird at night: the lavender tile darkened to a deep violet,
     /// the clock's green lightened for the words.
     Zeitvogel,
-    /// Das kleine rote Schülerbuch, a school book of 1969 in a red cover:
-    /// the cream of its pages as the ground, a black just short of black as
-    /// the words, and every picture screened in the cover's red.
+    /// After „das kleine rote schülerbuch", a handbook for pupils of 1969
+    /// whose German edition is set all in lower case: the cream of its pages
+    /// as the ground, a black just short of black as the words, and every
+    /// picture screened in the red of its cover.
     Schuelerbuch,
     /// The same book at night: the black as the ground, the page's cream as
     /// the words, the pictures in the cover's red, lifted.
@@ -1057,42 +1058,42 @@ impl Theme {
         match self {
             Self::MacosHell => "macos hell",
             Self::MacosDunkel => "macos dunkel",
-            Self::GnomeHell => "gnome hell",
-            Self::GnomeDunkel => "gnome dunkel",
-            Self::UbuntuHell => "ubuntu hell",
-            Self::UbuntuDunkel => "ubuntu dunkel",
+            Self::GnomeHell => "adwaita hell",
+            Self::GnomeDunkel => "adwaita dunkel",
+            Self::UbuntuHell => "yaru hell",
+            Self::UbuntuDunkel => "yaru dunkel",
             Self::SolarisiertHell => "solarisiert hell",
             Self::SolarisiertDunkel => "solarisiert dunkel",
             Self::Nord => "nord",
             Self::Dracula => "dracula",
             Self::Sublime => "sublime",
-            Self::IpodClassic => "ipod classic",
+            Self::IpodClassic => "altes lcd",
             Self::Soulseek => "soulseek",
             Self::NordFrost => "nord frost",
-            Self::Hudson => "hu-card",
+            Self::Hudson => "hu karte",
             Self::PcEngine => "pc engine",
-            Self::PcFx => "pc-fx",
-            Self::Pc98 => "pc-98",
-            Self::X68000 => "x68000",
-            Self::FmTowns => "fm towns",
+            Self::PcFx => "fx",
+            Self::Pc98 => "pc 98",
+            Self::X68000 => "68000",
+            Self::FmTowns => "towns",
             Self::Koen => "公園",
             Self::NordHell => "nord hell",
             Self::DraculaHell => "dracula hell",
             Self::SublimeHell => "sublime hell",
-            Self::IpodDunkel => "ipod classic dunkel",
+            Self::IpodDunkel => "altes lcd dunkel",
             Self::SoulseekDunkel => "soulseek dunkel",
             Self::NordFrostDunkel => "nord frost dunkel",
-            Self::HudsonHell => "hu-card hell",
+            Self::HudsonHell => "hu karte hell",
             Self::PcEngineDunkel => "pc engine dunkel",
-            Self::PcFxDunkel => "pc-fx dunkel",
-            Self::Pc98Hell => "pc-98 hell",
-            Self::X68000Hell => "x68000 hell",
-            Self::FmTownsDunkel => "fm towns dunkel",
+            Self::PcFxDunkel => "fx dunkel",
+            Self::Pc98Hell => "pc 98 hell",
+            Self::X68000Hell => "68000 hell",
+            Self::FmTownsDunkel => "towns dunkel",
             Self::KoenHell => "公園 hell",
             Self::PaysageDHiver => "paysage d'hiver",
             Self::PaysageDHiverHell => "paysage d'hiver hell",
-            Self::CocoIchibanya => "coco壱番屋",
-            Self::CocoIchibanyaDunkel => "coco壱番屋 dunkel",
+            Self::CocoIchibanya => "カレー屋",
+            Self::CocoIchibanyaDunkel => "カレー屋 dunkel",
             Self::Runebending => "runebending",
             Self::RunebendingDunkel => "runebending dunkel",
             Self::Rgb => "rgb",
@@ -1156,6 +1157,24 @@ impl Theme {
             "runebender dunkel" | "runebender schrift dunkel" => Self::RunebendingDunkel,
             "kuckucksstunde" | "kuckucksstunde hell" => Self::ZeitvogelHell,
             "kuckucksstunde dunkel" => Self::Zeitvogel,
+            "ipod classic" => Self::IpodClassic,
+            "ipod classic dunkel" => Self::IpodDunkel,
+            "hu-card" => Self::Hudson,
+            "hu-card hell" => Self::HudsonHell,
+            "pc-fx" => Self::PcFx,
+            "pc-fx dunkel" => Self::PcFxDunkel,
+            "pc-98" => Self::Pc98,
+            "pc-98 hell" => Self::Pc98Hell,
+            "x68000" => Self::X68000,
+            "x68000 hell" => Self::X68000Hell,
+            "fm towns" => Self::FmTowns,
+            "fm towns dunkel" => Self::FmTownsDunkel,
+            "coco壱番屋" => Self::CocoIchibanya,
+            "coco壱番屋 dunkel" => Self::CocoIchibanyaDunkel,
+            "gnome hell" => Self::GnomeHell,
+            "gnome dunkel" => Self::GnomeDunkel,
+            "ubuntu hell" => Self::UbuntuHell,
+            "ubuntu dunkel" => Self::UbuntuDunkel,
             "hudson" => Self::Hudson,
             "hudson hell" => Self::HudsonHell,
             other => Self::all()
@@ -4061,6 +4080,14 @@ fn label_sets_for(key: &str) -> Vec<String> {
     }
 }
 
+/// What the figures are always set with, whatever the rest is: Muto Mono's
+/// open zero, its `ss10`. Its default zero is slashed, made to tell it from
+/// an O in code, and in a time or a track number only noise; the iPhone sets
+/// its figures so too. A set the figures' face does not have changes nothing,
+/// and the same set in Muto itself — a dotted zero there — is never asked
+/// for, as only the figures' face gets these.
+const FIGURE_SETS: &[&str] = &["ss10:0"];
+
 /// What the next [`install_fonts`] gives the labels — see [`label_sets_for`].
 static LABEL_SETS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
@@ -4378,7 +4405,7 @@ pub fn install_fonts(
 
     let wanted = ALTERNATES.read().map_or_else(|_| Alternates::default(), |held| held.clone());
     let label_sets = LABEL_SETS.read().map(|held| held.clone()).unwrap_or_default();
-    let altered = |data: Vec<u8>| match with_alternates(&data, &wanted, &label_sets) {
+    let altered_with = |data: Vec<u8>, wanted: &Alternates| match with_alternates(&data, wanted, &label_sets) {
         Some((altered, forms)) => {
             if let Ok(mut held) = LABEL_FORMS.write() {
                 *held = forms;
@@ -4387,6 +4414,11 @@ pub fn install_fonts(
         }
         None => data,
     };
+    let altered = |data: Vec<u8>| altered_with(data, &wanted);
+    let figure_wanted = Alternates {
+        sets: wanted.sets.iter().cloned().chain(FIGURE_SETS.iter().map(|s| s.to_string())).collect(),
+    };
+    let figured = |data: Vec<u8>| altered_with(data, &figure_wanted);
     let chosen: Option<LoadedPair> = regular
         .and_then(|r| std::fs::read(r).ok().map(|data| (r.to_string(), data)))
         .map(|(r_path, r_data)| {
@@ -4500,7 +4532,7 @@ pub fn install_fonts(
     let mono = figures
         .filter(|path| Some(*path) != regular)
         .and_then(|path| std::fs::read(path).ok())
-        .map(altered);
+        .map(figured);
     let regular_first = firsts.first().and_then(|(_, m)| *m);
     let figure_faces = match mono {
         Some(data) => {
@@ -4551,7 +4583,7 @@ pub fn install_fonts(
             Some(path.with_file_name(name))
         })
         .and_then(|path| std::fs::read(path).ok())
-        .map(altered);
+        .map(figured);
     let figure_label_faces = match figures_medium {
         Some(data) => {
             firsts.push((family_figures_label(), em_metrics(&data, scale)));
@@ -5734,6 +5766,22 @@ mod tests {
         let open = forms.iter().find(|(c, _)| *c == 'a').expect("a label form for a").1;
         assert_eq!(named(&labelled, open), "a.ss01");
         assert_eq!(named(&labelled, 'a'), "a");
+    }
+
+    /// Muto Mono's figures get its open zero: `ss10` there redraws the
+    /// slashed zero 0 stands for.
+    #[test]
+    fn muto_mono_figures_have_the_open_zero() {
+        use skrifa::MetadataProvider as _;
+        let Ok(mono) = std::fs::read("fonts/Muto/MutoMonoRegular.otf") else {
+            return;
+        };
+        let ids: Vec<String> = style_sets(&mono).into_iter().map(|s| s.id).collect();
+        assert!(ids.iter().any(|i| i == FIGURE_SETS[0]), "{ids:?}");
+        let sets = Alternates { sets: FIGURE_SETS.iter().map(|s| s.to_string()).collect() };
+        let open = with_alternates(&mono, &sets, &[]).unwrap().0;
+        let glyph = |data: &[u8]| skrifa::FontRef::new(data).unwrap().charmap().map('0').unwrap();
+        assert_ne!(glyph(&open), glyph(&mono));
     }
 
     /// The bold stays its step above the regular wherever the slider puts it,

@@ -1776,6 +1776,7 @@ static PODCASTS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 static MUSIC_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 pub(in crate::gui) fn note_features(ui: &crate::config::UiConfig) {
+    super::library::note_key_signs(ui.key_look == "zeichen");
     RADIO_ON.store(ui.radio, std::sync::atomic::Ordering::Relaxed);
     IPOD_ON.store(ui.ipod, std::sync::atomic::Ordering::Relaxed);
     PODCASTS_ON.store(ui.podcasts, std::sync::atomic::Ordering::Relaxed);
@@ -1794,8 +1795,8 @@ const SECTIONS: &[Section] = &[
     library_section,
     fill_section,
     look_section,
-    header_section,
     pictures_section,
+    header_section,
     frugal_section,
     saver_section,
     artists_section,
@@ -2363,7 +2364,7 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
 
     let open = app.theme_list_open;
     let chosen = crate::lang::t(app.theme.family());
-    if row(ui, tr!("farben"), chosen, true, palette).clicked() {
+    if row(ui, tr!("farbschema"), chosen, true, palette).clicked() {
         app.theme_list_open = !open;
         if open {
             rebalance(app);
@@ -2390,12 +2391,12 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     }
     let bars = app.config.ui.bars.clone();
     let said = match bars.as_str() {
-        "leicht" => tr!("leicht|kopf"),
-        "deutlich" => tr!("deutlich"),
-        _ => tr!("wie die liste"),
+        "leicht" => tr!("leicht eingefärbt"),
+        "deutlich" => tr!("deutlich eingefärbt"),
+        _ => tr!("einfarbig"),
     };
     let bars_shown = bars != "wie die liste" || ui.input(|i| i.modifiers.alt);
-    if bars_shown && row(ui, tr!("kopf und fuß"), said, true, palette).clicked() {
+    if bars_shown && row(ui, tr!("leisten"), said, true, palette).clicked() {
         app.config.ui.bars = match bars.as_str() {
             "leicht" => "deutlich",
             "deutlich" => "wie die liste",
@@ -2453,7 +2454,7 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.save_config();
     }
     let comma = app.config.ui.fact_comma;
-    if row(ui, tr!("trenner"), if comma { "2018, jazz" } else { "2018 · jazz" }, true, palette).clicked() {
+    if row(ui, tr!("trennzeichen"), if comma { "2018, jazz" } else { "2018 · jazz" }, true, palette).clicked() {
         app.config.ui.fact_comma = !comma;
         app.save_config();
     }
@@ -2467,7 +2468,7 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     let capitals = app.config.ui.capitals;
     if capitals || ui.input(|i| i.modifiers.alt) {
         let said = if capitals { tr!("an") } else { tr!("aus") };
-        if row(ui, tr!("grossbuchstaben"), said, true, palette).clicked() {
+        if row(ui, tr!("groß-/kleinschreibung"), said, true, palette).clicked() {
             app.config.ui.capitals = !capitals;
             crate::gui::theme::set_capitals(!capitals);
             app.save_config();
@@ -2513,6 +2514,12 @@ fn header_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
             app.config.ui.window_buttons = BUTTONS[(at + 1) % BUTTONS.len()].to_string();
             app.save_config();
         }
+    }
+    let signs = app.config.ui.key_look == "zeichen";
+    if row(ui, tr!("tasten"), if signs { tr!("zeichen") } else { tr!("worte") }, true, palette).clicked() {
+        app.config.ui.key_look = if signs { "worte" } else { "zeichen" }.to_string();
+        super::library::note_key_signs(!signs);
+        app.save_config();
     }
 
     let place = super::library::PlayingAt::of(&app.config.ui);
@@ -4118,7 +4125,7 @@ fn saver_details(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.saver_screen_list_open = !open;
     }
     if open {
-        if let Some(method) = screen_list(ui, palette, chosen) {
+        if let Some(method) = screen_list(ui, palette, chosen, false) {
             app.config.ui.saver_dither_method = method.name().to_string();
             app.save_config();
         }
@@ -4161,10 +4168,11 @@ pub(super) fn zoom_step(current: f32, by: i32) -> f32 {
 
 /// The halftone methods, unfolded under a „verfahren" row. Returns the one
 /// clicked, for the row's owner to keep — the headings, the cover beside what
-/// is playing and the saver each keep their own.
-fn screen_list(ui: &mut Ui, palette: &Palette, current: Screen) -> Option<Screen> {
+/// is playing and the saver each keep their own. `undotted` offers the one
+/// without dots too, which only a picture can be drawn in.
+fn screen_list(ui: &mut Ui, palette: &Palette, current: Screen, undotted: bool) -> Option<Screen> {
     let mut picked: Option<Screen> = None;
-    for method in Screen::ALL {
+    for method in Screen::ALL.into_iter().filter(|method| undotted || method.has_dots()) {
         if choice(ui, crate::lang::t(method.name()), crate::lang::t(method.about()), method == current, palette).clicked() {
             picked = Some(method);
         }
@@ -4181,10 +4189,55 @@ fn pictures_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     heading(ui, tr!("bilder"), palette);
     let dithered = app.config.ui.cover_dither;
     let value = if dithered { tr!("gerastert") } else { tr!("im original") };
-    if row(ui, tr!("anzeige"), value, true, palette).clicked() {
+    if row(ui, tr!("darstellung"), value, true, palette).clicked() {
         app.config.ui.cover_dither = !dithered;
         app.save_config();
     }
+    if !dithered {
+        outline_row(app, ui, palette);
+        example_picture_row(app, ui, palette);
+        return;
+    }
+    let chosen = Screen::from_name(&app.config.ui.dither_method);
+    let open = app.picture_screen_list_open;
+    if row(ui, tr!("raster"), crate::lang::t(chosen.name()), true, palette).clicked() {
+        app.picture_screen_list_open = !open;
+    }
+    if open {
+        if let Some(method) = screen_list(ui, palette, chosen, true) {
+            app.config.ui.dither_method = method.name().to_string();
+            app.save_config();
+        }
+    }
+    let tones = app.config.ui.dither_tones.clamp(2, 4);
+    let said = match tones {
+        2 => tr!("zwei"),
+        3 => tr!("drei"),
+        _ => tr!("vier"),
+    };
+    if chosen.has_dots() && row(ui, tr!("töne"), said, true, palette).clicked() {
+        app.config.ui.dither_tones = if tones >= 4 { 2 } else { tones + 1 };
+        app.save_config();
+    }
+    outline_row(app, ui, palette);
+    if !chosen.has_dots() {
+        example_picture_row(app, ui, palette);
+        return;
+    }
+    let fineness = app.config.ui.picture_fineness();
+    let (moved, settled) = slider(ui, tr!("feinheit"), fineness, coarseness(fineness), palette);
+    if let Some(moved) = moved {
+        app.config.ui.dither_fineness = moved;
+    }
+    if settled {
+        app.save_config();
+    }
+    example_picture_row(app, ui, palette);
+}
+
+/// The line round every picture, between how the pictures are screened and how
+/// fine: it is seen with them, screened or not.
+fn outline_row(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     const OUTLINES: [&str; 4] = ["aus", "zart", "tinte", "akzent"];
     let at = OUTLINES.iter().position(|o| *o == app.config.ui.picture_outline).unwrap_or(0);
     let said = match OUTLINES[at] {
@@ -4197,40 +4250,6 @@ fn pictures_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.config.ui.picture_outline = OUTLINES[(at + 1) % OUTLINES.len()].to_string();
         app.save_config();
     }
-    if !dithered {
-        example_picture_row(app, ui, palette);
-        return;
-    }
-    let chosen = Screen::from_name(&app.config.ui.dither_method);
-    let open = app.picture_screen_list_open;
-    if row(ui, tr!("raster"), crate::lang::t(chosen.name()), true, palette).clicked() {
-        app.picture_screen_list_open = !open;
-    }
-    if open {
-        if let Some(method) = screen_list(ui, palette, chosen) {
-            app.config.ui.dither_method = method.name().to_string();
-            app.save_config();
-        }
-    }
-    let tones = app.config.ui.dither_tones.clamp(2, 4);
-    let said = match tones {
-        2 => tr!("zwei"),
-        3 => tr!("drei"),
-        _ => tr!("vier"),
-    };
-    if row(ui, tr!("töne"), said, true, palette).clicked() {
-        app.config.ui.dither_tones = if tones >= 4 { 2 } else { tones + 1 };
-        app.save_config();
-    }
-    let fineness = app.config.ui.picture_fineness();
-    let (moved, settled) = slider(ui, tr!("feinheit"), fineness, coarseness(fineness), palette);
-    if let Some(moved) = moved {
-        app.config.ui.dither_fineness = moved;
-    }
-    if settled {
-        app.save_config();
-    }
-    example_picture_row(app, ui, palette);
 }
 
 /// How big the example under „bilder" is drawn, in points: about the cover
@@ -4675,8 +4694,6 @@ pub fn trigger_width(ui: &Ui) -> f32 {
 mod tests {
     use super::*;
 
-    /// „grösse" and `cmd` + `+` `-` walk the notches and stop at the ends,
-    /// and a size nobody could read is taken as the system's.
     #[test]
     fn the_size_walks_its_notches_and_nonsense_is_the_systems() {
         assert!(ZOOMS.windows(2).all(|w| w[0] < w[1]));

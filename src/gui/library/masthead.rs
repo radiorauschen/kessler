@@ -500,7 +500,7 @@ pub(super) fn header_corner(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, ri
     let modes = !app.config.ui.modes_in_queue && !on_air && !app.playing_episode();
     transport_keys(app, ui, corner, palette, modes);
     if on_air {
-        let cells = header_cells(right, 0.0, play_key_width(ui, palette), false);
+        let cells = header_cells(right, 0.0, key_widths(ui, palette), false);
         return cells[2].right() - cells[1].width() + on_air_nudge(ui, palette);
     }
     right - keys_width(ui, palette, modes)
