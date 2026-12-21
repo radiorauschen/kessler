@@ -21,6 +21,21 @@
 //!
 //! Where the face has not got even that (none at all), the caller is told so
 //! and draws its own.
+//!
+//! The keys' signs — play, pause, a track back and on, shuffle, repeat — are
+//! Muto's own `button…` glyphs, drawn for the purpose and reached only by
+//! name. They are read out of Muto whatever face the window is set in, so the
+//! row looks the same in every face, and out of the cut the words on the keys
+//! are set in, so they stand as heavy; where Muto did not come along there
+//! are no signs, and the keys say words.
+//!
+//! Where Muto came along, the keys take everything from it: shuffle, repeat
+//! and repeat once are its signs under every look — in its heavier stroke
+//! while they are on — and the arrows for back and on are its own. Only
+//! without Muto do the marks come out of the window's face.
+//!
+//! An episode's skips are Muto's rings, an arrow round the seconds, where it
+//! draws one for that length: 10, 15, 30 and 60, back and on.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -43,9 +58,34 @@ pub enum Mark {
     Close,
     Shrink,
     Grow,
+    /// The keys' signs, out of Muto: see the module's notes.
+    SignBack,
+    SignOn,
+    SignPlay,
+    SignPause,
+    SignShuffle,
+    SignRepeat,
+    SignRepeatOne,
+    /// Shuffle, repeat and repeat once while they are on: Muto's stylistic
+    /// set 14 draws them in a heavier stroke, as wide as the light ones.
+    SignShuffleOn,
+    SignRepeatOn,
+    SignRepeatOneOn,
+    /// A skip of so many seconds, back or on: the arrow round the figures.
+    /// Made only through [`Mark::skip`], for the lengths Muto has one for.
+    SignSkip { back: bool, seconds: u8 },
 }
 
+/// The lengths of a skip Muto draws a ring for, in seconds.
+pub const SKIP_RINGS: [u32; 4] = [10, 15, 30, 60];
+
 impl Mark {
+    /// The ring for a skip of `seconds`, back or on; `None` for a length
+    /// Muto draws none for.
+    pub fn skip(seconds: u32, back: bool) -> Option<Self> {
+        SKIP_RINGS.contains(&seconds).then_some(Self::SignSkip { back, seconds: seconds as u8 })
+    }
+
     /// The glyph names to try, best first, and the character to fall back on
     /// when a face names its glyphs differently or not at all.
     fn wanted(self) -> (&'static [&'static str], char) {
@@ -58,7 +98,55 @@ impl Mark {
             Self::Close => (&["multiply", "uni00D7"], '×'),
             Self::Shrink => (&["minus", "uni2212"], '−'),
             Self::Grow => (&["plus", "uni002B"], '+'),
+            Self::SignBack => (&["buttonBack"], NO_CHARACTER),
+            Self::SignOn => (&["buttonForward"], NO_CHARACTER),
+            Self::SignPlay => (&["buttonPlay"], NO_CHARACTER),
+            Self::SignPause => (&["buttonPause"], NO_CHARACTER),
+            Self::SignShuffle => (&["buttonShuffle"], NO_CHARACTER),
+            Self::SignRepeat => (&["buttonRepeat"], NO_CHARACTER),
+            Self::SignRepeatOne => (&["buttonRepeat_once"], NO_CHARACTER),
+            Self::SignShuffleOn => (&["buttonShuffle.ss14"], NO_CHARACTER),
+            Self::SignRepeatOn => (&["buttonRepeat.ss14"], NO_CHARACTER),
+            Self::SignRepeatOneOn => (&["buttonRepeat_once.ss14"], NO_CHARACTER),
+            Self::SignSkip { back, seconds } => {
+                let names: &'static [&'static str] = match (seconds, back) {
+                    (10, true) => &["button10Minus"],
+                    (15, true) => &["button15Minus"],
+                    (30, true) => &["button30Minus"],
+                    (60, true) => &["button60Minus"],
+                    (10, false) => &["button10Plus"],
+                    (15, false) => &["button15Plus"],
+                    (30, false) => &["button30Plus"],
+                    (60, false) => &["button60Plus"],
+                    _ => &[],
+                };
+                (names, NO_CHARACTER)
+            }
         }
+    }
+
+    /// Whether it is one of the five marks of the keys, read out of Muto
+    /// where it came along.
+    fn of_the_keys(self) -> bool {
+        matches!(self, Self::Back | Self::On | Self::Shuffle | Self::Repeat | Self::RepeatOne)
+    }
+
+    /// Whether it is one of the keys' signs, read out of Muto.
+    pub fn is_sign(self) -> bool {
+        matches!(
+            self,
+            Self::SignBack
+                | Self::SignOn
+                | Self::SignPlay
+                | Self::SignPause
+                | Self::SignShuffle
+                | Self::SignRepeat
+                | Self::SignRepeatOne
+                | Self::SignShuffleOn
+                | Self::SignRepeatOn
+                | Self::SignRepeatOneOn
+                | Self::SignSkip { .. }
+        )
     }
 
     /// A quarter turn for the shuffle: `⇵` stands two lanes side by side,
@@ -81,6 +169,17 @@ impl Mark {
 /// same pen — measured against the word `pause`.
 pub const MARK_SIZE: f32 = 12.5;
 
+/// How big the keys' signs are set, in points per em: every one of them at
+/// the one size, an episode's rings too, and that large so the figures in a
+/// ring still read.
+pub const SIGN_SIZE: f32 = 18.0;
+
+/// A character no face maps: what a glyph reached only by name falls back on.
+const NO_CHARACTER: char = '\u{FFFF}';
+
+/// Whether Muto's signs were found — see [`use_sign_face`].
+static SIGNS_THERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The face the marks are read from, as the context holds it, and how much
 /// smaller than their size it is set — the same as the words beside them.
 #[derive(Clone)]
@@ -97,6 +196,34 @@ fn face_id() -> egui::Id {
 
 fn drawn_id() -> egui::Id {
     egui::Id::unique("kessler-mark-textures")
+}
+
+fn sign_face_id() -> egui::Id {
+    egui::Id::unique("kessler-sign-face")
+}
+
+/// Hand the signs Muto's regular file, and how much smaller than their size
+/// it is set — or nothing, where Muto did not come along. Whether the file
+/// has the signs is noted for [`signs_there`].
+pub fn use_sign_face(ctx: &Context, data: Option<Vec<u8>>, scale: f32) {
+    let has = data.as_deref().is_some_and(|data| {
+        FontRef::new(data).is_ok_and(|font| GlyphNames::new(&font).iter().any(|(_, name)| name.as_str() == "buttonPlay"))
+    });
+    SIGNS_THERE.store(has, std::sync::atomic::Ordering::Relaxed);
+    ctx.data_mut(|d| {
+        match data.filter(|_| has) {
+            Some(data) => {
+                d.insert_temp(sign_face_id(), Face(Arc::new(data), scale));
+            }
+            None => d.remove::<Face>(sign_face_id()),
+        }
+        d.insert_temp(drawn_id(), Drawn::default());
+    });
+}
+
+/// Whether the keys can carry signs: Muto came along, and has them.
+pub fn signs_there() -> bool {
+    SIGNS_THERE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Hand the marks the file the window's regular face was read from — or
@@ -138,23 +265,50 @@ pub fn use_icon_face(ctx: &Context, data: Option<(Vec<u8>, Place)>) {
     });
 }
 
-/// Paint `mark` centred on `at` in `colour`. False when the face has not got
-/// it, so the caller can draw a mark of its own there instead.
-pub fn paint(ui: &egui::Ui, mark: Mark, at: Pos2, colour: Color32) -> bool {
-    paint_sized(ui, mark, at, colour, MARK_SIZE)
-}
-
-/// The same at `size` points per em rather than the transport's — its ink
-/// centred on `at`, as every mark here is.
+/// Paint `mark` at `size` points per em, its ink centred on `at`, as every
+/// mark here is, in `colour`. False when the face has not got it, so the
+/// caller can draw a mark of its own there instead.
 pub fn paint_sized(ui: &egui::Ui, mark: Mark, at: Pos2, colour: Color32, size: f32) -> bool {
     let ctx = ui.ctx();
     let scale = ctx.pixels_per_point();
+    let Some(texture) = texture(ctx, mark, size) else {
+        return false;
+    };
+    let size = texture.size_vec2() / scale;
+    let corner = ((at - size / 2.0).to_vec2() * scale).round() / scale;
+    let rect = Rect::from_min_size(corner.to_pos2(), size);
+    ui.painter().image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        colour,
+    );
+    true
+}
+
+/// How much room `mark` takes at `size` points per em, in points: its ink
+/// and the clear dot round it. `None` where the face has not got it.
+pub fn measure(ctx: &Context, mark: Mark, size: f32) -> Option<Vec2> {
+    Some(texture(ctx, mark, size)?.size_vec2() / ctx.pixels_per_point())
+}
+
+/// `mark` filled at `size` points per em at the screen's resolution, drawn
+/// once and kept.
+fn texture(ctx: &Context, mark: Mark, size: f32) -> Option<TextureHandle> {
+    let scale = ctx.pixels_per_point();
     let key = (mark, scale.to_bits(), size.to_bits());
     let known = ctx.data(|d| d.get_temp::<Drawn>(drawn_id()).and_then(|m| m.0.get(&key).cloned()));
-    let texture = match known {
+    match known {
         Some(texture) => texture,
         None => {
-            let face = ctx.data(|d| d.get_temp::<Face>(face_id()));
+            let muto = ctx.data(|d| d.get_temp::<Face>(sign_face_id()));
+            let face = if mark.is_sign() {
+                muto
+            } else if mark.of_the_keys() {
+                muto.or_else(|| ctx.data(|d| d.get_temp::<Face>(face_id())))
+            } else {
+                ctx.data(|d| d.get_temp::<Face>(face_id()))
+            };
             let texture = face.and_then(|face| {
                 let mask = draw(&face.0, mark, size * face.1 * scale)?;
                 let image = egui::ColorImage::new(
@@ -174,20 +328,7 @@ pub fn paint_sized(ui: &egui::Ui, mark: Mark, at: Pos2, colour: Color32, size: f
             });
             texture
         }
-    };
-    let Some(texture) = texture else {
-        return false;
-    };
-    let size = texture.size_vec2() / scale;
-    let corner = ((at - size / 2.0).to_vec2() * scale).round() / scale;
-    let rect = Rect::from_min_size(corner.to_pos2(), size);
-    ui.painter().image(
-        texture.id(),
-        rect,
-        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        colour,
-    );
-    true
+    }
 }
 
 /// A filled glyph: how much of each screen dot it covers, row by row.
@@ -227,6 +368,37 @@ pub fn letter_in(data: &[u8], character: char, pixels: f32, at: &[(&str, f32)]) 
         edge.1.y = -edge.1.y;
     }
     Some(fill(&edges))
+}
+
+/// A line of `text` out of a font file's bytes, `tall` dots from the top of
+/// its tallest letters to the foot of its deepest: the letters one after the
+/// other as the face spaces them, filled as one mask `tall` rows high — for
+/// what is made of dots and has no text of its own, such as the icon.
+/// `None` when the file is not a font.
+pub fn line_in(data: &[u8], text: &str, tall: usize) -> Option<Mask> {
+    let font = FontRef::new(data).ok()?;
+    let location = LocationRef::default();
+    let whole = font.metrics(Size::unscaled(), location);
+    let reach = (whole.ascent - whole.descent).max(1.0);
+    let pixels = tall as f32 * f32::from(whole.units_per_em) / reach;
+    let scaled = font.metrics(Size::new(pixels), location);
+    let advances = font.glyph_metrics(Size::new(pixels), location);
+    let charmap = font.charmap();
+    let mut edges: Vec<(Vec2, Vec2)> = Vec::new();
+    let mut pen = 0.0f32;
+    for character in text.chars() {
+        let Some(glyph) = charmap.map(character).or_else(|| charmap.map('?')) else { continue };
+        let place = |point: Vec2| Vec2::new(point.x + pen, scaled.ascent - point.y);
+        if let Some(outline) = outline_glyph(&font, glyph, pixels, location) {
+            edges.extend(outline.into_iter().map(|(a, b)| (place(a), place(b))));
+        }
+        pen += advances.advance_width(glyph).unwrap_or(pixels * 0.3);
+    }
+    let wide = pen.ceil().max(1.0);
+    let mask = fill_within(&edges, Vec2::ZERO, Vec2::new(wide, tall as f32));
+    let (width, height) = (mask.width - 2, mask.height - 2);
+    let cover = (0..height).flat_map(|y| mask.cover[(y + 1) * mask.width + 1..(y + 1) * mask.width + 1 + width].to_vec()).collect();
+    Some(Mask { width, height, cover })
 }
 
 /// Find `mark` in the face and fill it at `pixels` per em. `None` when the
@@ -312,6 +484,17 @@ fn compose(font: &FontRef, mark: Mark, pixels: f32) -> Option<Vec<(Vec2, Vec2)>>
         Mark::Repeat => pen.repeat().concat(),
         Mark::RepeatOne => pen.one(),
         Mark::Close | Mark::Shrink | Mark::Grow => return None,
+        Mark::SignBack
+        | Mark::SignOn
+        | Mark::SignPlay
+        | Mark::SignPause
+        | Mark::SignShuffle
+        | Mark::SignRepeat
+        | Mark::SignRepeatOne
+        | Mark::SignShuffleOn
+        | Mark::SignRepeatOn
+        | Mark::SignRepeatOneOn
+        | Mark::SignSkip { .. } => return None,
     };
     if pen.round > 0.0 {
         shapes = shapes.iter().map(|shape| rounded(shape, pen.round)).collect();
@@ -888,6 +1071,73 @@ mod tests {
             assert!(mask.cover.contains(&255), "{mark:?} has ink");
             assert!(mask.width < 40 && mask.height < 40, "{mark:?} {mask:?}");
         }
+    }
+
+    /// Muto's signs, where this copy has it: every one there, with ink, of a
+    /// size beside the others.
+    #[test]
+    fn muto_has_every_sign() {
+        let Ok(muto) = std::fs::read("fonts/Muto/MutoRegular.otf") else { return };
+        for mark in [
+            Mark::SignBack,
+            Mark::SignOn,
+            Mark::SignPlay,
+            Mark::SignPause,
+            Mark::SignShuffle,
+            Mark::SignRepeat,
+            Mark::SignRepeatOne,
+        ] {
+            assert!(mark.is_sign());
+            let mask = draw(&muto, mark, 25.0).unwrap_or_else(|| panic!("{mark:?}"));
+            assert!(mask.cover.contains(&255), "{mark:?} has ink");
+            assert!(mask.width < 40 && mask.height < 40, "{mark:?} {mask:?}");
+        }
+        assert!(!Mark::Back.is_sign());
+    }
+
+    /// The heavier modes and the skips' rings are found by name: a new Muto
+    /// that renamed one would leave its key bare. In every cut the signs may
+    /// be read from.
+    #[test]
+    fn muto_has_the_modes_on_and_the_rings() {
+        for cut in ["fonts/Muto/MutoRegular.otf", "fonts/Muto/MutoScreen.otf", "fonts/Muto/MutoMedium.otf", "fonts/Muto/MutoBold.otf"] {
+            let Ok(muto) = std::fs::read(cut) else { continue };
+            let mut marks = vec![Mark::SignShuffleOn, Mark::SignRepeatOn, Mark::SignRepeatOneOn];
+            for seconds in SKIP_RINGS {
+                for back in [true, false] {
+                    marks.push(Mark::skip(seconds, back).expect("a ring"));
+                }
+            }
+            for mark in marks {
+                assert!(mark.is_sign());
+                let mask = draw(&muto, mark, 25.0).unwrap_or_else(|| panic!("{cut} {mark:?}"));
+                assert!(mask.cover.contains(&255), "{mark:?} has ink");
+                assert!(mask.width < 40 && mask.height < 40, "{mark:?} {mask:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_ring_for_other_lengths() {
+        assert_eq!(Mark::skip(45, false), None);
+        assert_eq!(Mark::skip(5, true), None);
+    }
+
+    /// Muto's own arrows and circled one, and its arrow to build the shuffle
+    /// and the repeat out of.
+    #[test]
+    fn muto_has_the_arrows_of_the_keys() {
+        let Ok(muto) = std::fs::read("fonts/Muto/MutoRegular.otf") else { return };
+        let font = FontRef::new(&muto).unwrap();
+        for mark in [Mark::Back, Mark::On, Mark::RepeatOne] {
+            assert!(mark.of_the_keys());
+            let (names, character) = mark.wanted();
+            assert!(outline_of(&font, names, character, 25.0).is_some(), "{mark:?}");
+        }
+        for mark in [Mark::Shuffle, Mark::Repeat] {
+            assert!(draw(&muto, mark, 25.0).is_some(), "{mark:?}");
+        }
+        assert!(!Mark::Close.of_the_keys());
     }
 
     #[test]

@@ -18,7 +18,8 @@ Radio.
   derselbe Ordner in iCloud Drive). Die App merkt ihn sich als Lesezeichen.
 
 Im selben Ordner liegen neben `kessler-sync.json` der Ordner `zum iphone`
-(siehe „Musik aufs iPhone“) und `kessler-wlan.json`, der Schlüssel für
+(siehe „Musik aufs iPhone“), der Ordner `künstler` (siehe „Künstler:innen
+aus kessler desktop“) und `kessler-wlan.json`, der Schlüssel für
 „Musik im WLAN“ (siehe dort).
 
 Der Ordner gehört nur den eigenen Geräten und wird **nicht mit anderen
@@ -120,7 +121,12 @@ auf dem iPhone sagt es menü → kessler → abgleich kurz.
   Mac/Linux geschickt wurde (siehe „Musik aufs iPhone“): je Datei ihre
   Kennung (`key`) und ihr Stand (`stamp`). Nur das iPhone schreibt es; die
   anderen geben es unverändert weiter, bei zwei Fassungen gilt die mit dem
-  größeren `changed`. Darf fehlen.
+  größeren `changed`. Darf fehlen. **Ein iPad** gleicht alles andere ab wie
+  ein iPhone, gibt `iphone` aber auch nur unverändert weiter und lässt
+  `zum iphone` in Ruhe: was dort liegt, liegt nur einmal da und geht, sobald
+  es geholt ist, es fehlte also dem iPhone. Musik kommt aufs iPad vorerst
+  nur im WLAN; später braucht jedes Gerät seinen eigenen Ordner, seine
+  eigene Liste und in kessler desktop die Wahl des Ziels.
 - `gone` sind Grabsteine: was jemand entfernt hat und wann. Älter als 180 Tage
   dürfen sie wegfallen.
 
@@ -163,6 +169,11 @@ Die Datei kommt von woanders und wird nicht blind übernommen:
 - Die Hilfsdateien im Ordner (`kessler-sync.json.tmp`,
   `kessler-wlan.json.tmp`) werden jedes Mal neu angelegt, nie durch einen
   Link hindurch geschrieben, der dort liegt.
+- `kessler-sync.json` und `kessler-wlan.json` werden nur als gewöhnliche
+  Datei gelesen, nie durch einen Link (er könnte auf etwas zeigen, das nie
+  endet), und nie über ihre Grenze hinaus. Liegt unter `künstler` ein Link,
+  folgt Mac/Linux ihm nicht, sondern nimmt ihn weg und legt einen echten
+  Ordner an; darin räumt es nur Bilder mit seinen eigenen Namen weg.
 - Eine Datei über 8 MB, auf Mac/Linux auch JSON tiefer als 64 Ebenen, gilt als nicht lesbar
   (und wird nicht überschrieben).
 
@@ -183,7 +194,19 @@ Reihenfolge der Sender, wann sie zuletzt geändert wurde.
    von vorn und ungehört ist `place: 0, heard: false`. Einträge, deren
    `changed` älter als 180 Tage ist, dürfen wegfallen. `changed` wird nur bei
    einem echten Wechsel gesetzt — gehört/ungehört, und die Stelle beim Anhalten
-   oder Verlassen einer Folge, nicht jede Sekunde beim Spielen.
+   oder Verlassen einer Folge, nicht jede Sekunde beim Spielen. Steht eine
+   Folge pausiert, wird ihre Stelle nicht erneut geschrieben. Bringt der
+   Abgleich für die Folge, die gerade pausiert geladen ist, eine andere
+   Stelle, springt der Player dorthin; sonst schriebe er beim Weiterspielen
+   die alte Stelle als neueste Änderung zurück. Die Folge, die gerade
+   spielt, behält ihre eigene Stelle — ausser sie wurde vor weniger als
+   30 s weitergespielt: dann stand sie noch, wo sie zuvor gelassen wurde.
+8. Was eine Seite selbst führt (Mac/Linux: `podcasts.toml`), wird nur
+   zurückgeschrieben, wenn seit dem Lesen nichts anderes hineingeschrieben
+   wurde; sonst wird neu gelesen und neu zusammengeführt. Das iPhone führt
+   alles auf einem Faden zusammen und beobachtet die Datei, solange die App
+   vorn ist (dazu ein zweiter Lauf 20 s nach dem Öffnen): eine Stelle, die
+   iCloud erst nach dem ersten Lauf bringt, kommt so gleich an.
 5. Gemerkte Lieder wie Sender (Regel 2, mit Grabsteinen); die Liste
    danach nach `at` absteigend, bei Gleichstand nach `changed`.
 6. Reihenfolge der Sender: die Liste der Seite mit dem größeren `order`; was
@@ -260,6 +283,94 @@ ist:
 
 Ein Platzhalter `.<name>.icloud` steht für `<name>`; ergibt er keinen echten
 Namen (`..icloud`), wird er übergangen.
+
+## Künstler:innen aus kessler desktop
+
+Was kessler desktop über Künstler:innen gesammelt hat — Texte, Angaben,
+ähnliche Künstler:innen, Links, eigene Notizen und die Bilder —, kann das
+iPhone zeigen, statt selbst nachzuschlagen. Es ist die eigene Sammlung aus
+kessler desktop, kopiert nur zwischen den eigenen Geräten über den
+eigenen Ordner; die Bilder darin stammen, woher kessler desktop sie hat
+(auch Deezer, auch von Hand gewählte), und werden auf dem iPhone nur
+gezeigt, nie weitergegeben. Ist es auf dem iPhone aus (Vorgabe), fragt das
+iPhone wie bisher selbst MusicBrainz und Wikipedia und nennt die Quelle.
+
+Eingeschaltet wird es auf dem iPhone (menü → kessler → abgleich →
+künstler:innen). Das iPhone sagt es in der Datei:
+
+```json
+"iphone": { "changed": 1764230000, "has": { … }, "artists": true }
+```
+
+`artists` fehlt oder ist `false`: kessler desktop legt nichts hin und nimmt
+einen vorhandenen Ordner `künstler` wieder weg. `true`: es legt neben
+`kessler-sync.json` den Ordner **`künstler`** an,
+
+```
+künstler/kessler-künstler.json
+künstler/<schlüssel>.jpg
+```
+
+und hält ihn bei jedem Abgleich auf dem Stand (nur, wenn sich in seiner
+Sammlung etwas geändert hat). Das iPhone schreibt in diesen Ordner nie.
+
+```json
+{
+  "format": 1,
+  "by": "mac",
+  "artists": [
+    {
+      "name": "Coil",
+      "kind": "gruppe",
+      "origin": "london",
+      "active": "1982–2004",
+      "disambiguation": "",
+      "style": "industrial, experimental",
+      "about": [ { "lang": "de", "text": "Coil war …", "from": "wikipedia" } ],
+      "note": "",
+      "similar": [ { "name": "Current 93", "weight": 1.0 } ],
+      "links": [ { "label": "wikipedia", "url": "https://de.wikipedia.org/wiki/Coil" } ],
+      "picture": "0123456789abcdef.jpg",
+      "stamp": "38211-1764000000"
+    }
+  ]
+}
+```
+
+- `name` so, wie die Mediathek des Rechners den Namen schreibt; das iPhone
+  findet die Künstler:in ohne Gross-/Kleinschreibung und Akzente.
+- `kind`, `origin`, `active`, `style`: das eigene Wort aus kessler desktop,
+  wo eins eingetragen ist, sonst das gefundene. `note` die eigene Notiz.
+- `about` je Sprache ein Text und woher er ist (`wikipedia`, `last.fm`);
+  das iPhone zeigt den in seiner Sprache, sonst den ersten. Ist er aus der
+  Wikipedia, steht darunter weiter „aus der wikipedia · cc by-sa 4.0“.
+- `similar` höchstens 30, die ähnlichsten zuerst, `weight` 0 bis 1 (0:
+  unbekannt).
+- `picture` das quadratische Bild (400 × 400 JPEG), `<16 hex>.jpg` neben der
+  Datei; `stamp` `<grösse>-<änderungszeit>`: nur ein neuer holt das Bild
+  noch einmal. Geschrieben erst als `.<name>.part`, dann umbenannt; Bilder,
+  die keine Künstler:in mehr nennt, gehen aus dem Ordner.
+- Nur, wer etwas hat (Text, Angaben, Bild, ähnliche, Notiz), steht in der
+  Datei.
+
+Was gilt, wenn das iPhone liest — wer in den Ordner schreiben kann, kann
+sich als kessler desktop ausgeben, darum nimmt das iPhone daraus nur Text
+und Bilder, nie etwas, das ausgeführt oder als Pfad genommen würde:
+
+- Die Datei nur als gewöhnliche Datei (kein Link), höchstens 16 MB, als
+  JSON gelesen; was darin steht, ist nur Text zum Zeigen (nie Markdown oder
+  HTML). Höchstens 20000 Künstler:innen, Namen und Angaben höchstens 1000
+  Zeichen, Texte 20000, höchstens 30 ähnliche, 20 Links, nur
+  `http://`/`https://` (geöffnet nur im Browser, wie jeder Link der App).
+- Ein Bild nur mit dem Namen `<16 hex>.jpg` (klein geschrieben, kein Pfad),
+  nur als gewöhnliche Datei, höchstens 2 MB, nur wenn es mit den Bytes eines
+  JPEG beginnt, sich als genau ein JPEG lesen lässt und sein Kopf höchstens
+  4096 × 4096 Pixel sagt (gelesen, bevor etwas entpackt wird). Dann wird es
+  auf dem iPhone neu gezeichnet (höchstens 400 px) und als eigenes JPEG
+  gespeichert: auf dem iPhone liegen nie die Bytes aus dem Ordner.
+  Höchstens 5000 Bilder (etwa 200 MB), was darüber geht, bleibt draussen.
+- Das iPhone kopiert Datei und Bilder zu sich (Application Support, nicht
+  im Backup) und zeigt sie von dort; ausgeschaltet löscht es seine Kopien.
 
 ## Musik im WLAN (beta)
 

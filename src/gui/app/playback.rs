@@ -685,6 +685,12 @@ impl GuiApp {
         let id = track.id;
         let artist_key = crate::db::sort_key(crate::db::grouping_artist(track));
         let album_key = crate::db::sort_key(&track.album);
+        self.reveal_track(id, &artist_key, &album_key)
+    }
+
+    /// Put the three columns on the track `id`, filed under `artist_key` on
+    /// the record `album_key` — the one playing, or one from the hörverlauf.
+    pub(in crate::gui) fn reveal_track(&mut self, id: i64, artist_key: &str, album_key: &str) -> Result<()> {
 
         if self.filter.is_some() {
             self.close_filter()?;
@@ -692,12 +698,12 @@ impl GuiApp {
 
         {
             let names: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
-            let row = artist_row_for(&names, &artist_key);
+            let row = artist_row_for(&names, artist_key);
             self.select(Column::Artists, row.index())?;
         }
 
         if !self.merged() {
-            if let Some(index) = album_row_for(&self.albums, &album_key, &artist_key) {
+            if let Some(index) = album_row_for(&self.albums, album_key, artist_key) {
                 self.select(Column::Albums, index + 1)?;
             }
         }
@@ -706,7 +712,8 @@ impl GuiApp {
             self.select(Column::Tracks, index)?;
         }
 
-        if self.queue_open() && self.editing.is_none() {
+        let playing = self.player.current_track().is_some_and(|t| t.id == id);
+        if playing && self.queue_open() && self.editing.is_none() {
             if let Some(at) = self.player.queue_position() {
                 self.queue_index = at;
                 self.queue_followed = None;

@@ -428,24 +428,44 @@ fn about_picture_path(site: &str) -> PathBuf {
     about_path(site).with_extension("picture")
 }
 
-/// The picture to show for `station`: its own from the directory when it is one
-/// that can be shown and not a speck, else the icon its own page names, else
-/// its Wikipedia article's, else a speck after all. NTS has none in the
-/// directory, and Wikipedia keeps most stations' logos to itself; an `.svg`, or
-/// a page where a picture should be, cannot be shown.
+/// The picture to show for `station`: of those kept for it — its own from
+/// the directory, the one on its page filed under its name, the icon its page
+/// names, its Wikipedia article's — the first sharp enough for its page,
+/// else the largest of them, the earlier on a tie. NTS has none in the
+/// directory, and Wikipedia keeps most stations' logos to itself; an `.svg`,
+/// or a page where a picture should be, cannot be shown.
 pub fn picture_path(station: &Station) -> Option<PathBuf> {
     if let Some(own) = own_picture(&station.url) {
         return Some(own);
     }
-    let logo = logo_path(station).filter(|p| shown_size(p).is_some());
     let site = (!station.homepage.is_empty()).then_some(station.homepage.as_str());
-    logo.clone()
-        .filter(|p| shown_size(p).is_some_and(|size| size >= LARGE_ENOUGH))
-        .or_else(|| site.map(|site| named_picture_path(site, &station.name)).filter(|p| shown_size(p).is_some()))
-        .or_else(|| site.map(site_picture_path).filter(|p| shown_size(p).is_some()))
-        .or_else(|| site.map(about_picture_path).filter(|p| shown_size(p).is_some()))
-        .or(logo)
+    let kept: Vec<(PathBuf, u32)> = [
+        logo_path(station),
+        site.map(|site| named_picture_path(site, &station.name)),
+        site.map(site_picture_path),
+        site.map(about_picture_path),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|path| shown_size(&path).map(|size| (path, size)))
+    .collect();
+    sharpest(kept)
 }
+
+/// Of pictures in the order they are wanted, with their smaller sides: the
+/// first sharp enough, else the largest, the earlier on a tie.
+fn sharpest(kept: Vec<(PathBuf, u32)>) -> Option<PathBuf> {
+    let at = kept
+        .iter()
+        .position(|(_, size)| *size >= SHARP)
+        .or_else(|| kept.iter().enumerate().min_by_key(|(_, (_, size))| std::cmp::Reverse(*size)).map(|(at, _)| at))?;
+    kept.into_iter().nth(at).map(|(path, _)| path)
+}
+
+/// How large a picture must be to stand on a station's page as sharp as an
+/// episode's: the page shows it up to 176 points a side, on a screen of two
+/// pixels a point some 350 pixels. One of fewer stands back for a larger.
+const SHARP: u32 = 256;
 
 /// Where the picture chosen by hand for the station at `url` is kept.
 fn own_picture_path(url: &str) -> PathBuf {
@@ -485,15 +505,18 @@ fn shown_size(path: &std::path::Path) -> Option<u32> {
     Some(w.min(h))
 }
 
-/// How large a picture must be to stand for a station without help: at 56
-/// points a favicon of 16 pixels is a blur.
+/// How large a picture filed under a station's name must be to be kept at
+/// all: at 56 points a thumbnail of 16 pixels is a blur.
 const LARGE_ENOUGH: u32 = 48;
 
 /// Where the icon a station's page names is kept, or an empty file when the
 /// page named none.
+///
+/// Under a name of its own since the largest of a page's icons is kept, not
+/// the first that loads: those kept before are asked for once again.
 fn site_picture_path(site: &str) -> PathBuf {
     let name = crate::lastfm::sign::md5_hex(site.as_bytes());
-    crate::config::Config::config_dir().join("radio-logos").join(format!("site-{name}"))
+    crate::config::Config::config_dir().join("radio-logos").join(format!("site-largest-{name}"))
 }
 
 /// Where the picture on `site` that bears the station's name is kept, or an
@@ -570,9 +593,9 @@ fn resolved(page: &str, address: &str) -> String {
 /// [`pictures_named_for`]) and the icon `site` names for itself, on a
 /// thread of its own, once each:
 /// the one for phones' home screens first (square, and large), then the one
-/// it shows when shared, then its favicons. The first that can be shown
-/// and is large enough is kept. Whether one was found, or why not, comes
-/// back for the log.
+/// it shows when shared, then its favicons. Of those, the largest near
+/// enough to square is kept — see [`best_icon`]. Whether one was found, or
+/// why not, comes back for the log.
 pub fn fetch_site_picture(site: &str, name: &str) -> Option<mpsc::Receiver<Result<(), String>>> {
     let path = site_picture_path(site);
     let named = named_picture_path(site, name);
@@ -600,10 +623,23 @@ pub fn fetch_site_picture(site: &str, name: &str) -> Option<mpsc::Receiver<Resul
                     keep(&named, best.as_ref().map_or(&[][..], |(_, b)| b));
                 }
                 if !path.exists() {
-                    let icon = icons_named(&page, &site).into_iter().find_map(|url| {
-                        let bytes = crate::library::coverart::fetch(&url).ok()?;
-                        image::load_from_memory(&bytes).ok().filter(|i| i.width().min(i.height()) >= 32).map(|_| bytes)
-                    });
+                    let mut found: Vec<(u32, bool, Vec<u8>)> = Vec::new();
+                    for url in icons_named(&page, &site).into_iter().take(ICONS_ASKED) {
+                        let Ok(bytes) = crate::library::coverart::fetch(&url) else { continue };
+                        let Ok(picture) = image::load_from_memory(&bytes) else { continue };
+                        let (w, h) = (picture.width(), picture.height());
+                        let side = w.min(h);
+                        if side < 32 {
+                            continue;
+                        }
+                        let square = w.max(h) * 4 <= side * 5;
+                        let sharp = square && side >= SHARP;
+                        found.push((side, square, bytes));
+                        if sharp {
+                            break;
+                        }
+                    }
+                    let icon = best_icon(found);
                     any |= icon.is_some();
                     keep(&path, icon.as_deref().unwrap_or(&[]));
                 }
@@ -613,6 +649,18 @@ pub fn fetch_site_picture(site: &str, name: &str) -> Option<mpsc::Receiver<Resul
         })
         .ok();
     Some(answer)
+}
+
+/// How many of the icons a page names are fetched to find the largest.
+const ICONS_ASKED: usize = 8;
+
+/// Of icons fetched, in the order the page ranks them, with their smaller
+/// sides and whether they are near enough to square: the largest square one,
+/// the earlier on a tie; else the first of another shape.
+fn best_icon(found: Vec<(u32, bool, Vec<u8>)>) -> Option<Vec<u8>> {
+    let square = found.iter().enumerate().filter(|(_, (_, square, _))| *square).min_by_key(|(_, (side, ..))| std::cmp::Reverse(*side)).map(|(at, _)| at);
+    let at = square.or((!found.is_empty()).then_some(0))?;
+    found.into_iter().nth(at).map(|(_, _, bytes)| bytes)
 }
 
 fn keep(path: &std::path::Path, bytes: &[u8]) {
@@ -1746,5 +1794,22 @@ mod tests {
         );
         let names: Vec<&str> = found.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Tokyo Smooth", "Jazz FM", "Big Pop"]);
+    }
+
+    #[test]
+    fn the_first_sharp_picture_is_taken_else_the_largest() {
+        let p = |name: &str| PathBuf::from(name);
+        assert_eq!(sharpest(vec![(p("logo"), 300), (p("site"), 512)]), Some(p("logo")));
+        assert_eq!(sharpest(vec![(p("logo"), 64), (p("site"), 180), (p("about"), 120)]), Some(p("site")));
+        assert_eq!(sharpest(vec![(p("named"), 180), (p("site"), 180)]), Some(p("named")));
+        assert_eq!(sharpest(Vec::new()), None);
+    }
+
+    #[test]
+    fn of_a_pages_icons_the_largest_square_one_is_kept() {
+        let icon = |side: u32, square: bool, mark: u8| (side, square, vec![mark]);
+        assert_eq!(best_icon(vec![icon(32, true, 1), icon(180, true, 2), icon(630, false, 3)]), Some(vec![2]));
+        assert_eq!(best_icon(vec![icon(630, false, 3), icon(400, false, 4)]), Some(vec![3]));
+        assert_eq!(best_icon(Vec::new()), None);
     }
 }

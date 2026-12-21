@@ -23,6 +23,9 @@ pub const PART: &[(&str, &str)] = &[
     ("systemschrift", "system font"),
     ("fensterleiste", "title bar"),
     ("fensterknöpfe", "window buttons"),
+    ("schnitte", "weights"),
+    ("regular, bold", "regular, bold"),
+    ("screen, medium", "screen, medium"),
     ("drei farben", "three colors"),
     ("einfarbig", "one color"),
 ];

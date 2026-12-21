@@ -323,8 +323,8 @@ impl MenuBar {
                 about,
                 volume,
                 &crate::media::TrayWords {
-                    play: super::library::PLAY_WORDS[0],
-                    pause: super::library::PLAY_WORDS[1],
+                    play: super::library::play_words()[0],
+                    pause: super::library::play_words()[1],
                     next: if on_air { "" } else { tr!("nächster titel") },
                     previous: if on_air { "" } else { tr!("voriger titel") },
                     show: tr!("kessler zeigen"),

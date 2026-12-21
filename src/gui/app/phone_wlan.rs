@@ -571,12 +571,13 @@ fn key_text(key: &Key, macs: &[Fingerprint]) -> String {
 
 /// The key file, read.
 fn read_key(file: &Path) -> Result<KeyFile, Pairing> {
-    match std::fs::metadata(file) {
-        Ok(meta) if meta.len() > 8192 => return Err(Pairing::Unreadable),
-        Ok(_) => {}
+    let bytes = match crate::sync::read_plain(file, 8192) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Err(Pairing::Failed("no key file".into())),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Err(Pairing::Unreadable),
         Err(e) => return Err(Pairing::Failed(e.to_string())),
-    }
-    let text = std::fs::read_to_string(file).map_err(|_| Pairing::Unreadable)?;
+    };
+    let text = String::from_utf8(bytes).map_err(|_| Pairing::Unreadable)?;
     let json = crate::json::Json::parse(&text).ok_or(Pairing::Unreadable)?;
     let format = json.get("format").and_then(crate::json::Json::as_number).ok_or(Pairing::Unreadable)?;
     if format > KEY_FORMAT {

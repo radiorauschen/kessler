@@ -201,6 +201,34 @@ impl GuiApp {
             return Ok(());
         }
 
+        if self.data_sheet.is_some() {
+            if pressed(ctx, NONE, Key::Escape) {
+                if self.data_query.is_empty() {
+                    self.data_sheet = None;
+                    self.menu_open = true;
+                } else {
+                    self.data_query.clear();
+                }
+                return Ok(());
+            }
+            for _ in 0..ctx.input_mut(|i| i.count_and_consume_key(NONE, Key::Backspace)) {
+                self.data_query.pop();
+            }
+            let typed = crate::gui::typed(ctx, false);
+            if !typed.is_empty() {
+                self.data_query.push_str(&typed);
+                ctx.request_repaint();
+            }
+            const STEP: f32 = 3.0 * 21.0;
+            let down = taken(ctx, NONE, Key::ArrowDown);
+            let up = taken(ctx, NONE, Key::ArrowUp);
+            if down != up {
+                self.data_sheet_scroll += (down as f32 - up as f32) * STEP;
+                ctx.request_repaint();
+            }
+            return Ok(());
+        }
+
         if self.editor.is_some() {
             return self.handle_edit_keys(ctx);
         }

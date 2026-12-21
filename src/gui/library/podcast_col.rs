@@ -40,6 +40,9 @@ const MORE_WITHIN: f32 = 600.0;
 
 /// How far from square an episode's picture may be and still be set as one.
 const SQUARE_WITHIN: f32 = 0.05;
+/// How large a square picture stands at most on an episode's or a station's
+/// page, under its title: as wide as the column up to this.
+pub(super) const PAGE_PICTURE_MOST: f32 = 176.0;
 
 /// How tall a picture on an episode's page is at most, by the column's width:
 /// a picture far taller than wide stands narrower rather than running on.
@@ -830,10 +833,11 @@ fn episodes_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wid
             if newest_first || panel.only_open {
                 let age = if panel.only_open && panel.kept.is_begun(&episode.id) { Age::Begun } else { Age::of(episode, today) };
                 if last_age != Some(age) {
-                    if last_age.is_some() {
-                        ui.add_space(BLOCK_AIR);
+                    let air = if last_age.is_some() { BLOCK_AIR } else { 0.0 };
+                    if air > 0.0 {
+                        ui.add_space(air);
                     }
-                    say(ui, width, age.said(), Role::Label, palette.heading(), m);
+                    sub_head(ui, width, age.said(), Role::Label, palette.heading(), air, m);
                     last_age = Some(age);
                 }
             }
@@ -1081,7 +1085,18 @@ fn episode_queue_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette
 /// chapters. Without one, what the podcast chosen is about.
 fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, asked: &mut Option<Asked>) {
     let panel = &app.podcasts;
-    still_heading(ui, tr!("folge"), "", m, palette);
+    let one = panel.episode.as_ref().filter(|_| panel.picked.len() <= 1);
+    match one {
+        Some((episode, show)) if !show.title.trim().is_empty() => {
+            let heads = episode_heads(episode.season, episode.number, &show.title);
+            let room = (width - m.marker_pad_x * 2.0).max(60.0);
+            let at = heads.iter().position(|h| text::line(ui, h, Role::Label, palette.faint).size().x <= room).unwrap_or(heads.len() - 1);
+            if heading(ui, &heads[at], "", None, None, m, palette).clicked() {
+                *asked = Some(Asked::Choose(Some(show.clone())));
+            }
+        }
+        _ => still_heading(ui, tr!("folge"), "", m, palette),
+    }
     ui.add_space(HEAD_AIR);
     if panel.picked.len() <= 1 {
         if let Some((episode, _)) = &panel.episode {
@@ -1137,26 +1152,46 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
                 });
             }
             _ => {
-                let side = inner.clamp(40.0, 176.0);
+                let side = inner.clamp(40.0, PAGE_PICTURE_MOST);
                 let (area, _) = ui.allocate_exact_size(Vec2::new(width, side), Sense::hover());
                 let picture = Rect::from_min_size(egui::pos2(content_rect(area, m).left(), area.top()), Vec2::splat(side));
                 picture_at(app, ui, picture, palette, &path, &show.title);
             }
         }
         ui.add_space(super::tracks::ALBUM_HEAD_UNDER);
-        let mut facts: Vec<String> = Vec::new();
-        facts.extend(day_of(&episode));
-        if let Some(secs) = episode.seconds {
-            facts.push(text::duration(secs));
+        let here = app.playing_this_episode(&episode.id).then(|| app.player.position().as_secs_f64());
+        let left = panel.kept.left(&episode.id);
+        let heard = left.is_some_and(|l| l.done);
+        let at = here.or(left.map(|l| l.at)).unwrap_or(0.0);
+        let mut said: Vec<String> = Vec::new();
+        if let Some(day) = local_day(&episode) {
+            said.push(near_day(day, chrono::Local::now().date_naive()));
         }
-        if crate::podcast::is_fetched(&episode.url) {
-            facts.push(tr!("heruntergeladen").to_string());
-            if panel.kept.is_held(&episode.url) {
-                facts.push(tr!("bleibt").to_string());
+        said.extend(time_said(heard, at, episode.seconds));
+        let under_way = panel.fetching.as_ref().filter(|(e, ..)| e.id == episode.id).or(panel.keeping.as_ref().filter(|(e, ..)| e.id == episode.id));
+        let marks = episode_marks(
+            panel.kept.is_starred(&episode.id),
+            under_way.map(|(_, _, _, (have, of))| (*have, *of)),
+            crate::podcast::is_fetched(&episode.url),
+            panel.kept.is_queued(&episode.id),
+        );
+        let lit = if panel.kept.is_archived(&episode.id) { palette.faint } else { palette.accent };
+        if under_way.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        let facts = said.join(crate::gui::text::dot());
+        let mut runs: Vec<(&str, egui::Color32)> = Vec::new();
+        if !facts.is_empty() {
+            runs.push((facts.as_str(), palette.faint));
+        }
+        for mark in &marks {
+            if !runs.is_empty() {
+                runs.push((crate::gui::text::dot(), palette.faint));
             }
+            runs.push((mark.as_str(), lit));
         }
-        if name_and_facts(ui, width, &show.title, &facts.join(crate::gui::text::dot()), m, palette) {
-            *asked = Some(Asked::Choose(Some(show.clone())));
+        if !runs.is_empty() {
+            say_runs(ui, width, &runs, Role::Label, m);
         }
         ui.add_space(BLOCK_AIR * 2.0);
         let mut hearing: Vec<Entry> = Vec::new();
@@ -1551,6 +1586,102 @@ fn local_day(episode: &Episode) -> Option<chrono::NaiveDate> {
     (at > 0).then(|| chrono::DateTime::from_timestamp(at, 0)).flatten().map(|d| d.with_timezone(&chrono::Local).date_naive())
 }
 
+/// What an episode's page is headed with, the longest first: its place in
+/// the podcast where the feed counts them and whose it is; then the
+/// podcast's name alone.
+fn episode_heads(season: Option<u32>, number: Option<u32>, show: &str) -> Vec<String> {
+    let whose = match (season, number) {
+        (Some(season), Some(number)) => tr!("staffel {}, folge {} von {}", season, number, show),
+        (None, Some(number)) => tr!("folge {} von {}", number, show),
+        _ => tr!("folge von {}", show),
+    };
+    vec![whose, show.to_string()]
+}
+
+/// A day as an episode's page says it: „heute" and „gestern" in words, from
+/// the day before that on short — „16. dez".
+fn near_day(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    match (today - day).num_days() {
+        0 => tr!("heute").to_string(),
+        1 => tr!("gestern").to_string(),
+        _ => short_day(day, today),
+    }
+}
+
+/// How long an episode is, until it is begun; then how much is left; where
+/// its length is not known, where it was left off; heard, that it was.
+fn time_said(heard: bool, at: f64, seconds: Option<u64>) -> Option<String> {
+    if heard {
+        return Some(tr!("fertig gehört").to_string());
+    }
+    if at > 0.0 {
+        return Some(match seconds {
+            Some(length) if length as f64 > at => tr!("noch {}", spoken(length as f64 - at)),
+            _ => tr!("bei {}", text::duration(at as u64)),
+        });
+    }
+    seconds.map(|s| spoken(s as f64))
+}
+
+/// A length as one says it: whole minutes, at least one — „50 min" —, from
+/// the hour on in hours and minutes — „1 std 12 min".
+pub(super) fn spoken(seconds: f64) -> String {
+    let all = ((seconds.clamp(0.0, 9_999_999.0) / 60.0).round() as u64).max(1);
+    match (all / 60, all % 60) {
+        (0, minutes) => tr!("{} min", minutes),
+        (hours, 0) => tr!("{} std", hours),
+        (hours, minutes) => tr!("{} std {} min", hours, minutes),
+    }
+}
+
+/// The marks an episode's page shows in the accent, as the lists do:
+/// bookmarked; being downloaded, how far, or downloaded; in the queue.
+fn episode_marks(starred: bool, under_way: Option<(u64, u64)>, fetched: bool, queued: bool) -> Vec<String> {
+    let mut marks = Vec::new();
+    if starred {
+        marks.push(tr!("gemerkt|folge").to_string());
+    }
+    if let Some((have, of)) = under_way {
+        let how_far = match (have * 100).checked_div(of) {
+            Some(percent) => format!("{percent} %"),
+            None => format!("{:.1} mb", have as f64 / 1_000_000.0),
+        };
+        marks.push(tr!("lädt {}", how_far));
+    } else if fetched {
+        marks.push(tr!("geladen").to_string());
+    }
+    if queued {
+        marks.push(tr!("eingereiht").to_string());
+    }
+    marks
+}
+
+/// A day as a head writes it, short and in words: „16. dez", the year after
+/// it only when it is another — „3. dez 2025".
+pub(super) fn short_day(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let n = day.day();
+    let said = match day.month() {
+        1 => tr!("{}. jan", n),
+        2 => tr!("{}. feb", n),
+        3 => tr!("{}. mär", n),
+        4 => tr!("{}. apr", n),
+        5 => tr!("{}. mai", n),
+        6 => tr!("{}. jun", n),
+        7 => tr!("{}. jul", n),
+        8 => tr!("{}. aug", n),
+        9 => tr!("{}. sep", n),
+        10 => tr!("{}. okt", n),
+        11 => tr!("{}. nov", n),
+        _ => tr!("{}. dez", n),
+    };
+    if day.year() == today.year() {
+        said
+    } else {
+        format!("{} {}", said, day.year())
+    }
+}
+
 /// One line of a group on an episode's page: something it does, or how
 /// something stands.
 enum Entry {
@@ -1638,44 +1769,6 @@ fn action_groups(ui: &mut Ui, width: f32, groups: Vec<(&str, Vec<Entry>)>, m: Me
 /// and the second tone, and facts under that small and faint: each line a
 /// heading's step under the one before, baseline to baseline, as a record's
 /// head sets its title, artist and facts.
-/// A name in the plain cut and the second tone on a row's line, and under it
-/// facts in the small face, a heading's step baseline to baseline — a
-/// record's artist and facts, without its title.
-///
-/// The name can be clicked — it leads to what it names — and says so as every
-/// word that does something does: the second tone at rest, the ink and a hand
-/// under the pointer. Whether it was clicked.
-fn name_and_facts(ui: &mut Ui, width: f32, name: &str, facts: &str, m: Metrics, palette: &Palette) -> bool {
-    let room = (width - m.marker_pad_x * 2.0).max(60.0);
-    let step = m.row * crate::gui::theme::head_line();
-    let at_rest = text::line_within(ui, name, Role::Content, palette.mid, room);
-    let name_width = at_rest.size().x;
-    let facts = (!facts.is_empty()).then(|| text::line_within(ui, facts, Role::Label, palette.faint, room));
-    let first = text::row_line(ui, m.row, Role::Content);
-    let bottom = match &facts {
-        Some(f) => first + step - text::baseline(f) + f.size().y,
-        None => m.row,
-    };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, bottom.max(m.row)), Sense::hover());
-    let left = content_rect(rect, m).left();
-    let top = rect.top() + first - text::baseline(&at_rest);
-    let hit = ui.interact(
-        Rect::from_min_size(egui::pos2(left, rect.top()), Vec2::new(name_width, m.row)),
-        egui::Id::unique(("episode-show-name", name)),
-        Sense::click(),
-    );
-    let colour = if hit.hovered() { palette.ink } else { palette.mid };
-    if hit.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let name = text::line_within(ui, name, Role::Content, colour, room);
-    ui.painter().galley(egui::pos2(left, top), name, colour);
-    if let Some(f) = facts {
-        ui.painter().galley(egui::pos2(left, rect.top() + first + step - text::baseline(&f)), f, palette.faint);
-    }
-    hit.clicked()
-}
-
 fn title_lines(ui: &mut Ui, width: f32, title: &str, name: &str, facts: &str, m: Metrics, palette: &Palette) {
     let room = (width - m.marker_pad_x * 2.0).max(60.0);
     let step = m.row * crate::gui::theme::head_line();
@@ -1771,5 +1864,41 @@ mod day_tests {
         assert_eq!(super::said_day(today, today), "heute");
         assert_eq!(super::said_day(today.pred_opt().unwrap(), today), "gestern");
         assert_eq!(super::said_day(chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap(), today), "21.11.2026");
+    }
+
+    #[test]
+    fn an_episode_is_headed_by_its_place_and_its_podcast() {
+        let show = "the vergecast";
+        assert_eq!(super::episode_heads(None, Some(233), show), ["folge 233 von the vergecast", "the vergecast"]);
+        assert_eq!(super::episode_heads(None, None, show), ["folge von the vergecast", "the vergecast"]);
+        assert_eq!(super::episode_heads(Some(2), Some(5), show), ["staffel 2, folge 5 von the vergecast", "the vergecast"]);
+    }
+
+    #[test]
+    fn under_the_picture_the_day_is_short_and_the_year_only_when_another() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        assert_eq!(super::near_day(today, today), "heute");
+        assert_eq!(super::near_day(today.pred_opt().unwrap(), today), "gestern");
+        assert_eq!(super::near_day(chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap(), today), "9. dez");
+        assert_eq!(super::near_day(chrono::NaiveDate::from_ymd_opt(2025, 3, 3).unwrap(), today), "3. mär 2025");
+    }
+
+    #[test]
+    fn the_time_says_how_long_then_how_much_is_left() {
+        assert_eq!(super::time_said(false, 0.0, Some(50 * 60 + 6)).as_deref(), Some("50 min"));
+        assert_eq!(super::time_said(false, 0.0, Some(72 * 60)).as_deref(), Some("1 std 12 min"));
+        assert_eq!(super::time_said(false, 0.0, Some(120 * 60)).as_deref(), Some("2 std"));
+        assert_eq!(super::time_said(false, 0.0, Some(20)).as_deref(), Some("1 min"));
+        assert_eq!(super::time_said(false, 18.0 * 60.0, Some(50 * 60)).as_deref(), Some("noch 32 min"));
+        assert_eq!(super::time_said(false, 218.0, None).as_deref(), Some("bei 3:38"));
+        assert_eq!(super::time_said(true, 600.0, Some(3000)).as_deref(), Some("fertig gehört"));
+        assert_eq!(super::time_said(false, 0.0, None), None);
+    }
+
+    #[test]
+    fn the_marks_say_bookmarked_downloaded_and_queued() {
+        assert_eq!(super::episode_marks(true, None, true, true), ["gemerkt", "geladen", "eingereiht"]);
+        assert_eq!(super::episode_marks(false, Some((25, 100)), false, false), ["lädt 25 %"]);
+        assert!(super::episode_marks(false, None, false, false).is_empty());
     }
 }

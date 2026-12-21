@@ -198,34 +198,52 @@ pub fn compose(size: usize, shape: Shape, ground: Color32, ink: Color32, letter:
 /// The same with the ground running from the first colour at the top to the
 /// second at the bottom — the dark icons' ground, [`DARK_GROUND`].
 pub fn compose_shaded(size: usize, shape: Shape, grounds: (Color32, Color32), ink: Color32, letter: Option<&Mask>) -> Vec<u8> {
+    let (mx, my) = shape.middle();
+    let marks: Vec<Mark> = letter
+        .map(|m| {
+            let middle = m.width as f32 / 2.0;
+            let across = middle + (weight_across(m) - middle) * BY_WEIGHT;
+            let half = m.height as f32 / 2.0;
+            let down = half + (weight_down(m) - half) * BY_WEIGHT;
+            Mark {
+                mask: m,
+                left: (mx * size as f32 - across).round() as isize,
+                top: (my * size as f32 - down).round() as isize,
+                ink,
+            }
+        })
+        .into_iter()
+        .collect();
+    compose_marks(size, shape, grounds, &marks)
+}
+
+/// One mask laid on the tile: where its top left corner stands, in pixels,
+/// and in what colour.
+struct Mark<'a> {
+    mask: &'a Mask,
+    left: isize,
+    top: isize,
+    ink: Color32,
+}
+
+/// The tile with each of `marks` laid on it in turn.
+fn compose_marks(size: usize, shape: Shape, grounds: (Color32, Color32), marks: &[Mark]) -> Vec<u8> {
     let tile = tile_cover(size, shape);
     let lip_colour = grounds.1.lerp_to_gamma(Color32::BLACK, 0.3);
     let mut out = vec![0u8; size * size * 4];
-    let (mx, my) = shape.middle();
-    let (left, top) = letter.map_or((0, 0), |m| {
-        let middle = m.width as f32 / 2.0;
-        let across = middle + (weight_across(m) - middle) * BY_WEIGHT;
-        let half = m.height as f32 / 2.0;
-        let down = half + (weight_down(m) - half) * BY_WEIGHT;
-        (
-            (mx * size as f32 - across).round() as isize,
-            (my * size as f32 - down).round() as isize,
-        )
-    });
     for y in 0..size {
         let ground = grounds.0.lerp_to_gamma(grounds.1, y as f32 / (size - 1).max(1) as f32);
         for x in 0..size {
             let at = y * size + x;
             let (cover, lip) = tile[at];
-            let base = if cover > 0.0 { ground.lerp_to_gamma(lip_colour, lip / cover) } else { ground };
-            let ink_cover = letter
-                .and_then(|m| {
-                    let (lx, ly) = (x as isize - left, y as isize - top);
-                    (lx >= 0 && ly >= 0 && (lx as usize) < m.width && (ly as usize) < m.height)
-                        .then(|| m.cover[ly as usize * m.width + lx as usize] as f32 / 255.0)
-                })
-                .unwrap_or(0.0);
-            let colour = base.lerp_to_gamma(ink, ink_cover);
+            let mut colour = if cover > 0.0 { ground.lerp_to_gamma(lip_colour, lip / cover) } else { ground };
+            for mark in marks {
+                let (lx, ly) = (x as isize - mark.left, y as isize - mark.top);
+                if lx >= 0 && ly >= 0 && (lx as usize) < mark.mask.width && (ly as usize) < mark.mask.height {
+                    let ink_cover = mark.mask.cover[ly as usize * mark.mask.width + lx as usize] as f32 / 255.0;
+                    colour = colour.lerp_to_gamma(mark.ink, ink_cover);
+                }
+            }
             out[at * 4] = colour.r();
             out[at * 4 + 1] = colour.g();
             out[at * 4 + 2] = colour.b();
@@ -236,6 +254,79 @@ pub fn compose_shaded(size: usize, shape: Shape, grounds: (Color32, Color32), in
         dress_mac(&mut out, &tile, size);
     }
     out
+}
+
+/// How wide both lines of the version icon stand, as a share of the tile's
+/// face; and how far apart, from the foot of the name to the top of the
+/// figures, as a share of its height — the iPhone's icon for builds being
+/// tried out, measured on its canvas of 1024 (790 and 92), which is all face.
+const VERSION_WIDE: f32 = 790.0 / 1024.0;
+const VERSION_BETWEEN: f32 = 92.0 / 1024.0;
+
+/// The second line's tone is the scheme's third, as on the iPhone, where it
+/// stands out from the ground at least this much — in the WCAG's measure;
+/// in many schemes it is a gray too faint to read on a tile in the Dock,
+/// and there the second tone takes its place.
+const VERSION_FAINT_LEAST: f32 = 3.0;
+
+/// The colours of the version icon in `theme`: its ground, its ink for the
+/// name, and for the version its third tone — or its second, where the
+/// third does not stand out enough ([`VERSION_FAINT_LEAST`]).
+pub fn version_colours(theme: super::theme::Theme) -> (Color32, Color32, Color32) {
+    let palette = theme.palette();
+    let faint = if super::theme::contrast(palette.ground, palette.faint) >= VERSION_FAINT_LEAST { palette.faint } else { palette.mid };
+    (palette.ground, palette.ink, faint)
+}
+
+/// The two lines of the version icon for a `size` canvas in `shape`:
+/// „kessler" in Muto's medium and `version` under it in Muto Mono's medium,
+/// with its open zero as the window sets its figures, both as wide as
+/// [`VERSION_WIDE`] and trimmed to their ink. `None` where the faces are not
+/// there to read.
+pub fn version_marks(size: usize, shape: Shape, version: &str) -> Option<(Mask, Mask)> {
+    let folder = super::theme::font_folder(None)?.join("Muto");
+    let name_face = std::fs::read(folder.join("MutoMedium.otf")).ok()?;
+    let figure_face = super::theme::with_open_zero(&std::fs::read(folder.join("MutoMonoMedium.otf")).ok()?);
+    let (face, _, _) = shape.outline();
+    let wide = VERSION_WIDE * (face.right - face.left) * size as f32;
+    let line = |data: &[u8], text: &str| -> Option<Mask> {
+        const PROBE: usize = 200;
+        let probe = inked(&super::glyphs::line_in(data, text, PROBE)?)?;
+        let tall = (PROBE as f32 * wide / probe.width.max(1) as f32).round().max(1.0) as usize;
+        let first = inked(&super::glyphs::line_in(data, text, tall)?)?;
+        let tall = (tall as f32 * wide / first.width.max(1) as f32).round().max(1.0) as usize;
+        inked(&super::glyphs::line_in(data, text, tall)?)
+    };
+    Some((line(&name_face, "kessler")?, line(&figure_face, version)?))
+}
+
+/// The version icon: the tile in `grounds`, the name in `ink` and the
+/// version in `faint` under it, the two together in the middle of the face.
+pub fn compose_version(size: usize, shape: Shape, grounds: (Color32, Color32), ink: Color32, faint: Color32, lines: &(Mask, Mask)) -> Vec<u8> {
+    let (name, number) = lines;
+    let (face, _, _) = shape.outline();
+    let (mx, my) = shape.middle();
+    let between = (VERSION_BETWEEN * (face.bottom - face.top) * size as f32).round() as isize;
+    let block = name.height as isize + between + number.height as isize;
+    let top = (my * size as f32).round() as isize - block / 2;
+    let left_of = |m: &Mask| (mx * size as f32 - m.width as f32 / 2.0).round() as isize;
+    let marks = [
+        Mark { mask: name, left: left_of(name), top, ink },
+        Mark { mask: number, left: left_of(number), top: top + name.height as isize + between, ink: faint },
+    ];
+    compose_marks(size, shape, grounds, &marks)
+}
+
+/// A mask cut down to where it has ink. `None` where it has none.
+fn inked(mask: &Mask) -> Option<Mask> {
+    let at = |x: usize, y: usize| mask.cover[y * mask.width + x] > 0;
+    let rows: Vec<usize> = (0..mask.height).filter(|&y| (0..mask.width).any(|x| at(x, y))).collect();
+    let columns: Vec<usize> = (0..mask.width).filter(|&x| (0..mask.height).any(|y| at(x, y))).collect();
+    let (&top, &bottom) = (rows.first()?, rows.last()?);
+    let (&left, &right) = (columns.first()?, columns.last()?);
+    let (width, height) = (right - left + 1, bottom - top + 1);
+    let cover = (top..=bottom).flat_map(|y| mask.cover[y * mask.width + left..y * mask.width + left + width].to_vec()).collect();
+    Some(Mask { width, height, cover })
 }
 
 /// The tile's edge as the edge of a thick piece of glass, in canvas units of
@@ -512,6 +603,89 @@ mod tests {
         for theme in Theme::all() {
             let (ground, ink) = theme.icon_colours();
             assert!(!(near(ground, 0) && near(ink, 255)), "{theme:?} looks like the closed icon");
+        }
+    }
+
+    /// The version icon: „kessler" over the version, each as wide as the
+    /// iPhone's sets them, the name in the scheme's ink above the figures in
+    /// its third tone, on its ground.
+    #[test]
+    fn the_version_icon_says_name_over_number() {
+        let size = 256;
+        let shape = Shape::Mac;
+        let lines = version_marks(size, shape, "1.5.534").expect("Muto is in fonts/");
+        let (face, _, _) = shape.outline();
+        let wide = VERSION_WIDE * (face.right - face.left) * size as f32;
+        for line in [&lines.0, &lines.1] {
+            assert!((line.width as f32 - wide).abs() <= 3.0, "{} wide, wanted {wide}", line.width);
+        }
+        let (ground, ink, faint) = version_colours(super::super::theme::Theme::KoenHell);
+        let rgba = compose_version(size, shape, (ground, ground), ink, faint, &lines);
+        let near = |at: usize, c: Color32| (0..3).all(|i| rgba[at * 4 + i].abs_diff([c.r(), c.g(), c.b()][i]) < 8);
+        let (mut name_low, mut number_high) = (0, size);
+        let inside = |v: f32| (v * size as f32).round() as usize;
+        for y in inside(face.top) + 16..inside(face.bottom) - 16 {
+            for x in inside(face.left) + 16..inside(face.right) - 16 {
+                let at = y * size + x;
+                if near(at, ink) {
+                    name_low = name_low.max(y);
+                }
+                if near(at, faint) {
+                    number_high = number_high.min(y);
+                }
+            }
+        }
+        assert!(name_low < number_high, "the name stands above the version: {name_low} {number_high}");
+        assert!(near(size / 2 * size + size / 2, ground) || near(size / 2 * size + size / 2, ink), "the ground fills the tile");
+    }
+
+    /// Both lines of the version icon read on every scheme's ground.
+    #[test]
+    fn every_version_icon_is_legible() {
+        use super::super::theme::{contrast, Theme};
+        for theme in Theme::all() {
+            let (ground, ink, faint) = version_colours(theme);
+            assert!(contrast(ground, ink) >= 4.5, "{theme:?}: the name, {}", contrast(ground, ink));
+            assert!(contrast(ground, faint) >= VERSION_FAINT_LEAST, "{theme:?}: the version, {}", contrast(ground, faint));
+        }
+    }
+
+    /// The version icon of every scheme written out, to look at, one sheet
+    /// with a row a scheme, light beside dark, as the Dock shows them:
+    /// `KESSLER_ICON_OUT=… cargo test version_icon_picture -- --ignored`.
+    #[test]
+    #[ignore]
+    fn version_icon_picture() {
+        use super::super::theme::Theme;
+        let out = std::path::PathBuf::from(std::env::var("KESSLER_ICON_OUT").unwrap_or_else(|_| "version-icon".into()));
+        std::fs::create_dir_all(&out).unwrap();
+        let size = 160;
+        let shape = Shape::Mac;
+        let lines = version_marks(size, shape, env!("CARGO_PKG_VERSION")).unwrap();
+        let mut pairs: Vec<(Theme, Theme)> = Vec::new();
+        for theme in Theme::all() {
+            let (light, dark) = (theme.side(false), theme.side(true));
+            if !pairs.contains(&(light, dark)) {
+                pairs.push((light, dark));
+            }
+        }
+        let across = 6;
+        let rows = pairs.len().div_ceil(across / 2);
+        let mut sheet = image::RgbaImage::from_pixel((across * size) as u32, (rows * size) as u32, image::Rgba([0xE8, 0xE8, 0xE8, 255]));
+        for (at, (light, dark)) in pairs.iter().enumerate() {
+            for (half, theme) in [light, dark].into_iter().enumerate() {
+                let (ground, ink, faint) = version_colours(*theme);
+                let rgba = compose_version(size, shape, (ground, ground), ink, faint, &lines);
+                let tile = image::RgbaImage::from_raw(size as u32, size as u32, rgba).unwrap();
+                let (x, y) = ((at % (across / 2) * 2 + half) * size, at / (across / 2) * size);
+                image::imageops::overlay(&mut sheet, &tile, x as i64, y as i64);
+            }
+        }
+        sheet.save(out.join("every-scheme.png")).unwrap();
+        let (_, ink, faint) = version_colours(Theme::Koen);
+        for (name, ink, faint) in [("dark", ink, faint), ("tinted", Color32::WHITE, Color32::from_gray(0xA0))] {
+            let rgba = compose_version(SIDE, shape, DARK_GROUND, ink, faint, &version_marks(SIDE, shape, env!("CARGO_PKG_VERSION")).unwrap());
+            image::RgbaImage::from_raw(SIDE as u32, SIDE as u32, rgba).unwrap().save(out.join(format!("mac-{name}.png"))).unwrap();
         }
     }
 

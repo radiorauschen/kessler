@@ -112,6 +112,8 @@ pub const PART: &[(&str, &str)] = &[
     ("musik wird in die bibliothek verschoben · ein bild wird das cover", "music is moved into the library · a picture becomes the cover"),
     ("musik wird in die bibliothek kopiert · ein bild wird das cover", "music is copied into the library · a picture becomes the cover"),
     ("abspielen", "play"),
+    ("start", "play"),
+    ("pause", "pause"),
     ("als nächstes", "next"),
     ("ans ende", "last"),
     ("in eine liste…", "to a list…"),

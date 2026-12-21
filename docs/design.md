@@ -22,7 +22,7 @@ disagree — then fix this file.
   artists' letter bar in its place, come only while the pointer is over the
   column.
 - **a register** over a list in the alphabet's order: the first letter, in
-  `Label` and the heads' colour, a block's air before each — as the
+  `Label` and the heads' color, a block's air before each — as the
   podcasts' days stand over their episodes. only while the list is a–z or
   z–a.
 
@@ -33,16 +33,16 @@ disagree — then fix this file.
 | `Content` | rows: names, titles |
 | `ContentBold` | the chosen row, a record's or episode's title |
 | `Label` | heads, facts, words at a row's end, the masthead |
-| `Figures` / `FiguresLabel` | numbers in the mono cut: track numbers, times, counts |
+| `Figures` / `FiguresLabel` | numbers: track numbers, times, counts — in muto its tabular figures in the words' cut, as on the iphone; elsewhere the mono cut |
 
 - a row's facts under its title — a record's tracks · year · genre ·
   bitrate, an episode's podcast · day, a station's land · genre — in
-  `Label`, in the colour `flac` has beside a title (`RowState::secondary`,
+  `Label`, in the color `flac` has beside a title (`RowState::secondary`,
   `faint` on an unmarked row); who made it, where it has a line of its own,
   in `Content`, the second tone.
 - from a title to the first line under it: a heading's line step,
   `row · head_line()`, baseline to baseline — in the music, the radio and the
-  podcasts alike. a record's head, an episode's page and a podcast's head set
+  podcasts alike. a record's head and a podcast's head set
   their title, the name under it and the facts the same way: title in the bold
   cut and the ink, the name in the plain cut and the second tone, the facts
   small in the third, each a heading's step under the line before
@@ -56,7 +56,7 @@ disagree — then fix this file.
 
 ## tones (`Palette`)
 
-one colour for each kind of word, the same in every scheme — the colours
+one color for each kind of word, the same in every scheme — the colors
 serve the system, so a head reads as a head and a fact as a fact whichever
 scheme is on:
 
@@ -73,7 +73,7 @@ scheme is on:
 
 - every scheme names its own `heading`, apart from `faint`, `mid` and
   `accent` (the test `the_heads_stand_apart` holds it there): a head in the
-  facts' colour read as one more line of facts.
+  facts' color read as one more line of facts.
 - `accent` is not for decoration, nor for a view that is chosen.
 - `ground`, `rule`, `field`, `hover`, `marked()` — the surfaces.
 - the sharpest tone (ink, accent or mid, whichever stands out most from the
@@ -94,10 +94,10 @@ scheme is on:
   0.08 s. pointed at from elsewhere (`pointed`) wears it too.
 - **chosen / active**: the darker plate (`marker_colour`) where the column
   has the keyboard (`selected` + `focused`); bold where it has not. the plate
-  comes and goes over `HOVER_FADE` as the hover does, and a name's colour
+  comes and goes over `HOVER_FADE` as the hover does, and a name's color
   crosses over in the same time when it changes — to the ink as it is
   chosen, to the accent as it starts to play (`eased_colour`); a row first
-  scrolled into sight stands in its colour at once.
+  scrolled into sight stands in its color at once.
 - every scheme but rgb has its marker a little quieter and its hover a
   little stronger than drawn (`Palette::plates_retuned`), so the two plates
   sit nearer each other: where the hand is, and what it passes over.
@@ -127,7 +127,7 @@ scheme is on:
 - **a choice, which way it runs decides its mark**: words side by side —
   the masthead's switch, the menu's tabs along the top, the equalizer's
   `an`/`aus` and its settings — mark the chosen one with a line under it
-  (`paint_underline`), the word in the ink and the rest in `mid`, no colour
+  (`paint_underline`), the word in the ink and the rest in `mid`, no color
   of its own; rows down a column — names, views, the menu's tabs down the
   side — mark it with the arrow before it (`lead_arrow`). never the accent
   alone: the accent is for what plays.
@@ -158,12 +158,14 @@ scheme is on:
   240; `CELL_GAP` 20 between cells, `m.column_gap` between columns.
 - **heads**: `Label` in `heading()`; `heading` where the head does something
   (closes, follows), `still_heading` / `still_heading_with` where only the
-  word at its end does — then no plate on the name. a count at rest at the
-  end becomes the word under the pointer (`leeren`). air under a head
+  word at its end does — then no plate on the name. a count at the end
+  (`58`, `noch 6`) is in `heading()` too, read with the name beside it; a
+  word there that offers something is `mid`. a count at rest at the end
+  becomes the word under the pointer (`leeren`). air under a head
   `HEAD_AIR` 6; between blocks `BLOCK_AIR` 8.
 - **section heads inside a list or a page** (`heute`, `diese woche`,
   `älter`, `kapitel`, `aus wikipedia`, `mitglieder`, `hören`) in `Label` and
-  the heads' colour (`heading()`), with a block's air before each but the
+  the heads' color (`heading()`), with a block's air before each but the
   first.
 - **edges fade** instead of cutting: at most `FADE_HEIGHT` 20 at top and
   foot, growing in — deeper and stronger together — over the first

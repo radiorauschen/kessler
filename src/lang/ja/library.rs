@@ -112,6 +112,8 @@ pub const PART: &[(&str, &str)] = &[
     ("musik wird in die bibliothek verschoben · ein bild wird das cover", "音楽はライブラリへ移動 · 画像はカバーになります"),
     ("musik wird in die bibliothek kopiert · ein bild wird das cover", "音楽はライブラリへコピー · 画像はカバーになります"),
     ("abspielen", "再生"),
+    ("start", "play"),
+    ("pause", "pause"),
     ("als nächstes", "次に再生"),
     ("ans ende", "最後に追加"),
     ("in eine liste…", "リストに追加…"),

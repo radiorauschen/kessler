@@ -12,9 +12,9 @@ and it is written in rust with egui and sqlite.
 
 ![the music: artists, the albums in the track list, the queue and what is known about the artist, side by side](docs/screenshots/music.webp)
 
-<p align="center"><img src="docs/screenshots/colours.webp" alt="the window in each of kessler's fifty colour schemes, one after the other"></p>
+<p align="center"><img src="docs/screenshots/colours.webp" alt="the window in each of kessler's fifty color schemes, one after the other"></p>
 
-<p align="center"><img src="docs/screenshots/logo.webp" height="128" alt="kessler's icon in the colours of its schemes, one after the other">&nbsp;&nbsp;<img src="docs/screenshots/schemes.png" height="128" alt="all fifty colour schemes side by side, a stripe each: its ground, and on it its accent, its ink and its two quieter tones"></p>
+<p align="center"><img src="docs/screenshots/logo.webp" height="128" alt="kessler's icon in the colors of its schemes, one after the other">&nbsp;&nbsp;<img src="docs/screenshots/schemes.png" height="128" alt="all fifty color schemes side by side, a stripe each: its ground, and on it its accent, its ink and its two quieter tones"></p>
 
 ## what it does
 
@@ -34,7 +34,7 @@ and it is written in rust with egui and sqlite.
   the albums as headings in the track list, each with its dithered cover. a
   side column shows the ipod, the artist, the lyrics, the equalizer or the
   log. every column has its own key, and you can drag the dividers.
-- **playback.** gapless, with loudness levelling, shuffle, repeat, a queue and
+- **playback.** gapless, with loudness leveling, shuffle, repeat, a queue and
   saved lists. media keys on macos and linux (mpris). on linux also from the
   command line (`kessler toggle`, `kessler now`) with a notification per
   track, which is nice in tiling window managers.
@@ -60,7 +60,7 @@ and it is written in rust with egui and sqlite.
   wikipedia and wikidata, kept locally and editable. „other artists“ shows
   who your artists keep naming and you don't have yet.
 - **and also.** last.fm scrobbling (offline too), a vectorscope, a playing
-  title whose letters can swell with the music, a screen saver, 50 colour
+  title whose letters can swell with the music, a screen saver, 50 color
   schemes in light and dark pairs, and german, english and japanese.
 
 <br>
@@ -109,7 +109,7 @@ all settings are in the menu (`m`):
 
 ![the menu's first tab: language, keys, and what is switched on](docs/screenshots/menu-general.webp)
 
-![the menu's tab for the look: colours, typeface, the header, and how pictures are screened](docs/screenshots/menu-appearance.webp)
+![the menu's tab for the look: colors, typeface, the header, and how pictures are screened](docs/screenshots/menu-appearance.webp)
 
 ## privacy
 
@@ -125,7 +125,7 @@ that has it:
 - **radio and podcasts:** only once switched on. the stations and feeds you
   chose, radio browser when you search for a station, apple's podcast
   directory when you search for a podcast. while a station plays, its logo,
-  its programme where the station publishes one, and (if switched on) the
+  its program where the station publishes one, and (if switched on) the
   playing song's artist and title to the itunes store for its cover.
 - **last.fm:** only once you have signed in.
 - **updates:** only when you click the row under `über`, or at each start
@@ -158,10 +158,10 @@ the releases have ready-built packages for a raspberry pi
 then `./install.sh`; see the manual.
 
 muto (with muto mono for the figures) by rade matic comes with the repository
-under its own licence, which allows it inside kessler only
+under its own license, which allows it inside kessler only
 (`fonts/Muto/LICENSE-muto.md`). [asap](https://github.com/Omnibus-Type/Asap)
 and m plus 1 code for japanese are free (sil open font license). all of them
-are in `fonts/` with their licences (see the
+are in `fonts/` with their licenses (see the
 [manual](docs/manual.md#the-typeface)).
 
 ## keys
@@ -227,8 +227,8 @@ are in `fonts/` with their licences (see the
 | `y` | lyrics |
 | `z` | the equalizer |
 | `shift` + `t` | light ↔ dark |
-| `shift` + `f` | next colour scheme |
-| `alt` + `shift` + `f` | previous colour scheme |
+| `shift` + `f` | next color scheme |
+| `alt` + `shift` + `f` | previous color scheme |
 | `f` | full screen |
 | `cmd` + `+` `−` `0` | bigger / smaller / system size |
 | `m` | open the menu |
@@ -261,7 +261,7 @@ and from emacs (linux), with `extras/kessler.el` in your config:
 | nano 5g and later, touch, iphone | refused, because they use a different format |
 
 kessler checks which model is plugged in before it writes anything. if it
-doesn't recognise the model, it refuses. it has been run against a real 3g;
+doesn't recognize the model, it refuses. it has been run against a real 3g;
 the other models only against their formats. its column renames it (`name`) and writes a
 report to send along (`bericht speichern`, with ⌥ held).
 
@@ -280,7 +280,7 @@ report to send along (`bericht speichern`, with ⌥ held).
 to mattis, matthias, leo, niklas and rade, for their feedback and their
 devices.
 
-## licence
+## license
 
 kessler is free software: you can pass it on and change it under the terms of
 the [gnu general public license](LICENSE), version 3 or (at your choice) any
@@ -290,7 +290,7 @@ all my drawings — in the window, in this readme, on the disk image and at
 the head of the release notes — are under their own terms,
 [cc by-nc-nd 4.0](LICENSE-drawing.md).
 the motto under „über“ is a quotation, ascribed to people of the hfg ulm or
-of the bauhaus. the typefaces in `fonts/` keep their own licences, and so do
+of the bauhaus. the typefaces in `fonts/` keep their own licenses, and so do
 the libraries kessler is built from (menu → über → `lizenzen`).
 
 ## support
@@ -301,7 +301,7 @@ ways:
 - donate to [wikipedia](https://donate.wikimedia.org/), [musicbrainz](https://metabrainz.org/donate), [last.fm](https://www.last.fm/pro), [egui](https://github.com/sponsors/emilk) or the [rust foundation](https://rustfoundation.org/support-us/)
 - support independent artists on [bandcamp](https://bandcamp.com) or buy directly from them
 - buy a font from [radematic.com](https://radematic.com)
-- have a look at the catalogue of my small independent publishing house and pick up a book at **[windparkbooks.de](https://www.windparkbooks.de)**
+- have a look at the catalog of my small independent publishing house and pick up a book at **[windparkbooks.de](https://www.windparkbooks.de)**
 - buy us a coffee at [buymeacoffee.com/windparkbooks](https://buymeacoffee.com/windparkbooks)
 
 found a bug, have an idea or a wish? open an issue or send a pr.

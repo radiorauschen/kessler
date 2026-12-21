@@ -74,7 +74,7 @@ pub const PART: &[(&str, &str)] = &[
     ("{} mitglieder", "{} members"),
     ("{} gruppen", "{} groups"),
     ("{} ähnliche", "{} similar"),
-    ("erkannt, sonst wenig", "recognised, little else"),
+    ("erkannt, sonst wenig", "recognized, little else"),
     ("„{}“ kopiert", "“{}” copied"),
     ("kopieren", "copy"),
     ("geboren {}", "born {}"),
