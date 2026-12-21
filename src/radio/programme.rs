@@ -542,16 +542,6 @@ impl Programme {
         }
     }
 
-    /// What the show on now is, where the programme says. Where else the show
-    /// on now is to be found.
-    pub fn links_now(&self) -> Vec<(String, String)> {
-        self.now(Local::now()).map(|s| s.links.clone()).unwrap_or_default()
-    }
-
-    pub fn about_now(&self) -> Option<&str> {
-        self.now(Local::now()).map(|s| s.about.as_str()).filter(|a| !a.is_empty())
-    }
-
     /// The picture of the show on now, once it is fetched.
     pub fn picture_now(&self) -> Option<std::path::PathBuf> {
         let show = self.now(Local::now())?;

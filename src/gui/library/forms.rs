@@ -189,6 +189,35 @@ pub(super) fn say(ui: &mut Ui, width: f32, words: &str, role: Role, colour: Colo
     ui.painter().galley(at, g, colour);
 }
 
+/// A small head inside a list — a register's letter, a day over episodes, a
+/// record's name over its tracks: [`say`], and noted for the list, so that
+/// the last one scrolled past its top stays there while its rows go by (see
+/// `pin_sub_head`). `air` is the room kept above it, which the next head
+/// coming up pushes the one standing out of the way by.
+pub(super) fn sub_head(ui: &mut Ui, width: f32, words: &str, role: Role, colour: Color32, air: f32, m: Metrics) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::hover());
+    let content = content_rect(rect, m);
+    let g = text::line_within(ui, words, role, colour, content.width());
+    let at = egui::pos2(
+        content.left(),
+        text::on_line(&g, rect.top(), text::row_line(ui, m.row, Role::Content)),
+    );
+    note_sub_head(ui, SubHead { row: rect, air, words: g.clone(), at: at - rect.min, colour });
+    ui.painter().galley(at, g, colour);
+}
+
+/// The same, in runs of their own colours.
+pub(super) fn say_runs(ui: &mut Ui, width: f32, runs: &[(&str, Color32)], role: Role, m: Metrics) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::hover());
+    let content = content_rect(rect, m);
+    let g = text::runs_within(ui, runs, role, content.width());
+    let at = egui::pos2(
+        content.left(),
+        text::on_line(&g, rect.top(), text::row_line(ui, m.row, Role::Content)),
+    );
+    ui.painter().galley(at, g, Color32::PLACEHOLDER);
+}
+
 /// The one place in this window where a name is typed.
 ///
 /// A list is made, renamed or thrown away here, and the three look the same on

@@ -16,6 +16,9 @@ use crate::sync::{Outcome, Problem};
 
 /// How often the files are looked at for a change.
 const EVERY: Duration = Duration::from_secs(5);
+/// An episode played on this recently may still stand where it was left
+/// before another device went further: the look moves it all the same.
+const JUST_PLAYED_ON: Duration = Duration::from_secs(30);
 
 /// How long they must have stood still since a change before a look: the
 /// place of an episode playing is written every few seconds, and is noted
@@ -128,8 +131,13 @@ impl GuiApp {
 
     fn start_sync(&mut self, folder: PathBuf) {
         let (tx, rx) = mpsc::channel();
+        let artists = self.config.artists_dir();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::sync::run(&folder));
+            let outcome = crate::sync::run(&folder);
+            if outcome.is_ok() {
+                crate::sync_artists::tend(&folder, &artists);
+            }
+            let _ = tx.send(outcome);
         });
         self.sync.running = Some(rx);
         self.sync.last_run = Some(Instant::now());
@@ -143,6 +151,38 @@ impl GuiApp {
         }
         self.podcasts.kept = crate::podcast::Kept::read();
         self.podcasts.recount = true;
+        self.follow_synced_place();
+    }
+
+    /// The episode loaded here and paused goes to the place the look
+    /// brought from another device: played on from where it stood, it would
+    /// write the old place back as the newest change and undo it there. One
+    /// playing keeps its own place — what is heard here is the latest, and
+    /// goes out with the next look — unless it was only just played on:
+    /// then it still stood where it was left before.
+    fn follow_synced_place(&mut self) {
+        let Some((id, _)) = self.podcasts.playing.clone() else { return };
+        let just_on = self.podcasts.sounding_since.is_some_and(|at| at.elapsed() < JUST_PLAYED_ON);
+        let still = match self.player.state() {
+            crate::player::PlaybackState::Paused => true,
+            crate::player::PlaybackState::Playing => just_on,
+            crate::player::PlaybackState::Stopped => false,
+        };
+        if !self.playing_episode() || !still {
+            return;
+        }
+        let place = match self.podcasts.kept.left(&id) {
+            Some(left) if left.done => return,
+            Some(left) => left.at,
+            None if self.podcasts.kept_place.is_some() => 0.0,
+            None => return,
+        };
+        let at = self.player.position().as_secs_f64();
+        if (place - at).abs() < 1.0 || !self.player.seek_to(place) {
+            return;
+        }
+        self.podcasts.kept_place = Some(place);
+        self.podcasts.last_place = (place, self.player.duration().as_secs_f64());
     }
 
     /// „abgleichen" in the menu: a look now.

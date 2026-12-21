@@ -64,12 +64,13 @@ pub(super) fn register_head(ui: &mut Ui, width: f32, letter: &str, last: &mut Op
     if letter.is_empty() || last.as_deref() == Some(letter) {
         return None;
     }
-    if last.is_some() {
-        ui.add_space(BLOCK_AIR);
+    let air = if last.is_some() { BLOCK_AIR } else { 0.0 };
+    if air > 0.0 {
+        ui.add_space(air);
     }
     let top = ui.cursor().top();
     let role = if letter.chars().count() == 1 { Role::FiguresLabel } else { Role::Label };
-    say(ui, width, letter, role, palette.heading(), m);
+    sub_head(ui, width, letter, role, palette.heading(), air, m);
     *last = Some(letter.to_string());
     Some(Rect::from_x_y_ranges(ui.cursor().left()..=ui.cursor().left() + width, top..=ui.cursor().top()))
 }

@@ -18,6 +18,7 @@ mod scrobbling;
 mod keys;
 mod podcast_keys;
 mod reel;
+mod data;
 pub mod podcasts;
 pub mod sync;
 pub mod phone;

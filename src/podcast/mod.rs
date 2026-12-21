@@ -215,6 +215,30 @@ impl Kept {
         held::write(path(), self.clone(), false);
     }
 
+    /// Read, with the count of writes the copy is from: for
+    /// [`Self::write_if_unchanged`].
+    pub fn read_counted() -> (Kept, u64) {
+        let mut seen = held::generation();
+        let mut kept = Kept::read();
+        for _ in 0..5 {
+            let now = held::generation();
+            if now == seen {
+                break;
+            }
+            seen = now;
+            kept = Kept::read();
+        }
+        (kept, seen)
+    }
+
+    /// Written as [`Self::write`] does, but only if nothing else was written
+    /// since the copy was read with [`Self::read_counted`]: a matching run on
+    /// its own thread would otherwise put back what the window wrote
+    /// meanwhile — a place, an episode archived. Whether it was written.
+    pub fn write_if_unchanged(&self, seen: u64) -> bool {
+        held::write_unless_newer(path(), self.clone(), seen)
+    }
+
     /// Every write handed over is on disk once this returns: on the way out.
     pub fn flush() {
         held::flush();
@@ -549,14 +573,33 @@ mod held {
         }
     }
 
+    /// How many writes were handed over so far.
+    pub fn generation() -> u64 {
+        held().lock().ok().and_then(|h| h.as_ref().map(|h| h.generation)).unwrap_or(0)
+    }
+
     /// Hand `kept` over to be written; with `wait`, until it is.
     pub fn write(path: PathBuf, kept: Kept, wait: bool) {
+        hand_over(path, kept, wait, None);
+    }
+
+    /// Hand `kept` over and wait until it is written — unless a write was
+    /// handed over since `seen`. Whether it was.
+    pub fn write_unless_newer(path: PathBuf, kept: Kept, seen: u64) -> bool {
+        hand_over(path, kept, true, Some(seen))
+    }
+
+    fn hand_over(path: PathBuf, kept: Kept, wait: bool, unless_since: Option<u64>) -> bool {
         let generation = {
             let Ok(mut held) = held().lock() else {
                 put(&path, &kept);
-                return;
+                return true;
             };
-            let generation = held.as_ref().map_or(0, |h| h.generation) + 1;
+            let now = held.as_ref().map_or(0, |h| h.generation);
+            if unless_since.is_some_and(|seen| seen != now) {
+                return false;
+            }
+            let generation = now + 1;
             *held = Some(Held { path: path.clone(), kept: kept.clone(), stamp: None, generation });
             generation
         };
@@ -569,11 +612,12 @@ mod held {
                     h.stamp = stamp_of(&path);
                 }
             }
-            return;
+            return true;
         }
         if let Some(finished) = finished {
             let _ = finished.recv();
         }
+        true
     }
 
     pub fn flush() {
@@ -587,10 +631,39 @@ mod held {
     mod tests {
         use super::*;
 
+        /// One copy is held for the whole program, so the tests that look
+        /// at it take turns.
+        static TURN: Mutex<()> = Mutex::new(());
+
+        /// A write that went before the one asked for is not written over
+        /// by a copy read before it.
+        #[test]
+        fn a_copy_read_before_another_write_is_not_written() {
+            let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = std::env::temp_dir().join(format!("kessler-held-cas-{}", std::process::id()));
+            let path = dir.join("podcasts.toml");
+            let mut first = Kept::default();
+            first.leave("one", 42.0, 3600.0);
+            write(path.clone(), first.clone(), true);
+            let seen = generation();
+            let mut theirs = first.clone();
+            theirs.leave("one", 900.0, 3600.0);
+            let mut window = first.clone();
+            window.leave("two", 60.0, 3600.0);
+            write(path.clone(), window.clone(), false);
+            assert!(!write_unless_newer(path.clone(), theirs.clone(), seen));
+            assert_eq!(get(&path), Some(window));
+            assert!(write_unless_newer(path.clone(), theirs.clone(), generation()));
+            assert_eq!(get(&path), Some(theirs));
+            flush();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
         /// A write not waited for is what is read at once, and on disk after
         /// the flush; a file changed behind its back is read afresh.
         #[test]
         fn a_write_soon_is_read_at_once_and_on_disk_after_the_flush() {
+            let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
             let dir = std::env::temp_dir().join(format!("kessler-held-{}", std::process::id()));
             let path = dir.join("podcasts.toml");
             let mut kept = Kept::default();

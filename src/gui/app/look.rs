@@ -200,16 +200,22 @@ impl GuiApp {
             crate::media::IconStyle::Dark => (appicon::DARK_GROUND.1, self.resolved.side(true).palette().accent),
             _ => self.resolved.icon_colours(),
         };
-        let wanted = (ground, accent, self.typeface.clone(), crate::lang::current(), style);
+        let version = crate::DEV && self.config.ui.icon == "version";
+        let version_colours = version.then(|| match style {
+            crate::media::IconStyle::Regular => appicon::version_colours(self.resolved),
+            crate::media::IconStyle::Dark => appicon::version_colours(self.resolved.side(true)),
+            crate::media::IconStyle::Systems => (appicon::DARK_GROUND.1, egui::Color32::WHITE, egui::Color32::from_gray(0xA0)),
+        });
+        let wanted = (ground, accent, self.typeface.clone(), crate::lang::current(), style, version_colours);
         if self.icon_dressed.as_ref() == Some(&wanted) {
             return;
         }
-        if style == crate::media::IconStyle::Systems && crate::media::reset_dock_icon() {
+        if !version && style == crate::media::IconStyle::Systems && crate::media::reset_dock_icon() {
             self.icon_dressed = Some(wanted);
             self.icon_coming = None;
             return;
         }
-        if appicon::small_letter(ctx, 16).is_none() {
+        if !version && appicon::small_letter(ctx, 16).is_none() {
             return;
         }
         self.icon_dressed = Some(wanted);
@@ -220,6 +226,16 @@ impl GuiApp {
         std::thread::Builder::new()
             .name("kessler-icon".into())
             .spawn(move || {
+                if let Some(((ground, ink, faint), lines)) =
+                    version_colours.zip(version_colours.and_then(|_| appicon::version_marks(size, shape, env!("CARGO_PKG_VERSION"))))
+                {
+                    let grounds = if style == crate::media::IconStyle::Regular { (ground, ground) } else { appicon::DARK_GROUND };
+                    let rgba = appicon::compose_version(size, shape, grounds, ink, faint, &lines);
+                    if send.send(rgba).is_ok() {
+                        ctx.request_repaint();
+                    }
+                    return;
+                }
                 let Some(letter) = appicon::letter(&ctx, size) else { return };
                 let grounds = if style == crate::media::IconStyle::Dark { appicon::DARK_GROUND } else { (ground, ground) };
                 let rgba = appicon::compose_shaded(size, shape, grounds, accent, Some(&letter));

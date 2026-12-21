@@ -92,6 +92,12 @@ fn music_where_unsaid() -> bool {
     true
 }
 
+/// Muto's pair of cuts in a settings file written before the automatic
+/// choice existed: the one it was set in then.
+fn muto_cuts_where_unsaid() -> String {
+    "regular".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
@@ -170,6 +176,19 @@ pub struct UiConfig {
     /// The picture filling the whole bar beside the cover, a touch on it
     /// playing or pausing, rather than beside what plays and the keys. Off.
     pub touchbar_whole: bool,
+    /// Long titles in the track list on as many lines as they take, rather
+    /// than one line that scrolls when the row is chosen. Off.
+    pub whole_titles: bool,
+    /// The small heads inside a list — a register's letters, the episodes'
+    /// days, the records' names in the plain track list — stay at the top of
+    /// the list while their rows go by, until the next pushes them away,
+    /// rather than scrolling on with them. On.
+    pub heads_stay: bool,
+    /// A track with no number of its own in its tags gets one in the track
+    /// list, counted in the order the rows stand — within its record where
+    /// the list shows records, else down the whole list. Only shown, never
+    /// written to a file or the library. Off.
+    pub stand_in_numbers: bool,
     /// Pause when the sound would go on out of the built-in speakers once
     /// the headphones are gone — AirPods out, a cable pulled. A Mac only.
     /// On.
@@ -219,10 +238,18 @@ pub struct UiConfig {
     pub eq_gains: String,
     /// Stations' pictures are fetched.
     pub radio_logos: bool,
+    /// Whether the hörverlauf notes what is heard, under menü → daten —
+    /// see `gui::history`. Off until it is switched on; only on this
+    /// computer.
+    pub history: bool,
     /// The cover of the song a station plays is looked up by artist and
     /// title (in the iTunes store's search) and shown under „informationen"
     /// where the artist has no picture of their own. On.
     pub radio_song_covers: bool,
+    /// A station's page: its picture small with its name and facts beside
+    /// it, or, on, its name over a picture as large as an episode's and the
+    /// facts under it. Off.
+    pub station_facts_below: bool,
     /// What stands beside a station a search found: „rechts" — its first
     /// genre, land and bitrate small at the row's end, as „flac" stands
     /// beside a title; „spalten" — the three in columns of their own, with
@@ -288,6 +315,11 @@ pub struct UiConfig {
     /// „k"; `menubar_mark`, `menubar_box` and `menubar_title_size`, which an
     /// old config may still hold, nothing reads.
     pub menubar: String,
+    /// The application's icon: „wie die farben", the k in the scheme's
+    /// colours, or „version", „kessler" with the version under it, in the
+    /// scheme's ground, ink and third tone — offered only in a dev build, to
+    /// tell which build is running — see `gui::appicon::version_marks`.
+    pub icon: String,
     /// One's own scheme, „eigenes", as the code of its four colours — ground,
     /// names, what plays, heads — see `gui:theme:Seed`. Empty until somebody
     /// makes one.
@@ -468,9 +500,29 @@ pub struct UiConfig {
     /// foot's words stand in small fields of that tone.
     pub bars: String,
     /// What the transport keys carry: „worte" (play and pause written out,
-    /// arrows for the tracks) or „zeichen" (▶ and the pause as signs, ◀◀ and
-    /// ▶▶ for the tracks), as on the iPhone.
+    /// arrows for the tracks), „dreiecke" (the words, Muto's step signs for
+    /// the tracks) or „zeichen" (every key one of Muto's signs), as on the
+    /// iPhone. Without Muto the keys say words.
     pub key_look: String,
+    /// The order the transport keys stand in: „kessler" (back, play, on, then
+    /// repeat and shuffle a little further off) or „wie ios" (repeat, back,
+    /// play, on, shuffle in one even row, as on the iPhone).
+    pub key_order: String,
+    /// Which of Muto's pairs of cuts sets the window, as on the iPhone:
+    /// "automatisch" (Screen and Medium on a dark ground, Regular and Bold
+    /// on a light one — light type on dark reads heavier, so it takes the
+    /// lighter cuts drawn for screens), "regular" (Regular for the words,
+    /// Bold for what stands out) or "screen" (Screen with Medium). Only for
+    /// Muto. Automatic on a first start; unsaid in an older file, the
+    /// Regular it was set in.
+    #[serde(default = "muto_cuts_where_unsaid")]
+    pub muto_cuts: String,
+    /// Whether one cut sets everything under Muto, what stands out too, so
+    /// that it stands out by its tone alone, as on the iPhone („schnitte":
+    /// „einer"). On for a first start; unsaid in an older file, two cuts, as
+    /// it was set then.
+    #[serde(default)]
+    pub one_cut: bool,
     /// A clock at the foot's right end: „aus", „uhr" (the time) or „datum"
     /// (the date and the time). Off.
     pub foot_clock: String,
@@ -637,6 +689,9 @@ impl Default for UiConfig {
             touchbar: true,
             touchbar_view: "suchfeld".into(),
             touchbar_whole: false,
+            whole_titles: false,
+            heads_stay: true,
+            stand_in_numbers: false,
             pause_unplugged: true,
             podcast_back: 10,
             podcast_ahead: 10,
@@ -657,7 +712,9 @@ impl Default for UiConfig {
             scroll_speed: "normal".into(),
             eq_gains: String::new(),
             radio_logos: true,
+            history: false,
             radio_song_covers: true,
+            station_facts_below: false,
             radio_found: "rechts".to_string(),
             radio_order: "eigene".to_string(),
             radio_letters: true,
@@ -677,6 +734,7 @@ impl Default for UiConfig {
             saver_colours: 0,
             saver_picture: "vektorskop".into(),
             menubar: "aus".into(),
+            icon: "wie die farben".into(),
             custom_colours: String::new(),
             menubar_cover: "daneben".into(),
             menubar_cover_screened: true,
@@ -727,6 +785,9 @@ impl Default for UiConfig {
             columns_to_edge: true,
             bars: "wie die liste".into(),
             key_look: "worte".into(),
+            key_order: "kessler".into(),
+            muto_cuts: "automatisch".into(),
+            one_cut: true,
             foot_clock: "aus".into(),
             dither_method: "blaues rauschen".into(),
             dither_fineness: 0.6,
@@ -868,6 +929,9 @@ impl Config {
             };
             if !said_language(&contents) {
                 config.ui.language = "de".to_string();
+            }
+            if config.ui.podcast_ahead == 45 {
+                config.ui.podcast_ahead = 30;
             }
             Ok(config)
         } else {
@@ -1040,6 +1104,19 @@ mod tests {
         assert!(old.ui.music);
         let said: Config = toml::from_str("[ui]\nmusic = false\n").unwrap();
         assert!(!said.ui.music);
+    }
+
+    /// Muto's cuts start as on the iPhone — the pair by the ground, one cut
+    /// for all; a file from before keeps the pair it named, or Regular and
+    /// Bold where it named none, and two cuts.
+    #[test]
+    fn mutos_cuts_start_as_on_the_iphone_and_old_files_keep_theirs() {
+        let fresh: Config = toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
+        assert_eq!((fresh.ui.muto_cuts.as_str(), fresh.ui.one_cut), ("automatisch", true));
+        let unsaid: Config = toml::from_str("[ui]\nradio = true\n").unwrap();
+        assert_eq!((unsaid.ui.muto_cuts.as_str(), unsaid.ui.one_cut), ("regular", false));
+        let screen: Config = toml::from_str("[ui]\nmuto_cuts = \"screen\"\n").unwrap();
+        assert_eq!((screen.ui.muto_cuts.as_str(), screen.ui.one_cut), ("screen", false));
     }
 
     /// A key the settings no longer have is passed over, not refused: an

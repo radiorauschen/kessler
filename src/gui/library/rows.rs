@@ -248,6 +248,14 @@ pub(in crate::gui) fn set_fades_below(on: bool) {
     FADES_BELOW.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether a list's small heads stay at its top while their rows go by
+/// (`[ui] heads_stay`), or scroll on with them. Set once a frame.
+static HEADS_STAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub(in crate::gui) fn set_heads_stay(on: bool) {
+    HEADS_STAY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The columns' heads in small fields over their lists, with `[ui] bars`
 /// set off — as kessler on the iPhone sets what is under way at its foot:
 /// the lists run on under them, up to the window's head, and go out of
@@ -621,6 +629,54 @@ fn pull_id(id: &str) -> egui::Id {
     egui::Id::unique(("extent-pull", id))
 }
 
+/// A small head as drawn in a list this frame — see [`sub_head`]: its row, the
+/// air kept above it, its words and where they stand in the row.
+#[derive(Clone)]
+pub(super) struct SubHead {
+    pub(super) row: Rect,
+    pub(super) air: f32,
+    pub(super) words: std::sync::Arc<egui::Galley>,
+    pub(super) at: Vec2,
+    pub(super) colour: Color32,
+}
+
+/// Where the heads of the list being drawn are gathered, top to bottom.
+fn sub_heads_id() -> egui::Id {
+    egui::Id::unique("sub-heads-drawn")
+}
+
+/// One more head for the list being drawn. Heads are drawn on every frame,
+/// in sight or not — only rows are skipped — so the list knows them all.
+pub(super) fn note_sub_head(ui: &Ui, head: SubHead) {
+    ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<SubHead>>(sub_heads_id()).push(head));
+}
+
+/// The last head scrolled past the list's top stays there, on the ground,
+/// while its rows go on under it, as in a telephone book; the next head
+/// coming up pushes it out of the way, the air above that head first, so it
+/// leaves with the last of its own rows. `top` is where the list's rows
+/// begin, at rest, just under the column's head. Where it stands, if one does.
+fn pin_sub_head(ui: &Ui, id: &str, heads: &[SubHead], top: f32, viewport: Rect, palette: &Palette) -> Option<Rect> {
+    let passed = heads.iter().rposition(|h| h.row.top() < top - 0.5)?;
+    let head = &heads[passed];
+    let tall = head.row.height();
+    let mut y = top;
+    if let Some(next) = heads.get(passed + 1) {
+        y = y.min(next.row.top() - next.air - tall);
+    }
+    let rect = Rect::from_min_size(egui::pos2(viewport.left(), y), Vec2::new(viewport.width(), tall));
+    let clip = viewport.with_min_y(top).intersect(ui.clip_rect());
+    if !rect.intersects(clip) {
+        return None;
+    }
+    let painter = ui.painter().with_clip_rect(clip);
+    painter.rect_filled(rect, 0.0, palette.ground);
+    let at = egui::pos2(head.row.left(), y) + head.at;
+    painter.galley(at, head.words.clone(), head.colour);
+    let _ = ui.interact(rect.intersect(clip), egui::Id::unique(("pinned-sub-head", id)), Sense::click());
+    Some(rect.intersect(clip))
+}
+
 /// Wrap a column's scrolling area so its edges fade rather than cut.
 /// Returns how far below the view the list goes on, in points.
 pub(super) fn scrolled(ui: &mut Ui, id: &str, palette: &Palette, body: impl FnOnce(&mut Ui)) -> f32 {
@@ -666,6 +722,7 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
     let at_edge = ui.data_mut(|d| d.remove_temp::<bool>(column_at_edge_id())).unwrap_or(false);
     let end_air = if at_edge { end_air + EDGE_END_AIR } else { end_air };
     let reach = reach_behind_head(ui);
+    let outer_heads = ui.data_mut(|d| d.remove_temp::<Vec<SubHead>>(sub_heads_id()));
     let list = |ui: &mut Ui, above: f32| {
         without_a_bar(ui, id).auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(above);
@@ -673,9 +730,11 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
             ui.add_space(end_air);
         })
     };
+    let mut rows_top = None;
     let output = match reach {
         Some(top) => {
             let here = ui.available_rect_before_wrap();
+            rows_top = Some(here.top());
             let rect = here.with_min_y(top);
             let mut clip = ui.clip_rect();
             clip.min.y = clip.min.y.min(top);
@@ -693,7 +752,20 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
     let above = output.state.clamped_offset().y;
     let below = (output.content_size.y - above - viewport.height()).max(0.0);
     ui.data_mut(|d| d.insert_temp(below_id(id), below));
-    paint_fade(ui, viewport, above, if at_edge { 0.0 } else { below }, palette);
+    let heads = ui.data_mut(|d| {
+        let heads = d.remove_temp::<Vec<SubHead>>(sub_heads_id()).unwrap_or_default();
+        if let Some(outer) = outer_heads {
+            d.insert_temp(sub_heads_id(), outer);
+        }
+        heads
+    });
+    let pinned = if HEADS_STAY.load(std::sync::atomic::Ordering::Relaxed) {
+        pin_sub_head(ui, id, &heads, rows_top.unwrap_or(viewport.top()), viewport, palette)
+    } else {
+        None
+    };
+    let faded = pinned.map_or(viewport, |head| viewport.with_min_y(head.bottom().max(viewport.top())));
+    paint_fade(ui, faded, above, if at_edge { 0.0 } else { below }, palette);
     paint_extent(ui, id, viewport, above, output.content_size.y, palette);
     below
 }
@@ -1353,9 +1425,13 @@ fn head_drawn(
     }
     ui.painter().galley(at, galley, colour);
 
-    let far_word = |ui: &mut Ui, word: &str, hit: Option<&Response>| {
+    let far_word = |ui: &mut Ui, word: &str, hit: Option<&Response>, figure: bool| {
         let lit = hit.is_some_and(Response::hovered);
-        let colour = if lit { palette.ink } else { palette.mid };
+        let colour = match (lit, figure) {
+            (true, _) => palette.ink,
+            (false, true) => palette.heading(),
+            (false, false) => palette.mid,
+        };
         let galley = text::line(ui, word, Role::Label, colour);
         let at = egui::pos2(content.right() - galley.size().x, text::on_line(&galley, rect.top(), line));
         head_field(ui, at, galley.size().x);
@@ -1370,7 +1446,7 @@ fn head_drawn(
     if let Some((word, cell)) = end {
         let hit = ui.interact(cell, egui::Id::unique(("head-end", label)), Sense::click());
         head_widget(ui, &hit);
-        far_word(ui, word, Some(&hit));
+        far_word(ui, word, Some(&hit), false);
         beside = Some(hit);
     } else if !trailing.is_empty() {
         let room = content.width() - shown_width - HEADING_GAP;
@@ -1386,7 +1462,7 @@ fn head_drawn(
             if let Some(hit) = &hit {
                 head_widget(ui, hit);
             }
-            far_word(ui, trailing, hit.as_ref());
+            far_word(ui, trailing, hit.as_ref(), is_count(trailing));
             beside = hit;
         }
     }
@@ -1397,6 +1473,12 @@ fn head_drawn(
         beside,
         word,
     }
+}
+
+/// Whether a head's word at its far end is a count — anything with a figure in
+/// it — rather than a word that offers something („schliessen", „jahr").
+fn is_count(word: &str) -> bool {
+    word.chars().any(|c| c.is_ascii_digit())
 }
 
 /// A column head: the whole line, and the word at its right end when that word
@@ -1470,21 +1552,18 @@ pub(super) fn track_row(
     state: RowState,
     on_device: Option<DeviceMark>,
     by: Option<&str>,
+    stand_in: Option<usize>,
     columns: &crate::gui::columns::TrackColumns,
+    whole: bool,
     m: Metrics,
     palette: &Palette,
 ) -> Response {
-    let (rect, response) = allocate_row(ui, width, m);
-    if !ui.is_rect_visible(rect) {
-        return response;
+    let probe = Rect::from_min_size(ui.cursor().min, Vec2::new(width, track_row_height(ui, track.id, width, whole, m)));
+    if !ui.is_rect_visible(probe) {
+        return allocate_tall_row(ui, width, probe.height()).1;
     }
-    paint_marker(ui, rect, response.id, state, m, palette);
-    paint_hover(ui, rect, &response, state, m, palette);
-
-    let hovered = response.hovered();
-    let ground = behind(ui, state, hovered, palette);
     let secondary = state.secondary(palette);
-    let content = content_rect(rect, m);
+    let content_width = content_rect(probe, m).width();
     let gone_word = state
         .gone
         .then(|| text::full_line(ui, crate::lang::t(GONE), Role::Content, palette.mid));
@@ -1507,7 +1586,7 @@ pub(super) fn track_row(
         .unwrap_or_default()
         + if dot { DEVICE_DOT + MARK_GAP } else { 0.0 };
 
-    let title_width = (content.width()
+    let title_width = (content_width
         - mark_room
         - match &gone_word {
             Some(word) => {
@@ -1522,10 +1601,50 @@ pub(super) fn track_row(
         })
     .max(60.0);
 
+    let spare = if gone_word.is_none() {
+        columns
+            .trailing()
+            .next()
+            .filter(|c| c.right_aligned())
+            .map(|c| {
+                let shown = text::line(ui, &c.value(track), c.role(), secondary).size().x;
+                (c.width() - shown).max(0.0) + CELL_GAP - MARK_GAP
+            })
+            .unwrap_or_default()
+    } else {
+        0.0
+    };
+    let title_room = title_width + spare;
+    let arrow_room = if state.playing && !state.gone {
+        text::line(ui, "→", Role::Content, palette.ink).size().x + PLAYING_ARROW_GAP
+    } else {
+        0.0
+    };
+    let one_line = text::full_line(ui, track.display_title(), state.role(), palette.ink).size();
+    let lines = (whole && one_line.x > title_room - arrow_room).then(|| {
+        text::lines_within(ui, track.display_title(), state.role(), Color32::PLACEHOLDER, (title_width - arrow_room).max(1.0))
+    });
+    let height = lines.as_ref().map_or(m.row, |g| m.row + (g.size().y - one_line.y).max(0.0));
+    if whole {
+        remember_row_height(ui, track.id, width, height);
+    }
+    let (rect, response) = allocate_tall_row(ui, width, height);
+    paint_marker(ui, rect, response.id, state, m, palette);
+    paint_hover(ui, rect, &response, state, m, palette);
+    let hovered = response.hovered();
+    let ground = behind(ui, state, hovered, palette);
+    let content = content_rect(rect, m);
+
     let cell = |ui: &Ui, column: TrackColumn, x: f32| {
-        let value = column.value(track);
+        let counted = column == TrackColumn::Number && track.track_number.is_none();
+        let value = match stand_in.filter(|_| counted) {
+            Some(n) => n.to_string(),
+            None => column.value(track),
+        };
         let colour = if state.playing {
             secondary
+        } else if counted && !state.selected {
+            palette.faint
         } else if column == TrackColumn::Length {
             palette.mid
         } else {
@@ -1548,20 +1667,6 @@ pub(super) fn track_row(
         x += leading.width() + crate::gui::columns::number_gap(CELL_GAP);
     }
 
-    let spare = if gone_word.is_none() {
-        columns
-            .trailing()
-            .next()
-            .filter(|c| c.right_aligned())
-            .map(|c| {
-                let shown = text::line(ui, &c.value(track), c.role(), secondary).size().x;
-                (c.width() - shown).max(0.0) + CELL_GAP - MARK_GAP
-            })
-            .unwrap_or_default()
-    } else {
-        0.0
-    };
-    let title_room = title_width + spare;
     let title_cell = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(title_room, m.row));
     let ink = eased_colour(ui, egui::Id::unique(("track-ink", track.id)), state.primary(palette));
     let lead = lead_arrow(
@@ -1572,22 +1677,29 @@ pub(super) fn track_row(
         state.playing && !state.gone,
         ink,
     );
-    chosen_cell_text(
-        ui,
-        Rect::from_min_max(egui::pos2(title_cell.left() + lead, title_cell.top()), title_cell.max),
-        egui::Id::unique(("track-title", track.id)),
-        track.display_title(),
-        state.role(),
-        ink,
-        hovered,
-        state.selected,
-        ground,
-        m,
-    );
+    let wrapped_width = lines.as_ref().map(|g| g.size().x);
+    if let Some(lines) = lines {
+        let at = egui::pos2(
+            title_cell.left() + lead,
+            text::on_line(&lines, rect.top(), text::row_line(ui, m.row, Role::Content)),
+        );
+        ui.painter().galley(at, lines, ink);
+    } else {
+        chosen_cell_text(
+            ui,
+            Rect::from_min_max(egui::pos2(title_cell.left() + lead, title_cell.top()), title_cell.max),
+            egui::Id::unique(("track-title", track.id)),
+            track.display_title(),
+            state.role(),
+            ink,
+            hovered,
+            state.selected,
+            ground,
+            m,
+        );
+    }
     if mark.is_some() || dot {
-        let ink = text::full_line(ui, track.display_title(), state.role(), palette.ink)
-            .size()
-            .x;
+        let ink = wrapped_width.unwrap_or(one_line.x);
         let mut after = x + lead + ink.min(title_room - lead) + MARK_GAP;
         if let Some(word) = mark {
             let at = egui::pos2(
@@ -1599,7 +1711,7 @@ pub(super) fn track_row(
         }
         if dot {
             ui.painter().circle_filled(
-                egui::pos2(after + DEVICE_DOT / 2.0, rect.center().y),
+                egui::pos2(after + DEVICE_DOT / 2.0, rect.top() + m.row / 2.0),
                 DEVICE_DOT / 2.0,
                 secondary,
             );
@@ -1636,6 +1748,29 @@ pub(super) fn paint_field_mark(ui: &Ui, at: egui::Pos2, value: &egui::Galley, re
     );
     ui.painter()
         .rect_filled(mark, MARKER_RADIUS, palette.ink.gamma_multiply(0.18));
+}
+
+/// One row of the track list at `height`: taller than [`allocate_row`]'s where
+/// its title is shown whole on more than one line.
+fn allocate_tall_row(ui: &mut Ui, width: f32, height: f32) -> (Rect, Response) {
+    ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag())
+}
+
+/// How tall a track's row was when last drawn at this width, with whole
+/// titles; one row otherwise, and until it has been drawn. A row out of sight
+/// is not laid out, so its height is the one remembered.
+pub(super) fn track_row_height(ui: &Ui, track: i64, width: f32, whole: bool, m: Metrics) -> f32 {
+    if !whole {
+        return m.row;
+    }
+    ui.data(|d| d.get_temp::<(u32, f32)>(egui::Id::unique(("track-row-height", track))))
+        .filter(|&(at, _)| at == width.to_bits())
+        .map_or(m.row, |(_, height)| height)
+}
+
+/// See [`track_row_height`].
+fn remember_row_height(ui: &Ui, track: i64, width: f32, height: f32) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique(("track-row-height", track)), (width.to_bits(), height)));
 }
 
 /// How many characters of the artist a compilation's track shows beside its

@@ -186,6 +186,9 @@ pub struct Book {
 pub struct PhoneHas {
     pub changed: i64,
     pub has: BTreeMap<String, String>,
+    /// Whether the phone wants what is known about the artists here laid
+    /// beside the file — see [`crate::sync_artists`].
+    pub artists: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -738,6 +741,7 @@ pub fn parse(text: &str, now: i64) -> Result<Book, Problem> {
                 }
             }
         }
+        book.phone.artists = matches!(phone.get("artists"), Some(Json::Bool(true)));
     }
     Ok(book.webbed().tamed(now))
 }
@@ -746,17 +750,51 @@ pub fn parse(text: &str, now: i64) -> Result<Book, Problem> {
 /// one, and unreadable when it is far larger than any sync file is.
 fn read_file(folder: &Path) -> Result<Option<String>, Problem> {
     let file = folder.join(FILE);
-    match std::fs::metadata(&file) {
-        Ok(meta) if meta.len() > LARGEST_FILE => return Err(Problem::Unreadable),
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Problem::Failed(e.to_string())),
-    }
-    match std::fs::read(&file) {
-        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| Problem::Unreadable),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+    match read_plain(&file, LARGEST_FILE) {
+        Ok(Some(bytes)) => String::from_utf8(bytes).map(Some).map_err(|_| Problem::Unreadable),
+        Ok(None) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(Problem::Unreadable),
         Err(e) => Err(Problem::Failed(e.to_string())),
     }
+}
+
+/// The bytes of a plain file in the folder, no more than `most`; `None`
+/// where there is none. Whoever can write in the folder can leave a link
+/// under a name kessler reads, to a device that never ends (`/dev/zero`) or
+/// a pipe that never answers: a link, or anything but a plain file, or one
+/// larger than `most`, is `InvalidData`, and nothing is read past `most`.
+pub fn read_plain(path: &Path, most: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let not_plain = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a plain file");
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.file_type().is_file() => return Err(not_plain()),
+        Ok(meta) if meta.len() > most => return Err(not_plain()),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(not_plain()),
+        Err(e) => return Err(e),
+    };
+    if !file.metadata()?.file_type().is_file() {
+        return Err(not_plain());
+    }
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(not_plain());
+    }
+    Ok(Some(bytes))
 }
 
 /// The file's text for `book`, written by `by` at `written` — its web
@@ -853,6 +891,9 @@ pub fn write(book: &Book, by: &str, written: i64) -> String {
         out.push_str("  },\n");
         out.push_str("  \"iphone\": {\n");
         out.push_str(&format!("    \"changed\": {},\n", book.phone.changed));
+        if book.phone.artists {
+            out.push_str("    \"artists\": true,\n");
+        }
         let has: Vec<String> = book.phone.has.iter().map(|(key, stamp)| format!("{}: {}", quoted(key), quoted(stamp))).collect();
         if has.is_empty() {
             out.push_str("    \"has\": {}\n");
@@ -872,6 +913,11 @@ pub fn phone_has(folder: &Path) -> BTreeMap<String, String> {
     read_file(folder).ok().flatten().and_then(|text| parse(&text, now).ok()).map(|book| book.phone.has).unwrap_or_default()
 }
 
+/// Whether the phone, by its latest word, wants the artists laid out.
+pub fn phone_wants_artists() -> bool {
+    read_book().is_some_and(|book| book.phone.artists)
+}
+
 /// A JSON array of written items, one to a line.
 fn array(items: &[String], indent: usize) -> String {
     if items.is_empty() {
@@ -883,7 +929,7 @@ fn array(items: &[String], indent: usize) -> String {
 }
 
 /// A JSON string.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -1039,22 +1085,33 @@ pub fn run(folder: &Path) -> Outcome {
         Some(text) => Some(parse(&text, now)?),
         None => None,
     };
-    let mut kept = Kept::read();
     let book = read_book().unwrap_or_default().tamed(now);
-    let mut feeds: Vec<String> = kept.show.iter().map(|s| s.feed.clone()).collect();
-    if let Some(theirs) = &theirs {
-        feeds.extend(theirs.shows.iter().filter(|s| !s.gone).map(|s| s.feed.clone()));
-    }
-    let (by_id, by_audio) = episode_names(&kept, &feeds);
-    let noted = note_local(&book, &local(&kept, &by_id), now);
-    let result = match &theirs {
-        Some(theirs) => merge(&noted, theirs, now),
-        None => merge(&noted, &Book::default(), now),
+    let names = {
+        let kept = Kept::read();
+        let mut feeds: Vec<String> = kept.show.iter().map(|s| s.feed.clone()).collect();
+        if let Some(theirs) = &theirs {
+            feeds.extend(theirs.shows.iter().filter(|s| !s.gone).map(|s| s.feed.clone()));
+        }
+        episode_names(&kept, &feeds)
     };
-    let changed = apply(&result, &mut kept, &by_audio);
-    if changed {
-        kept.write();
+    let (by_id, by_audio) = &names;
+    let mut round = None;
+    for _ in 0..8 {
+        let (mut kept, seen) = Kept::read_counted();
+        let noted = note_local(&book, &local(&kept, by_id), now);
+        let result = match &theirs {
+            Some(theirs) => merge(&noted, theirs, now),
+            None => merge(&noted, &Book::default(), now),
+        };
+        let changed = apply(&result, &mut kept, by_audio);
+        if !changed || kept.write_if_unchanged(seen) {
+            round = Some((result, changed));
+            break;
+        }
     }
+    let Some((result, changed)) = round else {
+        return Err(Problem::Failed("podcasts.toml changed while matching".into()));
+    };
     if result != book {
         write_book(&result)?;
     }
@@ -1108,6 +1165,31 @@ pub fn fingerprint(folder: &Path) -> Vec<Option<(std::time::SystemTime, u64)>> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Only a plain file is read, and no more of it than asked: a link to a
+    /// device that never ends, a pipe or one too large is not.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_plain_file_is_read() {
+        let dir = std::env::temp_dir().join(format!("kessler-read-plain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let invalid = |r: std::io::Result<Option<Vec<u8>>>| matches!(r, Err(e) if e.kind() == std::io::ErrorKind::InvalidData);
+        std::fs::write(dir.join("plain"), b"{}").unwrap();
+        assert_eq!(read_plain(&dir.join("plain"), 10).unwrap(), Some(b"{}".to_vec()));
+        assert_eq!(read_plain(&dir.join("missing"), 10).unwrap(), None);
+        assert!(invalid(read_plain(&dir.join("plain"), 1)));
+        std::os::unix::fs::symlink("/dev/zero", dir.join("endless")).unwrap();
+        assert!(invalid(read_plain(&dir.join("endless"), 10)));
+        std::os::unix::fs::symlink(dir.join("plain"), dir.join("linked")).unwrap();
+        assert!(invalid(read_plain(&dir.join("linked"), 10)));
+        let pipe = std::ffi::CString::new(dir.join("pipe").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        assert!(invalid(read_plain(&dir.join("pipe"), 10)));
+        std::os::unix::fs::symlink("/dev/zero", dir.join(FILE)).unwrap();
+        assert_eq!(read_file(&dir), Err(Problem::Unreadable));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A sync file iCloud Drive took off the Mac is waited for, not written
     /// over: only its stand-in is there, and it stays the only thing there.
@@ -1250,7 +1332,7 @@ mod tests {
                 SongEntry { artist: "nina simone".into(), title: "sinnerman".into(), changed: 8, station: "fip".into(), at: "2026-11-27 21:30".into(), ..Default::default() },
                 SongEntry { artist: String::new(), title: "the show".into(), changed: 2, gone: true, ..Default::default() },
             ],
-            phone: PhoneHas { changed: 10, has: BTreeMap::from([("0123abcd".into(), "4567-1764000000".into()), ("ffee".into(), "1-2".into())]) },
+            phone: PhoneHas { changed: 10, has: BTreeMap::from([("0123abcd".into(), "4567-1764000000".into()), ("ffee".into(), "1-2".into())]), ..Default::default() },
         };
         let text = write(&book, "mac", 9);
         assert_eq!(parse(&text, NOW), Ok(book));
@@ -1258,7 +1340,7 @@ mod tests {
 
     #[test]
     fn what_the_phone_holds_goes_by_its_latest_word_and_is_carried_through() {
-        let said = |changed: i64, key: &str| Book { phone: PhoneHas { changed, has: BTreeMap::from([(key.into(), "1-1".into())]) }, ..Default::default() };
+        let said = |changed: i64, key: &str| Book { phone: PhoneHas { changed, has: BTreeMap::from([(key.into(), "1-1".into())]), ..Default::default() }, ..Default::default() };
         assert_eq!(merge(&said(5, "old"), &said(9, "new"), 100).phone, said(9, "new").phone);
         assert_eq!(merge(&said(9, "mine"), &said(5, "theirs"), 100).phone, said(9, "mine").phone);
         let noted = note_local(&said(9, "kept"), &Local::default(), 100);
@@ -1267,6 +1349,10 @@ mod tests {
         assert_eq!(phone.changed, 1_795_922_285);
         assert_eq!(phone.has.get("k1").map(String::as_str), Some("100-2"));
         assert_eq!(phone.has.len(), 2);
+        assert!(!phone.artists);
+        let asks = parse(r#"{"format":1,"iphone":{"changed":5,"has":{},"artists":true}}"#, NOW).unwrap();
+        assert!(asks.phone.artists);
+        assert!(parse(&write(&asks, "mac", NOW), NOW).unwrap().phone.artists);
         assert_eq!(parse("{\"format\": 1}", NOW).unwrap().phone, PhoneHas::default());
     }
 

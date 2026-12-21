@@ -51,7 +51,7 @@ what only the real machine can show.
   `merken`, last.fm.
 - last.fm: a track scrobbled, one while offline sent later.
 - the window: zoomed by double click on the band, narrowed, full screen,
-  minimised and brought back from the menu bar.
+  minimized and brought back from the menu bar.
 - light and dark, the system following; a few schemes.
 - the log (`log ansehen`) after an hour of use: nothing red that was not
   expected.

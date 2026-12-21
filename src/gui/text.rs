@@ -305,6 +305,29 @@ pub fn line_within(
     ui.ctx().fonts_mut(|f| f.layout_job(job))
 }
 
+/// One line of several runs, each in its own colour, clipped to a column
+/// width — for facts that stand in the second tone with marks in the accent
+/// behind them.
+pub fn runs_within(ui: &egui::Ui, runs: &[(&str, Color32)], role: Role, max_width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    for (words, color) in runs {
+        job.append(
+            &styled(&lower(words), role),
+            0.0,
+            TextFormat {
+                font_id: role.font(),
+                color: *color,
+                extra_letter_spacing: role.tracking(),
+                ..Default::default()
+            },
+        );
+    }
+    job.wrap.max_width = max_width.max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.ctx().fonts_mut(|f| f.layout_job(job))
+}
+
 /// The same, but as it was written: capitals kept.
 ///
 /// For the one place in the window where the case of a letter is the point —
@@ -371,6 +394,13 @@ pub fn paragraph(
 /// station, a show — with a little more air between its lines than the face
 /// brings ([`PARAGRAPH_LEADING`] times the size): set as tight as a row, it
 /// read as a block.
+/// `text` on as many lines as `max_width` takes, at the face's own line
+/// height — a row's title shown whole, its lines as close as a paragraph's
+/// in the face itself.
+pub fn lines_within(ui: &egui::Ui, text: &str, role: Role, color: Color32, max_width: f32) -> Arc<Galley> {
+    wrapped(ui, text, role, color, max_width, None)
+}
+
 pub fn prose(ui: &egui::Ui, text: &str, role: Role, color: Color32, max_width: f32) -> Arc<Galley> {
     let leading = if role.font().size <= super::theme::SIZE_LABEL { SMALL_LEADING } else { PARAGRAPH_LEADING };
     wrapped(ui, text, role, color, max_width, Some(leading))

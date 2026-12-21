@@ -61,6 +61,8 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
     .fitting(width - m.marker_pad_x * 2.0, CELL_GAP);
     let on_heading: Vec<crate::gui::columns::TrackColumn> = app.columns.on_heading().collect();
     let device_mark = DeviceMark::of(&app.config.ui.device_mark).filter(|_| !app.showing_ipod());
+    let whole_titles = app.config.ui.whole_titles;
+    let stand_in_numbers = app.config.ui.stand_in_numbers;
     let on_device = if device_mark.is_some() { app.tracks_on_device() } else { std::sync::Arc::default() };
 
     let mut clicked: Option<usize> = None;
@@ -154,14 +156,14 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                     text::count(own as u64),
                 )
             };
-            let g = text::line(ui, &count, Role::Label, palette.mid);
+            let g = text::line(ui, &count, Role::Label, palette.heading());
             if !app.tracks.is_empty() && name_width + HEADING_GAP + g.size().x <= content.width() {
                 let at = egui::pos2(
                     content.right() - g.size().x,
                     text::on_line(&g, rect.top(), line),
                 );
                 head_field(ui, at, g.size().x);
-                ui.painter().galley(at, g, palette.mid);
+                ui.painter().galley(at, g, palette.heading());
             }
         }
 
@@ -214,6 +216,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
             below = scrolled(ui, "tracks", palette, |ui| {
             beside = ground_clicked(ui, "tracks");
             let mut next_group = 0;
+            let mut run_start = 0;
             let seen = ui.clip_rect().expand(m.row * 4.0);
             let off_screen = |ui: &Ui, height: f32| {
                 let top = ui.cursor().min.y;
@@ -221,10 +224,14 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
             };
             for (i, track) in app.tracks.iter().enumerate() {
                 let mut head_top: Option<f32> = None;
+                if groups.get(next_group).is_some_and(|&(start, _)| start == i) {
+                    run_start = i;
+                }
                 if subheads && groups.get(next_group).is_some_and(|&(start, _)| start == i) {
                     next_group += 1;
-                    if i > 0 {
-                        ui.add_space(ALBUM_HEAD_ABOVE);
+                    let air = if i > 0 { ALBUM_HEAD_ABOVE } else { 0.0 };
+                    if air > 0.0 {
+                        ui.add_space(air);
                     }
                     head_top = Some(ui.cursor().top());
                     let album = if track.album.trim().is_empty() { tr!("ohne album") } else { track.album.as_str() };
@@ -232,7 +239,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                         artist if !named_artist && !artist.is_empty() => format!("{album} · {artist}"),
                         _ => album.to_string(),
                     };
-                    say(ui, width, &said, Role::Label, palette.heading(), m);
+                    sub_head(ui, width, &said, Role::Label, palette.heading(), air, m);
                 }
                 if let Some(&(start, len)) = groups.get(next_group).filter(|_| grouped) {
                     if start == i {
@@ -325,8 +332,9 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                         }
                     }
                 }
-                if off_screen(ui, m.row) {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::hover());
+                let row_height = super::rows::track_row_height(ui, track.id, width, whole_titles, m);
+                if off_screen(ui, row_height) {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, row_height), Sense::hover());
                     keep_visible(ui, with_head(rect, head_top), m, follow && selected == i);
                     continue;
                 }
@@ -345,7 +353,8 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                 };
                 let on_device = device_mark.filter(|_| on_device.contains(&track.id));
                 let by = app.compiled.contains(&track.id).then(|| track.shown_artist());
-                let response = track_row(ui, width, track, state, on_device, by, &columns, m, palette);
+                let stand_in = (stand_in_numbers && track.track_number.is_none()).then_some(i - run_start + 1);
+                let response = track_row(ui, width, track, state, on_device, by, stand_in, &columns, whole_titles, m, palette);
                 keep_visible(ui, with_head(response.rect, head_top), m, follow && selected == i);
                 note_cursor_row(ui, "tracks", response.rect, selected == i);
                 if response.drag_started() {

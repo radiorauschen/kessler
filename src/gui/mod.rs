@@ -27,6 +27,8 @@ pub mod lastfmkeys;
 pub mod levelrun;
 pub mod library;
 pub mod listened;
+pub mod history;
+pub mod data;
 pub mod log;
 pub mod macwindow;
 pub mod lyrics;
@@ -879,6 +881,11 @@ pub type OnDevice = std::sync::Arc<std::collections::HashSet<i64>>;
 /// set at.
 pub type MarkKey = (usize, crate::lang::Lang, (String, u32, Option<u32>));
 
+/// What the icon was last drawn from — see `dress_the_icon`: its ground and
+/// letter colour, the typeface, the language, the Mac's icon style, and the
+/// version icon's ground, name and figures where that one is drawn.
+type IconDressed = (egui::Color32, egui::Color32, Option<String>, crate::lang::Lang, crate::media::IconStyle, Option<(egui::Color32, egui::Color32, egui::Color32)>);
+
 pub struct GuiApp {
     pub db: Database,
     pub config: Config,
@@ -1364,6 +1371,9 @@ pub struct GuiApp {
     /// stations, and on which of its rows — what was heard, then the songs
     /// kept.
     pub radio_heard_keys: Option<usize>,
+    /// On the radio, whether the songs kept stand in a column of their own
+    /// beside the programme.
+    pub radio_songs_open: bool,
     /// A rescan running on another thread. Scanning a real library takes long
     /// enough that doing it on the UI thread would freeze the window.
     scan: Option<mpsc::Receiver<ScanOutcome>>,
@@ -1406,9 +1416,33 @@ pub struct GuiApp {
     pub eq_open: bool,
     /// How long kessler has played, by source — under „über".
     pub listened: listened::Listened,
+    /// What was heard, and when — under menü → daten.
+    pub history: history::History,
+    /// What kessler keeps on the disk, as last weighed — under menü → daten.
+    pub weighed: Option<data::Weighed>,
+    /// The weighing under way, on a thread of its own.
+    pub weighing: Option<std::sync::mpsc::Receiver<data::Weighed>>,
+    /// When the last weighing was asked for.
+    pub weighed_at: Option<std::time::Instant>,
+    /// The sheet over the window, as the key sheet is, opened from „daten":
+    /// the hörverlauf, the songs kept, everyone known about.
+    pub data_sheet: Option<data::DataSheet>,
+    /// What has been typed into its search field.
+    pub data_query: String,
+    /// How far the arrows have asked it to scroll since the last frame.
+    pub data_sheet_scroll: f32,
+    /// What the sheet shows, found again only when the list, the question
+    /// or the state of the list changes.
+    pub data_shown: Option<data::Shown>,
+    /// The sheet the menu hands over to as it goes, as it does to the key
+    /// sheet — see `menu_leaving`.
+    pub data_sheet_next: Option<data::DataSheet>,
+    /// Counted up whenever a new weighing comes in, for the sheet's lists
+    /// that are read with it.
+    pub weighed_rev: u64,
     /// What the icon was last dressed in — ground, accent and typeface —
     /// so it is drawn again only when one of them changes.
-    icon_dressed: Option<(egui::Color32, egui::Color32, Option<String>, crate::lang::Lang, crate::media::IconStyle)>,
+    icon_dressed: Option<IconDressed>,
     /// The Mac's icon style, and when it was last asked: asked every few
     /// seconds, as the system says nothing when it changes.
     icon_style: (crate::media::IconStyle, Option<std::time::Instant>),
@@ -1458,6 +1492,7 @@ impl GuiApp {
     /// What is done on the way out, whichever way the window is drawn.
     fn leave(&mut self) {
         self.listened.save();
+        self.history.save_now();
         crate::podcast::Kept::flush();
     }
 
@@ -1479,8 +1514,8 @@ impl GuiApp {
         if config.ui.typeface.is_empty() && families.iter().any(|f| f.key == theme::PREFERRED) {
             config.ui.typeface = theme::PREFERRED.to_string();
         }
-        let chosen = theme::the_typeface(&families, &config.ui.typeface);
         theme::set_face(&config.ui);
+        let chosen = theme::the_typeface(&families, &config.ui.typeface);
         theme::set_light_ground(!palette.is_dark());
         let (font_source, font_fallback) = theme::install_fonts(
             ctx,
@@ -1691,6 +1726,7 @@ impl GuiApp {
             filter_marked: false,
             filter_caret: None,
             radio_heard_keys: None,
+            radio_songs_open: false,
             window_was: None,
             window_still_since: None,
             missing: std::collections::HashSet::new(),
@@ -1721,6 +1757,16 @@ impl GuiApp {
             lyrics_open: false,
             eq_open: false,
             listened,
+            history: history::History::default(),
+            weighed: None,
+            weighing: None,
+            weighed_at: None,
+            data_sheet: None,
+            data_query: String::new(),
+            data_sheet_scroll: 0.0,
+            data_shown: None,
+            data_sheet_next: None,
+            weighed_rev: 0,
             icon_dressed: None,
             icon_style: (crate::media::IconStyle::Regular, None),
             icon_coming: None,
@@ -2562,7 +2608,10 @@ impl eframe::App for GuiApp {
                 self.player.library_track().map(|_| listened::Source::Music)
             }
         });
-        self.listened.tick(sounding.flatten());
+        let sounding = sounding.flatten();
+        self.listened.tick(sounding);
+        let heard = sounding.and_then(|_| self.heard_now());
+        self.history.tick(self.config.ui.history, heard);
 
         self.tend_the_radio(ctx);
         self.tend_podcasts(ctx);

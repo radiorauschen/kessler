@@ -35,6 +35,7 @@ mod player;
 mod podcast;
 mod radio;
 mod sync;
+mod sync_artists;
 
 use std::path::PathBuf;
 use std::sync::mpsc;

@@ -6,6 +6,28 @@ the topmost version is the one being built.
 a line starting with `## ` is a version; one starting with `- ` is a change.
 everything else is skipped.
 
+## 1.5.548
+
+<p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.548.png" width="280" alt="a drawing by felix h-w: three animals in a row on a big block, the last one reared up with a paw against a tall pillar beside it, a small sun above them"></p>
+
+<p align="center">new new new</p>
+
+- **data**: a new tab in the settings shows what kessler keeps on this computer, counted and weighed. "kept songs" and what it knows about artists open as sheets you can search by just typing
+- **listening history**: what you heard, day by day, searchable. only on this computer, not in the sync, never reported anywhere — and off until you switch on "record"
+- **radio**: the show on now has its picture, the time left, its text and its links right in the schedule, and kept songs have a column of their own. station pictures are sharper
+- **podcasts**: an episode's page says its number, day, length and what is left, and whether it is kept, downloaded or queued. the time line shows how much has loaded. skipping by 45 seconds is gone; if you had it, it is 30 now
+- **track list**: "long titles" can run over several lines, and tracks without a number can show a stand-in one — only on screen, never written to the file
+- **small heads**: letters, days and albums stay at the top while you scroll, until the next one pushes them away. "scroll along" brings back the old way
+- **muto**: a new cut of the typeface, with its own signs for the player's keys. choose its weights, one or two of them, or "automatic", which follows light and dark. your choice carries over
+- **keys**: new "triangles" (◀◀ ▶▶), and an order "like ios": repeat, back, play, next, shuffle. all signs in the header are one size
+- **settings**: sorted anew, with clear sections, and "reset" at the very end of general
+- **sync**: a paused episode moves to where you left it on the iphone instead of overwriting it, and changes made while a sync runs are no longer lost. on request, the iphone gets texts and pictures about your artists too
+- **sync, safer**: kessler no longer follows links left in the sync folder
+- **english**: american spelling throughout
+- **screen saver**: "release note drawings" has this new drawing too
+
+thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helped test. ♥
+
 ## 1.5.503
 
 <p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.503.png" width="280" alt="a drawing by felix h-w: two tall blocks, each split down its length, a rod running from one to the other — in the left one a crank in the slit, from the right one its end sticking out at the back"></p>

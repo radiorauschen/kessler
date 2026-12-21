@@ -175,6 +175,14 @@ pub struct PodcastPanel {
     /// The episode playing: its id, and its file.
     pub playing: Option<(String, std::path::PathBuf)>,
     pub kept_at: Option<Instant>,
+    /// Where the episode playing stood when its place was last written:
+    /// paused, it is not written again, so a place the abgleich brought
+    /// meanwhile is not undone by the old one standing still here.
+    pub kept_place: Option<f64>,
+    /// Since when the episode playing sounds without a pause: just played
+    /// on, it may still stand where it was left before another device went
+    /// further, and the abgleich moves it.
+    pub sounding_since: Option<Instant>,
     /// When the feeds were last read again to look for new episodes.
     pub checked_at: Option<Instant>,
     /// How many new episodes each podcast has, by its feed — counted again
@@ -1865,6 +1873,8 @@ impl GuiApp {
         self.podcasts.playing_from = Some((episode.clone(), show.clone()));
         self.podcasts.last_place = (0.0, 0.0);
         self.podcasts.kept_at = Some(Instant::now());
+        self.podcasts.kept_place = None;
+        self.podcasts.sounding_since = None;
         crate::podcast::fetch_episode_art(&episode.artwork);
         let mut kept = Kept::read();
         let was = (kept.queue.clone(), kept.spent.clone());
@@ -2214,6 +2224,12 @@ impl GuiApp {
                     self.play_next_queued();
                 }
             } else {
+                let sounding = self.player.state() == crate::player::PlaybackState::Playing;
+                if !sounding {
+                    self.podcasts.sounding_since = None;
+                } else if self.podcasts.sounding_since.is_none() {
+                    self.podcasts.sounding_since = Some(Instant::now());
+                }
                 self.podcasts.last_place = (self.player.position().as_secs_f64(), self.player.duration().as_secs_f64());
                 if due {
                     self.keep_episode_place();
@@ -2244,6 +2260,11 @@ impl GuiApp {
         }
         let at = self.player.position().as_secs_f64();
         let length = self.player.duration().as_secs_f64();
+        if self.podcasts.kept_place.is_some_and(|kept| (kept - at).abs() < 1.0) {
+            self.podcasts.kept_at = Some(Instant::now());
+            return;
+        }
+        self.podcasts.kept_place = Some(at);
         let mut kept = Kept::read();
         let first = kept.left(&id).is_none();
         kept.leave(&id, at, length);

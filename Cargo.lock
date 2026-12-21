@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "kessler"
-version = "1.5.503"
+version = "1.5.548"
 dependencies = [
  "block2 0.6.2",
  "chrono",

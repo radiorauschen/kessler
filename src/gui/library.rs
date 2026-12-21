@@ -60,7 +60,7 @@ pub(super) use rows::{DeviceMark, DEVICE_MARKS};
 pub(in crate::gui) use rows::cursor_row;
 pub(super) use rows::{damp_scrolling, lead_arrow, note_below, paint_extent, paint_fade, without_a_bar, ARROW_SECS};
 pub(super) use masthead::PlayingAt;
-pub(super) use controls::{control_plate, note_key_signs, paint_control_hover, PLAY_WORDS};
+pub(super) use controls::{control_plate, note_key_look, note_key_order, paint_control_hover, play_words};
 pub(super) use switch::paint_underline;
 pub(super) use field_art::{field_rate, field_tick, grey_for as field_grey, on_the_second, FieldArt, FieldPicture, Reading, FIELD_RATES};
 pub(super) use picture::{live_mark, picture_step, scope_step, to_tick, EXPOSED_RATE, SECOND_RATE};
@@ -1237,6 +1237,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     }
     let bars = bars_palette(&palette, &app.resolved.palette(), &app.config.ui.bars);
     rows::set_fades_below(bars.is_none());
+    rows::set_heads_stay(app.config.ui.heads_stay);
     let head = bars.unwrap_or(palette);
     let head_plate = bars.map(|_| ui.painter().add(egui::Shape::Noop));
     if on_a_mac {
@@ -1607,6 +1608,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     app.drawn_part("ziehen und kontextmenü");
     menu::render(app, ui, window, m);
     menu::keys_sheet(app, ui, window, m);
+    menu::data_sheet(app, ui, window, m);
     app.drawn_part("menü");
     super::saver::draw(app, ui.ctx(), &palette);
     let dip = app.zoom_dip(ui.ctx());
@@ -2129,8 +2131,8 @@ mod tests {
     /// where the five did, the same gap apart.
     #[test]
     fn the_header_keeps_three_keys_without_the_modes() {
-        let all = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, true);
-        let three = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, false);
+        let all = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, true, false);
+        let three = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, false, false);
         assert_eq!(all.len(), 5);
         assert_eq!(three.len(), 3);
         assert_eq!(three[2].right(), 1000.0);
@@ -2156,6 +2158,30 @@ mod tests {
         assert_eq!(1000.0 - cells[0].left(), RING_CELL * 4.0 + 50.0 + apart.iter().sum::<f32>());
     }
 
+    /// In the iPhone's order the five stand repeat, back, play, on, shuffle,
+    /// ending at the corner in one even row — no group set apart — and each
+    /// cell is still found under its own key.
+    #[test]
+    fn the_ios_order_puts_the_modes_either_side() {
+        let widths = KeyWidths { play: RING_CELL, skip: 30.0, apart: SIGNS_APART };
+        let cells = header_cells(1000.0, 800.0, widths, true, true);
+        let (back, play, on, repeat, shuffle) = (cells[0], cells[1], cells[2], cells[3], cells[4]);
+        assert_eq!(shuffle.right(), 1000.0);
+        assert!(repeat.right() < back.left() && back.right() < play.left());
+        assert!(play.right() < on.left() && on.right() < shuffle.left());
+        let gap = RING_STEP - RING_CELL;
+        assert_eq!(back.left() - repeat.right(), gap);
+        assert_eq!(play.left() - back.right(), gap + SIGNS_APART);
+        assert_eq!(on.left() - play.right(), gap + SIGNS_APART);
+        assert_eq!(shuffle.left() - on.right(), gap);
+        assert_eq!(back.width(), 30.0);
+        assert_eq!(repeat.width(), RING_CELL);
+        assert_eq!(
+            header_cells(1000.0, 800.0, widths, false, true),
+            header_cells(1000.0, 800.0, widths, false, false)
+        );
+    }
+
     /// Under signs back and on are wider, and play stands further from them
     /// than repeat stands from shuffle.
     #[test]
@@ -2174,9 +2200,9 @@ mod tests {
     #[test]
     fn the_play_key_says_what_pressing_it_does() {
         use crate::player::PlaybackState;
-        assert_eq!(play_word(PlaybackState::Playing), ("pause", false));
-        assert_eq!(play_word(PlaybackState::Paused), ("play", false));
-        assert_eq!(play_word(PlaybackState::Stopped), ("play", false));
+        assert_eq!(play_word(PlaybackState::Playing), (tr!("pause"), false));
+        assert_eq!(play_word(PlaybackState::Paused), (tr!("start"), false));
+        assert_eq!(play_word(PlaybackState::Stopped), (tr!("start"), false));
     }
 
     #[test]

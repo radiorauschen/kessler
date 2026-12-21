@@ -33,7 +33,7 @@ a pull request should pass all three: no failing tests, no clippy warnings.
 - **hold ⌥ (option; alt on linux).** some rows stay out of sight until
   the key is held, because few people need them:
   - in the menu: about → `measure`, `system fonts`, radio →
-    `example stations`, and the group with `my own` colour scheme
+    `example stations`, and the group with `my own` color scheme
   - in the ipod column: `save report` (everything kessler sees on the device,
     as a text file to attach to an issue) and `tidy up` (files on the ipod
     its database does not list)
@@ -65,8 +65,8 @@ a pull request should pass all three: no failing tests, no clippy warnings.
 
 | folder | what lives there |
 |---|---|
-| `src/gui/` | the window: `mod.rs` (the app and the frame loop), `app/` (actions, one file per topic), `library/` (drawing the columns), `menu.rs`, `theme.rs` (colour schemes, measures), `text.rs` |
-| `src/player/` | playback: reading ahead, gapless, the equaliser, radio streams |
+| `src/gui/` | the window: `mod.rs` (the app and the frame loop), `app/` (actions, one file per topic), `library/` (drawing the columns), `menu.rs`, `theme.rs` (color schemes, measures), `text.rs` |
+| `src/player/` | playback: reading ahead, gapless, the equalizer, radio streams |
 | `src/library/` | importing music, tags, cover art |
 | `src/db/` | the sqlite library |
 | `src/ipod/` | the ipod database, syncing, play counts |
@@ -96,7 +96,7 @@ they are. read those first.
 - **options** go into the menu and into `[ui]` of the config, with
   `#[serde(default)]` so older configs still load.
 - **comments** are english prose and explain *why*, not what.
-- **typefaces.** only add a typeface whose licence lets it travel with
+- **typefaces.** only add a typeface whose license lets it travel with
   kessler.
 
 for anything bigger — a new view, a new dependency, a change to how
@@ -118,9 +118,9 @@ is not merged here; instead:
 
 so a closed pull request here does not mean it was turned down.
 
-## licence
+## license
 
 kessler is under the [gnu general public license](LICENSE), version 3 or
 later. by sending a contribution you agree that it is under the same terms.
-the drawings have their own licence ([LICENSE-drawing.md](LICENSE-drawing.md))
+the drawings have their own license ([LICENSE-drawing.md](LICENSE-drawing.md))
 and are not open for changes.

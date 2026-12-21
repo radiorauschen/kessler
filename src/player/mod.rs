@@ -250,6 +250,13 @@ impl Player {
         self.reach = seconds;
     }
 
+    /// How far has come in of the episode playing while its file is still
+    /// being fetched, in seconds, for the timeline to show; `None` for one
+    /// that is all there, and for stations and music.
+    pub fn reach(&self) -> Option<f64> {
+        self.aside.as_ref().and(self.reach)
+    }
+
     /// The file set aside that ended on its own, heard to its end — once.
     pub fn take_aside_ended(&mut self) -> Option<PathBuf> {
         self.aside_ended.take()

@@ -680,20 +680,91 @@ pub fn family_bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// The labels' face: the regular, or in Muto its medium — a family of its own
-/// either way, so the roles need not know which.
+/// The labels' face: the regular's own list — a family of its own, so the
+/// roles need not know which face that is.
 pub fn family_label() -> FontFamily {
     FontFamily::Name("label".into())
 }
 
-/// The small figures' face: the mono cut, or in Muto Muto Mono's medium — see
-/// [`family_label`].
+/// The small figures' face: the figures' own list — see [`family_label`].
 pub fn family_figures_label() -> FontFamily {
     FontFamily::Name("figures-label".into())
 }
 
-/// Whether the small sizes are set in Muto's medium — see [`family_label`].
-static LABEL_MEDIUM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Which of Muto's pairs of cuts sets the window — `[ui] muto_cuts`, as on the
+/// iPhone: [`CUTS_REGULAR`], [`CUTS_SCREEN`] or [`CUTS_BY_GROUND`].
+static MUTO_CUTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(CUTS_REGULAR);
+
+/// Regular for the words, Bold for what stands out.
+const CUTS_REGULAR: u8 = 0;
+/// Screen, drawn for screens, for the words, Medium for what stands out.
+const CUTS_SCREEN: u8 = 1;
+/// Screen and Medium on a dark ground, Regular and Bold on a light one: light
+/// type on a dark ground reads heavier, so it takes the lighter cuts.
+const CUTS_BY_GROUND: u8 = 2;
+
+/// The pair a `muto_cuts` word names; an unknown one is the automatic choice.
+fn cuts_named(name: &str) -> u8 {
+    match name {
+        "regular" => CUTS_REGULAR,
+        "screen" => CUTS_SCREEN,
+        _ => CUTS_BY_GROUND,
+    }
+}
+
+/// Whether Muto is set in its Screen cut with Medium now, by the pair chosen
+/// and, for the automatic one, how light the ground is.
+fn muto_screen() -> bool {
+    match MUTO_CUTS.load(std::sync::atomic::Ordering::Relaxed) {
+        CUTS_REGULAR => false,
+        CUTS_SCREEN => true,
+        _ => !ON_LIGHT.read().is_ok_and(|held| *held),
+    }
+}
+
+/// Whether one cut sets everything under Muto, what stands out too — `[ui]
+/// one_cut`, as on the iPhone. What stands out then does so by its tone.
+static ONE_CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Another cut of the same family beside `path`, by its file name: the
+/// regular's (or Screen's) name with `cut` in that word's place. `None`
+/// where there is no such file.
+pub fn cut_beside(path: &std::path::Path, cut: &str) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let other = ["Regular", "Screen"].iter().find(|word| name.contains(*word)).map(|word| name.replace(word, cut))?;
+    let beside = path.with_file_name(other);
+    (beside != path && beside.is_file()).then_some(beside)
+}
+
+/// The Muto files the keys' signs are read from, best first: the cut the
+/// labels beside them are set in — the Regular or Screen the window takes —
+/// and Regular as the last resort. Every cut draws the signs, so they stand as
+/// heavy as the words on the keys.
+pub fn sign_cuts() -> Vec<&'static str> {
+    let mut cuts = Vec::new();
+    if muto_screen() {
+        cuts.push("MutoScreen.otf");
+    }
+    cuts.push("MutoRegular.otf");
+    cuts
+}
+
+/// Whether Muto came along with its Screen cut, so that the menu can offer
+/// the second pair.
+pub fn muto_has_screen(families: &[Family]) -> bool {
+    families
+        .iter()
+        .find(|f| f.key == PREFERRED)
+        .and_then(|f| f.faces(false))
+        .and_then(|faces| cut_beside(&faces.regular, "Screen"))
+        .is_some()
+}
+
+/// Whether the small sizes and the figures are set as the iPhone sets Muto:
+/// the labels in the words' own cut, the emphasised one too, and the figures
+/// in that cut's tabular figures rather than in Muto Mono — see
+/// [`tabular_swaps`].
+static AS_ON_THE_PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The mono cut of whatever family is in use — for figures, and only figures.
 ///
@@ -752,7 +823,7 @@ impl Role {
             Self::FiguresLabel => FontId::new(SIZE_LABEL, family_figures_label()),
             Self::Label => FontId::new(SIZE_LABEL, family_label()),
             Self::Note => FontId::new(SIZE_LABEL, family_label()),
-            Self::LabelBold if LABEL_MEDIUM.load(std::sync::atomic::Ordering::Relaxed) => FontId::new(SIZE_LABEL, family_label()),
+            Self::LabelBold if AS_ON_THE_PHONE.load(std::sync::atomic::Ordering::Relaxed) => FontId::new(SIZE_LABEL, family_label()),
             Self::LabelBold => FontId::new(SIZE_LABEL, family_bold()),
         }
     }
@@ -3057,7 +3128,7 @@ fn read_face_name(stem: &str) -> (String, bool, Weight) {
 
     let mut family = squashed.clone();
     for word in [
-        "mono", "bold", "regular", "medium", "light", "book", "roman", "italic",
+        "mono", "bold", "regular", "medium", "light", "screen", "book", "roman", "italic",
         "oblique", "gt",
     ] {
         family = family.replace(word, "");
@@ -3088,7 +3159,7 @@ fn regular_rank(stem: &str) -> u8 {
     }
     if lower.contains("regular") {
         0
-    } else if !["light", "medium", "book", "roman"]
+    } else if !["light", "screen", "medium", "book", "roman"]
         .iter()
         .any(|word| lower.contains(word))
     {
@@ -3486,20 +3557,39 @@ pub const PREFERRED: &str = "muto";
 /// `wanted` is the key the config names; empty, or naming a family that is
 /// not in the folder, means [`TYPEFACE`].
 pub fn the_typeface(families: &[Family], wanted: &str) -> Option<Chosen> {
+    typeface_in(families, wanted, muto_screen(), ONE_CUT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// [`the_typeface`], with Muto's pair of cuts and whether one cut sets all
+/// given rather than read, so that a test can ask for either without touching
+/// what the window is set in.
+fn typeface_in(families: &[Family], wanted: &str, muto_screen: bool, one_cut: bool) -> Option<Chosen> {
     let family = families
         .iter()
         .find(|f| !wanted.is_empty() && f.key == wanted)
         .or_else(|| families.iter().find(|f| f.key == TYPEFACE))
         .or_else(|| families.first())?;
     let faces = family.faces(false)?;
+    let screen = if family.key == PREFERRED && muto_screen { cut_beside(&faces.regular, "Screen") } else { None };
+    let (regular, bold) = match screen {
+        Some(screen) => {
+            let medium = cut_beside(&faces.regular, "Medium").or_else(|| faces.bold.clone());
+            (screen, medium)
+        }
+        None => (faces.regular.clone(), faces.bold.clone()),
+    };
+    let bold = if family.key == PREFERRED && one_cut { Some(regular.clone()) } else { bold };
+    let figures = if family.key == PREFERRED {
+        Some(regular.display().to_string())
+    } else {
+        family.faces(true).map(|faces| faces.regular.display().to_string())
+    };
     Some(Chosen {
         name: family.name.clone(),
         key: family.key.clone(),
-        regular: faces.regular.display().to_string(),
-        bold: faces.bold.as_ref().map(|b| b.display().to_string()),
-        figures: family
-            .faces(true)
-            .map(|faces| faces.regular.display().to_string()),
+        regular: regular.display().to_string(),
+        bold: bold.as_ref().map(|b| b.display().to_string()),
+        figures,
     })
 }
 
@@ -3904,11 +3994,13 @@ pub fn set_face(ui: &crate::config::UiConfig) {
     set_alternates(Alternates { sets: ui.sets_of(face_key(&ui.typeface)) });
     set_fallback_regular(fallback_regular(face_key(&ui.typeface)));
     LABEL_TRACKING_SHARE.store(label_tracking_share(face_key(&ui.typeface)).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    LABEL_MEDIUM.store(matches!(face_key(&ui.typeface), "muto" | "mutomono"), std::sync::atomic::Ordering::Relaxed);
+    AS_ON_THE_PHONE.store(matches!(face_key(&ui.typeface), "muto" | "mutomono"), std::sync::atomic::Ordering::Relaxed);
     HEAD_LINE_SHARE.store(head_line_share(face_key(&ui.typeface)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let hinted = Hinting::from_name(&ui.font_hinting);
     HINTING.store(Hinting::ALL.iter().position(|h| *h == hinted).unwrap_or(0) as u8, std::sync::atomic::Ordering::Relaxed);
     SQUARE_ENDS.store(square_ends_for(face_key(&ui.typeface)), std::sync::atomic::Ordering::Relaxed);
+    MUTO_CUTS.store(cuts_named(&ui.muto_cuts), std::sync::atomic::Ordering::Relaxed);
+    ONE_CUT.store(ui.one_cut, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut held) = LABEL_SETS.write() {
         *held = label_sets_for(face_key(&ui.typeface));
     }
@@ -4105,7 +4197,7 @@ const LABEL_FORMS_AT: u32 = 0xF700;
 /// [`label_sets_for`]).
 pub fn styled(text: &str, role: Role) -> std::borrow::Cow<'_, str> {
     let text = std::borrow::Cow::Borrowed(text);
-    if !matches!(role, Role::Label | Role::LabelBold) {
+    if !matches!(role, Role::Label | Role::LabelBold | Role::FiguresLabel) {
         return text;
     }
     let Ok(forms) = LABEL_FORMS.read() else { return text };
@@ -4123,7 +4215,6 @@ pub fn styled(text: &str, role: Role) -> std::borrow::Cow<'_, str> {
 /// typed directly: one that only redraws another alternate (Muto's slashed
 /// zero) has nothing to show on its own.
 pub fn style_sets(data: &[u8]) -> Vec<StyleSet> {
-    use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
     use skrifa::raw::TableProvider as _;
     use skrifa::MetadataProvider as _;
     let mut sets: Vec<StyleSet> = Vec::new();
@@ -4161,38 +4252,7 @@ pub fn style_sets(data: &[u8]) -> Vec<StyleSet> {
         let Ok(feature) = record.feature(features.offset_data()) else {
             continue;
         };
-        let mut pairs: Vec<(u32, u32)> = Vec::new();
-        for index in feature.lookup_list_indices() {
-            let Ok(lookup) = lookups.lookups().get(index.get() as usize) else {
-                continue;
-            };
-            let Ok(SubstitutionSubtables::Single(subtables)) = lookup.subtables() else {
-                continue;
-            };
-            for subtable in subtables.iter().flatten() {
-                match subtable {
-                    SingleSubst::Format1(table) => {
-                        if let Ok(coverage) = table.coverage() {
-                            let delta = table.delta_glyph_id() as i32;
-                            pairs.extend(coverage.iter().map(|from| {
-                                let from = from.to_u32();
-                                (from, (from as i32 + delta).rem_euclid(65536) as u32)
-                            }));
-                        }
-                    }
-                    SingleSubst::Format2(table) => {
-                        if let Ok(coverage) = table.coverage() {
-                            pairs.extend(
-                                coverage
-                                    .iter()
-                                    .zip(table.substitute_glyph_ids())
-                                    .map(|(from, to)| (from.to_u32(), to.get().to_u32())),
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        let pairs = single_pairs(&feature, &lookups);
         found.push((tag, pairs));
     }
     let via: std::collections::HashMap<u32, u32> = found
@@ -4265,6 +4325,78 @@ pub fn style_sets(data: &[u8]) -> Vec<StyleSet> {
     sets
 }
 
+/// What one feature swaps, glyph for glyph, where its lookups are single
+/// substitutions.
+fn single_pairs(
+    feature: &skrifa::raw::tables::layout::Feature,
+    lookups: &skrifa::raw::tables::gsub::SubstitutionLookupList,
+) -> Vec<(u32, u32)> {
+    use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    for index in feature.lookup_list_indices() {
+        let Ok(lookup) = lookups.lookups().get(index.get() as usize) else {
+            continue;
+        };
+        let Ok(SubstitutionSubtables::Single(subtables)) = lookup.subtables() else {
+            continue;
+        };
+        for subtable in subtables.iter().flatten() {
+            match subtable {
+                SingleSubst::Format1(table) => {
+                    if let Ok(coverage) = table.coverage() {
+                        let delta = table.delta_glyph_id() as i32;
+                        pairs.extend(coverage.iter().map(|from| {
+                            let from = from.to_u32();
+                            (from, (from as i32 + delta).rem_euclid(65536) as u32)
+                        }));
+                    }
+                }
+                SingleSubst::Format2(table) => {
+                    if let Ok(coverage) = table.coverage() {
+                        pairs.extend(
+                            coverage
+                                .iter()
+                                .zip(table.substitute_glyph_ids())
+                                .map(|(from, to)| (from.to_u32(), to.get().to_u32())),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    pairs
+}
+
+/// A face's tabular figures, glyph for glyph: what its `tnum` feature swaps,
+/// so that a time or a column of track numbers keeps one width per figure in
+/// the face itself, as the iPhone sets them. Empty for a face without one.
+fn tabular_swaps(data: &[u8]) -> Swaps {
+    use skrifa::raw::TableProvider as _;
+    let Ok(font) = skrifa::raw::FontRef::new(data) else {
+        return Vec::new();
+    };
+    let Ok(gsub) = font.gsub() else {
+        return Vec::new();
+    };
+    let (Ok(features), Ok(lookups)) = (gsub.feature_list(), gsub.lookup_list()) else {
+        return Vec::new();
+    };
+    let Some(record) = features.feature_records().iter().find(|r| &r.feature_tag().to_be_bytes() == b"tnum") else {
+        return Vec::new();
+    };
+    let Ok(feature) = record.feature(features.offset_data()) else {
+        return Vec::new();
+    };
+    single_pairs(&feature, &lookups)
+}
+
+/// A face's bytes with its figures' open zero drawn in, where it has one —
+/// see [`FIGURE_SETS`]; for the icon that says the version.
+pub fn with_open_zero(data: &[u8]) -> Vec<u8> {
+    let wanted = Alternates { sets: FIGURE_SETS.iter().map(|s| s.to_string()).collect() };
+    with_alternates(data, &wanted, &[]).map_or_else(|| data.to_vec(), |(altered, _)| altered)
+}
+
 /// The face with its character map pointing at the alternates asked for, or
 /// `None` where there is nothing to change. Egui shapes text with the face's
 /// default features but no way to ask for a stylistic set, so the only way to
@@ -4277,11 +4409,17 @@ pub fn style_sets(data: &[u8]) -> Vec<StyleSet> {
 /// from and written to the statics, so the face can be built without touching
 /// what the window is drawn with.
 fn with_alternates(data: &[u8], wanted: &Alternates, label_sets: &[String]) -> Option<(Vec<u8>, LabelForms)> {
+    with_alternates_and(data, wanted, label_sets, &[])
+}
+
+/// [`with_alternates`], with `first` swapped in before the sets asked for —
+/// the tabular figures, which then win over a set redrawing the same figure.
+fn with_alternates_and(data: &[u8], wanted: &Alternates, label_sets: &[String], first: &[(u32, u32)]) -> Option<(Vec<u8>, LabelForms)> {
     use skrifa::MetadataProvider as _;
-    let swap: std::collections::HashMap<u32, u32> = style_sets(data)
-        .into_iter()
-        .filter(|set| wanted.sets.contains(&set.id))
-        .flat_map(|set| set.swaps)
+    let swap: std::collections::HashMap<u32, u32> = first
+        .iter()
+        .copied()
+        .chain(style_sets(data).into_iter().filter(|set| wanted.sets.contains(&set.id)).flat_map(|set| set.swaps))
         .fold(Default::default(), |mut swap, (from, to)| {
             swap.entry(from).or_insert(to);
             swap
@@ -4428,6 +4566,12 @@ pub fn install_fonts(
             (r_path, altered(r_data), b)
         });
     super::glyphs::use_face(ctx, chosen.as_ref().map(|(_, data, _)| data.clone()), scale);
+    let muto = font_folder(None).and_then(|dir| {
+        let dir = dir.join("Muto");
+        sign_cuts().iter().find_map(|cut| std::fs::read(dir.join(cut)).ok())
+    });
+    super::glyphs::use_sign_face(ctx, muto, face_scale(PREFERRED));
+    let one_cut = bold.is_some() && bold == regular;
     super::glyphs::use_icon_face(
         ctx,
         chosen.as_ref().map(|(_, r_data, bold)| {
@@ -4439,8 +4583,14 @@ pub fn install_fonts(
                     Some((tag, value.clamp(least, most)))
                 })
                 .collect();
-            match bold {
-                Some((_, b_data)) if at.is_empty() => (b_data.clone(), at),
+            let true_bold = regular
+                .filter(|r| r.contains("Screen") || one_cut)
+                .and_then(|r| cut_beside(std::path::Path::new(r), "Bold"))
+                .and_then(|b| std::fs::read(b).ok())
+                .map(&altered);
+            match (true_bold, bold) {
+                (Some(b_data), _) if at.is_empty() => (b_data, at),
+                (None, Some((_, b_data))) if at.is_empty() => (b_data.clone(), at),
                 _ => (r_data.clone(), at),
             }
         }),
@@ -4529,10 +4679,21 @@ pub fn install_fonts(
         }
     };
 
-    let mono = figures
-        .filter(|path| Some(*path) != regular)
-        .and_then(|path| std::fs::read(path).ok())
-        .map(figured);
+    let tabular = AS_ON_THE_PHONE.load(std::sync::atomic::Ordering::Relaxed) && figures.is_some() && figures == regular;
+    let mono = if tabular {
+        regular.and_then(|path| std::fs::read(path).ok()).map(|data| {
+            let swaps = tabular_swaps(&data);
+            match with_alternates_and(&data, &wanted, &label_sets, &swaps) {
+                Some((altered, _)) => altered,
+                None => data,
+            }
+        })
+    } else {
+        figures
+            .filter(|path| Some(*path) != regular)
+            .and_then(|path| std::fs::read(path).ok())
+            .map(figured)
+    };
     let regular_first = firsts.first().and_then(|(_, m)| *m);
     let figure_faces = match mono {
         Some(data) => {
@@ -4553,49 +4714,13 @@ pub fn install_fonts(
         .families
         .insert(FontFamily::Name("figures".into()), figure_faces);
 
-    let medium = regular
-        .filter(|_| LABEL_MEDIUM.load(std::sync::atomic::Ordering::Relaxed))
-        .map(std::path::Path::new)
-        .and_then(|path| {
-            let name = path.file_name()?.to_str()?.replace("Regular", "Medium");
-            Some(path.with_file_name(name))
-        })
-        .and_then(|path| std::fs::read(path).ok())
-        .map(altered);
-    let label_faces = match medium {
-        Some(data) => {
-            firsts.push((family_label(), em_metrics(&data, scale)));
-            fonts.font_data.insert("label".into(), face(data));
-            vec!["label".to_string()]
-        }
-        None => {
-            firsts.push((family_label(), regular_first));
-            fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default()
-        }
-    };
+    firsts.push((family_label(), regular_first));
+    let label_faces = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     fonts.families.insert(family_label(), label_faces);
 
-    let figures_medium = figures
-        .filter(|_| LABEL_MEDIUM.load(std::sync::atomic::Ordering::Relaxed))
-        .map(std::path::Path::new)
-        .and_then(|path| {
-            let name = path.file_name()?.to_str()?.replace("Regular", "Medium");
-            Some(path.with_file_name(name))
-        })
-        .and_then(|path| std::fs::read(path).ok())
-        .map(figured);
-    let figure_label_faces = match figures_medium {
-        Some(data) => {
-            firsts.push((family_figures_label(), em_metrics(&data, scale)));
-            fonts.font_data.insert("figures-label".into(), face(data));
-            vec!["figures-label".to_string()]
-        }
-        None => {
-            let first = firsts.iter().find(|(f, _)| *f == family_figures()).and_then(|(_, m)| *m);
-            firsts.push((family_figures_label(), first));
-            fonts.families.get(&family_figures()).cloned().unwrap_or_default()
-        }
-    };
+    let first = firsts.iter().find(|(f, _)| *f == family_figures()).and_then(|(_, m)| *m);
+    firsts.push((family_figures_label(), first));
+    let figure_label_faces = fonts.families.get(&family_figures()).cloned().unwrap_or_default();
     fonts.families.insert(family_figures_label(), figure_label_faces);
 
     if let Some(asap) = font_folder(None)
@@ -5803,6 +5928,67 @@ mod tests {
     fn a_condensed_cut_is_not_the_regular() {
         assert!(regular_rank("DejaVuSans") < regular_rank("DejaVuSansCondensed"));
         assert!(regular_rank("Asap-Regular") < regular_rank("Asap-Condensed-Regular"));
+    }
+
+    /// Muto's Screen cut joins Muto rather than standing as a family of its
+    /// own, and is offered as the second pair, with Medium beside it.
+    #[test]
+    fn muto_screen_is_a_pair_not_a_family() {
+        let families = families_in(std::path::Path::new("fonts"));
+        let Some(muto) = families.iter().find(|f| f.key == PREFERRED) else { return };
+        assert!(!families.iter().any(|f| f.key.contains("screen")));
+        let faces = muto.faces(false).unwrap();
+        assert!(faces.regular.ends_with("MutoRegular.otf"), "{faces:?}");
+        if !muto_has_screen(&families) {
+            return;
+        }
+        let chosen = typeface_in(&families, PREFERRED, true, false).unwrap();
+        assert!(chosen.regular.ends_with("MutoScreen.otf"), "{chosen:?}");
+        assert!(chosen.bold.as_deref().unwrap().ends_with("MutoMedium.otf"), "{chosen:?}");
+        let screen = std::path::Path::new(&chosen.regular);
+        assert!(cut_beside(screen, "Medium").unwrap().ends_with("MutoMedium.otf"));
+    }
+
+    /// One cut for all sets what stands out in the words' own cut, and Muto's
+    /// figures are that cut too, as the iPhone sets them.
+    #[test]
+    fn one_cut_and_the_figures_are_the_words_own() {
+        let families = families_in(std::path::Path::new("fonts"));
+        if !families.iter().any(|f| f.key == PREFERRED) {
+            return;
+        }
+        let one = typeface_in(&families, PREFERRED, false, true).unwrap();
+        assert!(one.regular.ends_with("MutoRegular.otf"), "{one:?}");
+        assert_eq!(one.bold.as_deref(), Some(one.regular.as_str()));
+        assert_eq!(one.figures.as_deref(), Some(one.regular.as_str()));
+        let two = typeface_in(&families, PREFERRED, false, false).unwrap();
+        assert!(two.bold.as_deref().unwrap().ends_with("MutoBold.otf"), "{two:?}");
+    }
+
+    /// Muto's tabular figures are found, each figure one width, and drawn in
+    /// place of the plain ones.
+    #[test]
+    fn mutos_tabular_figures_are_one_width() {
+        use skrifa::MetadataProvider as _;
+        let Ok(muto) = std::fs::read("fonts/Muto/MutoRegular.otf") else { return };
+        let swaps = tabular_swaps(&muto);
+        assert!(swaps.len() >= 10, "{swaps:?}");
+        let (altered, _) = with_alternates_and(&muto, &Alternates::default(), &[], &swaps).unwrap();
+        let font = skrifa::FontRef::new(&altered).unwrap();
+        let metrics = font.glyph_metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default());
+        let widths: Vec<f32> =
+            "0123456789".chars().map(|c| metrics.advance_width(font.charmap().map(c).unwrap()).unwrap()).collect();
+        assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+    }
+
+    /// The automatic pair is Screen on a dark ground and Regular on a light
+    /// one; the others stay what they are.
+    #[test]
+    fn the_automatic_pair_follows_the_ground() {
+        assert_eq!(cuts_named("regular"), CUTS_REGULAR);
+        assert_eq!(cuts_named("screen"), CUTS_SCREEN);
+        assert_eq!(cuts_named("automatisch"), CUTS_BY_GROUND);
+        assert_eq!(cuts_named(""), CUTS_BY_GROUND);
     }
 
     #[test]

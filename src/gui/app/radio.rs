@@ -303,9 +303,9 @@ impl GuiApp {
     }
 
     /// How many rows „gerade gehört" has for the keyboard: what was heard,
-    /// then the songs kept.
+    /// then the songs kept, while their column is open.
     fn heard_len(&self) -> (usize, usize) {
-        let songs = self.radio.as_ref().map_or(0, |r| r.songs.len());
+        let songs = if self.radio_songs_open { self.radio.as_ref().map_or(0, |r| r.songs.len()) } else { 0 };
         (self.aired.len(), songs)
     }
 
@@ -911,24 +911,6 @@ impl GuiApp {
             self.radio_heard = Some(Box::new(crate::radio::heard::Heard::read()));
         }
         self.radio_heard.as_ref()?.last(artist).cloned()
-    }
-
-    /// What the show on now is, in the programme's words. Where else the show
-    /// on now is to be found — its soundcloud, its youtube — as the programme
-    /// says.
-    pub(in crate::gui) fn show_links(&self) -> Vec<(String, String)> {
-        let Some(station) = self.on_air.as_ref() else { return Vec::new() };
-        self.programme
-            .as_deref()
-            .filter(|p| p.url == station.url)
-            .map(|p| p.links_now())
-            .unwrap_or_default()
-    }
-
-    pub(in crate::gui) fn show_about(&self) -> Option<String> {
-        let station = self.on_air.as_ref()?;
-        let programme = self.programme.as_deref().filter(|p| p.url == station.url)?;
-        programme.about_now().map(str::to_string)
     }
 
     /// The show on now, where the station publishes its programme: what plays,
