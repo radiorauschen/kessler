@@ -34,6 +34,11 @@ pub(super) fn masthead_narrow(
     let rect = content_rect(row, m);
     let probe = text::line(ui, "x", Role::Label, palette.mid);
     let on_the_field = text::on_line(&probe, row.top(), text::line_in_box(ui, field_height(), Role::Label));
+    let mut rect = rect;
+    if with_menu {
+        let left_over = circles_on_the_line(app, ui, palette, rect.x_range(), on_the_field);
+        (rect.min.x, rect.max.x) = (left_over.min, left_over.max);
+    }
     let right = header_controls(app, ui, palette, rect.right(), on_the_field, rect.right(), with_menu);
     let right = if right >= rect.right() { right + SEARCH_GAP } else { right };
     let field = search_field(app, ui, palette, rect, right, f32::MAX);
@@ -74,7 +79,7 @@ pub(super) fn narrow_rule(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, m: M
     let inner = content_rect(line, m);
     let probe = text::line(ui, "x", Role::Label, palette.mid);
     let top = text::on_line(&probe, line.top(), text::line_in_box(ui, field_height(), Role::Label));
-    let keys_left = header_corner(app, ui, palette, inner.right() + KEY_AIR, top);
+    let keys_left = header_corner(app, ui, palette, inner.right(), top);
     let rule_right = keys_left - NARROW_GAP;
     if rule_right - inner.left() > 80.0 {
         let middle = text::ink_middle(ui, Role::Label, top);
@@ -83,7 +88,7 @@ pub(super) fn narrow_rule(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, m: M
             egui::pos2(rule_right + m.marker_pad_x, middle + 9.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
-            progress_rule(app, ui, palette, m, strip.width());
+            progress_rule(app, ui, palette, m, strip.width(), false);
         });
     }
 }
@@ -210,11 +215,6 @@ impl PlayingAt {
             Self::Compact => "kompakt",
             Self::SuperCompact => "super kompakt",
         }
-    }
-
-    pub fn next(self) -> Self {
-        let at = Self::ALL.iter().position(|p| *p == self).unwrap_or(0);
-        Self::ALL[(at + 1) % Self::ALL.len()]
     }
 
     /// Put it here, in the config.
@@ -461,14 +461,15 @@ fn run_source_switch(app: &mut GuiApp, ui: &mut Ui, right: &mut f32, top: f32, p
 }
 
 /// The menu trigger in the band, in its right-hand corner, on the middle of the
-/// window's buttons, its right edge at `right`, and the switch between musik,
+/// window's buttons, its right edge at the end of `line`, and the switch between musik,
 /// radio and ipod beside it — for „kompakt" and the narrow window, whose line
 /// stands under the band. Set as they would be on a flat field there, so they
 /// stand where they stand in every other view.
-pub(super) fn menu_in_band(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, window_top: f32, right: f32) {
+pub(super) fn menu_in_band(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, window_top: f32, line: egui::Rangef) {
     let row_top = window_top + crate::gui::theme::line_on_band_middle(FIELD_HEIGHT_FLAT);
     let probe = text::line(ui, "x", Role::Label, palette.mid);
     let top = text::on_line(&probe, row_top, text::line_in_box(ui, FIELD_HEIGHT_FLAT, Role::Label));
+    let right = circles_on_the_line(app, ui, palette, line, top).max;
     let open = app.menu_open;
     if menu::trigger(ui, egui::pos2(right, top), palette, open) {
         app.menu_open = !open;
@@ -700,6 +701,11 @@ pub(super) fn masthead_compact(
     let probe = text::line(ui, "x", Role::Label, palette.mid);
     let top = text::on_line(&probe, row.top(), words_line);
 
+    let mut rect = rect;
+    if with_menu {
+        let left_over = circles_on_the_line(app, ui, palette, rect.x_range(), top);
+        (rect.min.x, rect.max.x) = (left_over.min, left_over.max);
+    }
     let right = header_controls(app, ui, palette, rect.right(), top, rect.left() + COMPACT_LEAST, with_menu);
     let group = (rect.right() - right - CONTROL_GAP).max(0.0);
     let corner_left = header_corner(app, ui, palette, right, top);
@@ -829,7 +835,8 @@ pub(super) fn masthead_compact(
             Vec2::new(long + m.marker_pad_x * 2.0, 16.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
-            progress_rule(app, ui, palette, m, strip.width());
+            let above = PlayingAt::now(&app.config.ui) != PlayingAt::SuperCompact;
+            progress_rule(app, ui, palette, m, strip.width(), above);
         });
     }
 
@@ -930,7 +937,7 @@ pub(super) fn playing_line(
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             if hit.clicked() {
-                app.show_on_air();
+                app.go_to_playing();
             }
             return;
         }
@@ -966,7 +973,7 @@ pub(super) fn playing_line(
             set_runs(ui, palette, row, line, &runs, id, hovered);
         }
         if reveal {
-            found_it(app);
+            app.go_to_playing();
         }
         return;
     }
@@ -982,7 +989,7 @@ pub(super) fn playing_line(
     let id = egui::Id::unique(("now-playing", track.id));
     set_runs(ui, palette, cell, line, &runs, id, hit.hovered());
     if reveal {
-        found_it(app);
+        app.go_to_playing();
     }
 }
 
@@ -1043,26 +1050,4 @@ pub(super) fn set_runs(
             false,
         );
     }
-}
-
-/// Show the playing track where it lives.
-///
-/// Held for the next frame as well: the line can be clicked at the foot of
-/// the window, which is drawn after the columns — and a request made after
-/// the columns have looked for it, and cleared at the end of the same frame,
-/// is a request nobody ever read. That was the foot arrangement's click on
-/// the names doing nothing in the cover view.
-pub(super) fn found_it(app: &mut GuiApp) {
-    if app.playing_episode() {
-        app.show_playing_episode();
-        return;
-    }
-    if app.showing_radio() {
-        app.toggle_radio_view();
-    }
-    app.leave_podcasts();
-    if let Err(e) = app.reveal_playing() {
-        app.set_status(format!("{e}"));
-    }
-    app.reveal_next = true;
 }

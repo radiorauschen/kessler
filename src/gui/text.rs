@@ -32,6 +32,12 @@ pub fn line(ui: &egui::Ui, text: &str, role: Role, color: Color32) -> Arc<Galley
     line_tracked(ui, text, role, color, 0.0)
 }
 
+/// Figures alone, in the small figures' face, at a `size` of their own: the
+/// chapters' numbers in their discs on the timeline.
+pub fn figures_at(ui: &egui::Ui, figures: &str, size: f32, color: Color32) -> Arc<Galley> {
+    ui.painter().layout_no_wrap(styled(figures, Role::FiguresLabel).into_owned(), egui::FontId::new(size, super::theme::family_figures_label()), color)
+}
+
 /// The same with `extra` points more between the letters than the role keeps —
 /// the menu's head.
 pub fn line_tracked(ui: &egui::Ui, text: &str, role: Role, color: Color32, extra: f32) -> Arc<Galley> {
@@ -633,7 +639,18 @@ pub fn ink_size(galley: &Galley) -> egui::Vec2 {
 /// How far the top of a lowercase letter stands above the baseline in this
 /// role: the x-height, taken off the face with an „x".
 pub fn x_rise(ui: &egui::Ui, role: Role) -> f32 {
-    let probe = line(ui, "x", role, Color32::WHITE);
+    rise_of(ui, "x", role)
+}
+
+/// How far the tall letters stand above the baseline in this role, taken off
+/// the face with an „h": where a word begins to be seen when it hangs under an
+/// edge.
+pub fn tall_rise(ui: &egui::Ui, role: Role) -> f32 {
+    rise_of(ui, "h", role)
+}
+
+fn rise_of(ui: &egui::Ui, letter: &str, role: Role) -> f32 {
+    let probe = line(ui, letter, role, Color32::WHITE);
     let ink = probe.mesh_bounds;
     if !ink.height().is_finite() || ink.height() <= 0.0 {
         return probe.size().y / 2.0;

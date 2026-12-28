@@ -207,7 +207,6 @@ pub fn draw(app: &mut GuiApp, ctx: &egui::Context, palette: &Palette) {
     let rise = (((now - app.saver.since) / RISE).clamp(0.0, 1.0)) as f32;
     let rise = rise * rise * (3.0 - 2.0 * rise);
 
-    let size = app.config.ui.saver_size;
     let mut wake: Option<std::time::Duration> = None;
     egui::Area::new(egui::Id::unique("saver"))
         .order(egui::Order::Tooltip)
@@ -219,36 +218,7 @@ pub fn draw(app: &mut GuiApp, ctx: &egui::Context, palette: &Palette) {
             ui.painter()
                 .rect_filled(window, 0.0, palette.ground.gamma_multiply(rise.max(0.02)));
 
-            let side = figure_side(window, size);
-            let lift = if SIZES.get(usize::from(size)) == Some(&0.0) { 0.0 } else { window.height() * 0.03 };
-            let square = Rect::from_center_size(window.center() - Vec2::new(0.0, lift), Vec2::splat(side));
-            let colouring = Colouring::of(app.config.ui.saver_colours, palette, now - app.saver.since);
-            let ink = Color32::WHITE.gamma_multiply(rise);
-
-            let hearing = app.player.state() == crate::player::PlaybackState::Playing && !app.spectrum.silent();
-            let playing = app.player.state() == crate::player::PlaybackState::Playing;
-            let picture = super::library::FieldPicture::from_name(&app.config.ui.saver_picture);
-            if app.config.ui.saver_picture == DRAWINGS {
-                wake = Some(drawings(app, ui, window, palette, rise, now - app.saver.since));
-            } else if app.config.ui.saver_picture == WORDS {
-                if playing {
-                    wake = lyrics(app, ui, window, palette, rise, size);
-                }
-            } else if picture != super::library::FieldPicture::Scope {
-                wake = art(app, ui, window, palette, rise, picture);
-            }
-            if wake.is_some() {
-            } else if hearing {
-                let frames = app.heard.recent_pairs();
-                let rate = app.heard.rate();
-                figure(app, ui, square, ink, colouring, &frames, rate);
-            } else if app.config.ui.saver_silent {
-                let now = ui.input(|i| i.time);
-                let frames = vibrations(now - app.saver.since);
-                figure(app, ui, square, ink, colouring, &frames, VIBRATION_RATE);
-            } else {
-                super::menu::screened_mark(app, ui, square.shrink(side * 0.12), palette.mid.gamma_multiply(rise * 0.7));
-            }
+            wake = picture_in(app, ui, window, palette, rise, app.config.ui.saver_silent);
             if app.config.ui.saver_picture != DRAWINGS {
                 playing_line(app, ui, window, palette, rise);
             }
@@ -265,6 +235,75 @@ pub fn draw(app: &mut GuiApp, ctx: &egui::Context, palette: &Palette) {
         super::library::picture_step(ctx, app.config.ui.scope_rate)
     };
     ctx.request_repaint_after(step);
+}
+
+/// What the saver shows, in `window`, `rise` of the way up. Returns how long
+/// until it next changes, or nothing for the figure, which moves all the time.
+/// With `made_up` the figure draws vibrations of its own while nothing sounds.
+fn picture_in(app: &mut GuiApp, ui: &egui::Ui, window: Rect, palette: &Palette, rise: f32, made_up: bool) -> Option<std::time::Duration> {
+    let now = ui.input(|i| i.time);
+    let size = app.config.ui.saver_size;
+    let mut wake = None;
+    let side = figure_side(window, size);
+    let lift = if SIZES.get(usize::from(size)) == Some(&0.0) { 0.0 } else { window.height() * 0.03 };
+    let square = Rect::from_center_size(window.center() - Vec2::new(0.0, lift), Vec2::splat(side));
+    let colouring = Colouring::of(app.config.ui.saver_colours, palette, now - app.saver.since);
+    let ink = Color32::WHITE.gamma_multiply(rise);
+
+    let hearing = app.player.state() == crate::player::PlaybackState::Playing && !app.spectrum.silent();
+    let playing = app.player.state() == crate::player::PlaybackState::Playing;
+    let picture = super::library::FieldPicture::from_name(&app.config.ui.saver_picture);
+    if app.config.ui.saver_picture == DRAWINGS {
+        wake = Some(drawings(app, ui, window, palette, rise, now - app.saver.since));
+    } else if app.config.ui.saver_picture == WORDS {
+        if playing {
+            wake = lyrics(app, ui, window, palette, rise, size);
+        }
+    } else if picture != super::library::FieldPicture::Scope {
+        wake = art(app, ui, window, palette, rise, picture);
+    }
+    if wake.is_some() {
+    } else if hearing {
+        let frames = app.heard.recent_pairs();
+        let rate = app.heard.rate();
+        figure(app, ui, square, ink, colouring, &frames, rate);
+    } else if made_up {
+        let frames = vibrations(now - app.saver.since);
+        figure(app, ui, square, ink, colouring, &frames, VIBRATION_RATE);
+    } else {
+        super::menu::screened_mark(app, ui, square.shrink(side * 0.12), palette.mid.gamma_multiply(rise * 0.7));
+    }
+    wake
+}
+
+/// The saver small, in `room`, as the menu shows it beside its settings: drawn
+/// by the same code from a state of its own, so one that is up is not started
+/// again and the book is not read on.
+pub fn preview(app: &mut GuiApp, ui: &mut egui::Ui, room: Rect, palette: &Palette) {
+    let now = ui.input(|i| i.time);
+    let mut own = app.saver_preview.take().unwrap_or_else(|| {
+        let saver = Saver { since: now, ..Saver::default() };
+        Box::new(Preview { saver, reading: super::library::Reading::under_way(), book_at: app.config.ui.book_at })
+    });
+    std::mem::swap(&mut app.saver, &mut own.saver);
+    std::mem::swap(&mut app.reading, &mut own.reading);
+    let book_at = std::mem::replace(&mut app.config.ui.book_at, own.book_at);
+    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(room));
+    inside.set_clip_rect(room.intersect(ui.clip_rect()));
+    let wake = picture_in(app, &inside, room, palette, 1.0, app.config.ui.saver_picture != WORDS);
+    own.book_at = std::mem::replace(&mut app.config.ui.book_at, book_at);
+    std::mem::swap(&mut app.reading, &mut own.reading);
+    std::mem::swap(&mut app.saver, &mut own.saver);
+    app.saver_preview = Some(own);
+    let step = super::library::picture_step(ui.ctx(), app.config.ui.scope_rate);
+    ui.ctx().request_repaint_after(wake.unwrap_or(step));
+}
+
+/// What the preview keeps while its page is open.
+pub struct Preview {
+    saver: Saver,
+    reading: super::library::Reading,
+    book_at: usize,
 }
 
 /// What colour the dots are, at one moment.
@@ -410,7 +449,7 @@ fn figure(
 }
 
 /// How many made-up frames make a second, as a sound card's would.
-const VIBRATION_RATE: u32 = 44_100;
+pub(super) const VIBRATION_RATE: u32 = 44_100;
 
 /// How many of them the scope is handed each time: as many as the tap keeps
 /// of the music.
@@ -446,7 +485,7 @@ const VOICES: [Voice; 3] = [
 /// seconds in, as left and right. Worked out afresh from `t` each time —
 /// every pitch has a phase that can be written down for any moment — so
 /// there is nothing to keep between frames and nothing to drift.
-fn vibrations(t: f64) -> Vec<[f32; 2]> {
+pub(super) fn vibrations(t: f64) -> Vec<[f32; 2]> {
     use std::f64::consts::TAU;
     let start = t - VIBRATION_FRAMES as f64 / f64::from(VIBRATION_RATE);
     (0..VIBRATION_FRAMES)
@@ -777,6 +816,7 @@ const RELEASE_DRAWINGS: &[(&str, &[u8])] = &[
     ("1.5.486", include_bytes!("release-1.5.486.png")),
     ("1.5.503", include_bytes!("release-1.5.503.png")),
     ("1.5.548", include_bytes!("release-1.5.548.png")),
+    ("1.5.582", include_bytes!("release-1.5.582.png")),
 ];
 
 /// How long each drawing stands, and how long one goes over into the next, in

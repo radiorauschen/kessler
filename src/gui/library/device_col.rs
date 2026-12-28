@@ -293,13 +293,14 @@ pub(super) fn typed_row(
     m: Metrics,
     palette: &Palette,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
     let content = content_rect(rect, m);
     let line = text::row_line(ui, m.row, Role::Content);
     if typing.is_some() {
         ui.painter().rect_filled(marker_rect(rect, m), crate::gui::theme::ROW_RADIUS, palette.marked());
     } else {
         paint_hover(ui, rect, &response, RowState::default(), m, palette);
+        stop(ui, marker_rect(rect, m), &mut response, palette);
     }
     if response.hovered() {
         let icon = if typing.is_some() { egui::CursorIcon::Text } else { egui::CursorIcon::PointingHand };
@@ -389,13 +390,14 @@ pub(super) fn device_bar(
 /// A word that does something, in the ink, on a row of its own — the way is set
 /// in the artist column. Not in the accent, which is for what plays.
 pub(super) fn device_action(ui: &mut Ui, width: f32, word: &str, m: Metrics, palette: &Palette) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
     let state = RowState::default();
     paint_hover(ui, rect, &response, state, m, palette);
+    let on = stop(ui, marker_rect(rect, m), &mut response, palette);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let colour = if response.hovered() { palette.ink } else { palette.mid };
+    let colour = if response.hovered() || on { palette.ink } else { palette.mid };
     let g = text::line(ui, word, Role::Content, colour);
     ui.painter().galley(
         egui::pos2(
@@ -437,15 +439,16 @@ pub(super) fn link_action(ui: &mut Ui, width: f32, word: &str, m: Metrics, palet
 /// wears no plate and takes no click.
 pub(super) fn link_line(ui: &mut Ui, width: f32, word: &str, goes: bool, m: Metrics, palette: &Palette) -> bool {
     let sense = if goes { Sense::click() } else { Sense::hover() };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, m.row), sense);
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, m.row), sense);
     let state = RowState { still: !goes, ..RowState::default() };
     paint_hover(ui, rect, &response, state, m, palette);
+    let on = goes && stop(ui, marker_rect(rect, m), &mut response, palette);
     if goes && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let left = content_rect(rect, m).left();
     let line = text::row_line(ui, m.row, Role::Content);
-    let colour = if goes && response.hovered() { palette.ink } else { palette.mid };
+    let colour = if on || (goes && response.hovered()) { palette.ink } else { palette.mid };
     let arrow = text::line(ui, LINK_ARROW, Role::Content, colour);
     let after = left + arrow.size().x + LINK_ARROW_GAP;
     let room = (content_rect(rect, m).right() - after).max(20.0);

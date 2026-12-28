@@ -43,6 +43,7 @@ pub const PART: &[(&str, &str)] = &[
     ("listen", "リスト"),
     ("neue liste…", "新しいリスト…"),
     ("schliessen", "閉じる"),
+    ("wechseln", "切り替え"),
     ("zum öffnen eine liste anklicken", "リストをクリックして開く"),
     ("leer — titel hierher ziehen", "空です — ここに曲をドラッグ"),
     ("die titel bleiben in der bibliothek", "曲はライブラリに残ります"),

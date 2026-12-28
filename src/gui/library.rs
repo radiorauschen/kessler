@@ -21,6 +21,8 @@ mod names;
 mod tracks;
 mod forms;
 mod device_col;
+mod filter_col;
+mod genre_col;
 mod fourth;
 mod artist_col;
 mod lyrics_col;
@@ -28,11 +30,15 @@ mod eq_col;
 mod gaps_col;
 mod radio_col;
 mod switch;
+mod timeline;
 mod picture;
 mod field_art;
 mod rowmenu;
 mod meter;
 mod podcast_col;
+mod preview;
+mod side_choice_col;
+mod page_keys;
 
 use rows::*;
 use masthead::*;
@@ -41,6 +47,8 @@ use names::*;
 use tracks::*;
 use forms::*;
 use device_col::*;
+use filter_col::*;
+use genre_col::*;
 use fourth::*;
 use artist_col::*;
 use lyrics_col::*;
@@ -49,10 +57,16 @@ use gaps_col::*;
 use radio_col::*;
 pub(in crate::gui) use radio_col::{forget_decoded_pictures, heard_follow_id};
 use switch::*;
+use timeline::*;
+pub(in crate::gui) use timeline::TimelineLook;
 use picture::*;
 use rowmenu::*;
 use podcast_col::*;
-pub use podcast_col::step_podcast_strip;
+use side_choice_col::*;
+use page_keys::*;
+pub(in crate::gui) use page_keys::{act_on_page, go_beside_on_page, go_on_page, leave_page, nudge_on_page, page_pressed, pages_at_rest, Go, Pressed};
+pub use radio_col::strips_to_their_side;
+pub(in crate::gui) use names::plain_letter;
 pub(in crate::gui) use meter::{meter_rate, Meter, METER_RATES};
 pub(in crate::gui) use meter::MeterDots;
 
@@ -63,7 +77,8 @@ pub(super) use masthead::PlayingAt;
 pub(super) use controls::{control_plate, note_key_look, note_key_order, paint_control_hover, play_words};
 pub(super) use switch::paint_underline;
 pub(super) use field_art::{field_rate, field_tick, grey_for as field_grey, on_the_second, FieldArt, FieldPicture, Reading, FIELD_RATES};
-pub(super) use picture::{live_mark, picture_step, scope_step, to_tick, EXPOSED_RATE, SECOND_RATE};
+pub(super) use preview::{field_preview, header_preview, FieldPreviews, HEADER_PREVIEW_TALL};
+pub(super) use picture::{live_mark, picture_step, to_tick, EXPOSED_RATE, SECOND_RATE};
 
 /// Space between two cells of the track list. The widths themselves belong to
 /// the columns, in `columns.rs`.
@@ -285,7 +300,7 @@ struct RowState {
     /// word is.
     offering: bool,
     /// The arrow before the name though nothing of it plays: „alle",
-    /// „zuletzt" and „kompilationen" while they are the view chosen, as that
+    /// „zuletzt" and the other views while they are the one chosen, as that
     /// is what the columns are showing.
     arrow: bool,
     /// Pointed at from elsewhere, and so wearing the hover plate though the
@@ -831,7 +846,6 @@ fn grow_from_the_edges(ui: &Ui, window: Rect) {
 /// one lays it in the Dock, the last makes it full screen (with `alt`, as big
 /// as the screen).
 fn own_window_buttons(app: &mut GuiApp, ui: &Ui, palette: &Palette, window: Rect) {
-    use crate::gui::glyphs::Mark;
     let style = app.config.ui.window_buttons.clone();
     if style == "system" {
         return;
@@ -839,10 +853,104 @@ fn own_window_buttons(app: &mut GuiApp, ui: &Ui, palette: &Palette, window: Rect
     let Some((middles, across)) = theme::button_marks() else {
         return;
     };
-    let radius = across / 2.0;
     let y = window.top() + theme::band_middle();
-    let at = |i: usize| egui::pos2(window.left() + middles[i], y);
-    let group = Rect::from_min_max(at(0), at(2)).expand(radius + 4.0);
+    let pressed = window_circles(ui, palette, middles.map(|x| egui::pos2(window.left() + x, y)), across, &style);
+    let ctx = ui.ctx().clone();
+    match pressed {
+        Some(0) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Some(1) => {
+            crate::gui::macwindow::shrink_into_dock();
+            ctx.request_repaint();
+        }
+        Some(_) if ctx.input(|i| i.modifiers.alt) => {
+            crate::gui::macwindow::zoom();
+            ctx.request_repaint();
+        }
+        Some(_) => app.toggle_fullscreen(&ctx),
+        None => {}
+    }
+}
+
+/// How wide the circles are on Linux, and from one's middle to the next's: as
+/// a Mac's stand.
+const CIRCLE: f32 = 14.0;
+const CIRCLE_STEP: f32 = 23.0;
+
+/// Between the circles and what stands beside them: the menu's trigger, or, on
+/// the left, the search field.
+const BESIDE_THE_CIRCLES: f32 = 24.0;
+
+/// Whether kessler draws the window's buttons itself on Linux (`[ui]
+/// window_bar` on „kreise"). Not in full screen, where a title bar would not
+/// be there either.
+fn circles_on_linux(app: &GuiApp, ui: &Ui) -> bool {
+    cfg!(target_os = "linux")
+        && app.config.ui.window_bar == "kreise"
+        && !ui.input(|i| i.viewport().fullscreen.unwrap_or(false))
+}
+
+/// The room they take from the masthead's line, nought where there are none.
+fn circles_room(app: &GuiApp, ui: &Ui) -> f32 {
+    if circles_on_linux(app, ui) {
+        2.0 * CIRCLE_STEP + CIRCLE + BESIDE_THE_CIRCLES
+    } else {
+        0.0
+    }
+}
+
+/// How many circles from the line's outer end each stands, as
+/// [`window_circles`] counts them: close, small, large. On the right close is
+/// the last, as desktops on Linux have it; on the left the order is a Mac's.
+/// Close is in the corner either way.
+fn circle_places(on_the_left: bool) -> [f32; 3] {
+    if on_the_left {
+        [0.0, 1.0, 2.0]
+    } else {
+        [0.0, 2.0, 1.0]
+    }
+}
+
+/// The window's three buttons on Linux, at one end of the masthead's line (`[ui]
+/// window_circles_at`), which runs over `line`: the outer one against the
+/// line's end, all on the middle of the menu's trigger, whose words' top is
+/// `top`. The large one makes the window as big as the screen and back (with
+/// `alt`, full screen). Returns what of the line is left to the rest.
+fn circles_on_the_line(app: &mut GuiApp, ui: &Ui, palette: &Palette, line: egui::Rangef, top: f32) -> egui::Rangef {
+    let room = circles_room(app, ui);
+    if room <= 0.0 {
+        return line;
+    }
+    let y = control_plate(ui, egui::pos2(line.max, top), 0.0).center().y;
+    let on_the_left = app.config.ui.window_circles_at == "links";
+    let at = circle_places(on_the_left).map(|n| {
+        let inward = CIRCLE / 2.0 + n * CIRCLE_STEP;
+        egui::pos2(if on_the_left { line.min + inward } else { line.max - inward }, y)
+    });
+    let pressed = window_circles(ui, palette, at, CIRCLE, &app.config.ui.window_buttons);
+    let ctx = ui.ctx().clone();
+    match pressed {
+        Some(0) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Some(1) => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+        Some(_) if ctx.input(|i| i.modifiers.alt) => app.toggle_fullscreen(&ctx),
+        Some(_) => {
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+        None => {}
+    }
+    if on_the_left {
+        egui::Rangef::new(line.min + room, line.max)
+    } else {
+        egui::Rangef::new(line.min, line.max - room)
+    }
+}
+
+/// The three circles themselves — close, small, large, their middles at `at`
+/// — and which of them was pressed.
+fn window_circles(ui: &Ui, palette: &Palette, at: [egui::Pos2; 3], across: f32, style: &str) -> Option<usize> {
+    use crate::gui::glyphs::Mark;
+    let radius = across / 2.0;
+    let group = Rect::from_points(&at).expand(radius + 4.0);
     let hovered = ui.rect_contains_pointer(group);
     let focused = ui.input(|i| i.focused);
     let lit = ui.ctx().animate_bool_with_time(egui::Id::unique("window-buttons-lit"), hovered, BUTTONS_FADE);
@@ -854,7 +962,7 @@ fn own_window_buttons(app: &mut GuiApp, ui: &Ui, palette: &Palette, window: Rect
     };
     let mut pressed = None;
     for (i, colour) in colours.into_iter().enumerate() {
-        let centre = at(i);
+        let centre = at[i];
         let rect = Rect::from_center_size(centre, Vec2::splat(across + 4.0));
         let response = ui.interact(rect, egui::Id::unique(("window-button", i)), Sense::click());
         let colour = if response.is_pointer_button_down_on() { colour.lerp_to_gamma(palette.ink, 0.3) } else { colour };
@@ -870,20 +978,7 @@ fn own_window_buttons(app: &mut GuiApp, ui: &Ui, palette: &Palette, window: Rect
             pressed = Some(i);
         }
     }
-    let ctx = ui.ctx().clone();
-    match pressed {
-        Some(0) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-        Some(1) => {
-            crate::gui::macwindow::shrink_into_dock();
-            ctx.request_repaint();
-        }
-        Some(_) if ctx.input(|i| i.modifiers.alt) => {
-            crate::gui::macwindow::zoom();
-            ctx.request_repaint();
-        }
-        Some(_) => app.toggle_fullscreen(&ctx),
-        None => {}
-    }
+    pressed
 }
 
 /// How long the window's own buttons take to come up to their colour under the
@@ -1083,10 +1178,13 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         m = m.on_the_buttons(middles[0] - across / 2.0);
     }
     set_wheel_step(ui.ctx(), &app.config.ui.scroll_speed, m.row);
-    masthead::set_window_width(window.width());
+    masthead::set_window_width(window.width() - circles_room(app, ui));
     let super_compact = PlayingAt::now(&app.config.ui) == PlayingAt::SuperCompact;
     let room = window.width() - (m.margin_x - m.marker_pad_x) * 2.0;
-    app.side_fits = window.width() >= theme::SIDE_FROM;
+    let filters = filters_width(app, room, m.column_gap);
+    let filters_room = filters.map_or(0.0, |width| width + m.column_gap);
+    let room = room - filters_room;
+    app.side_fits = window.width() - filters_room >= theme::SIDE_FROM;
     let split = app.split();
     let switched = split != app.was_split;
     if switched {
@@ -1109,10 +1207,13 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         < theme::NARROW_UNTIL
             + if app.fourth_open() {
                 theme::QUEUE_WIDTH + 48.0
+            } else if app.genres_open() && !app.showing_radio() && !app.showing_podcasts() {
+                theme::MIN_NAME_COLUMN + 40.0
             } else {
                 0.0
             };
     app.narrow = narrow;
+    app.slide_to_opened();
 
     let left_on = if split {
         app.left_side().is_some()
@@ -1152,9 +1253,23 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     let side_count: f32 = sides.iter().map(|(_, t)| t).sum();
     let side_open = if many { side_count.min(1.0) } else { side_open };
     let layout = app.names_layout();
-    let with = theme::columns_with_side(room, m, shares, layout, 1.0, side_open);
-    let side_full = theme::columns_with_side(room, m, shares, layout, open, 1.0).side;
-    let columns = theme::columns_with_side(room, m, shares, layout, open, side_open);
+    let genres_on = app.genres_open() && !radio_now && !podcasts_now;
+    let genres_slid = slide(ui.ctx(), egui::Id::unique("genres-open"), genres_on, switched);
+    let beside_genres = if many {
+        Some(layout.count() as f32 + 1.0 + open + side_count)
+    } else if app.config.ui.merged_even && layout == theme::Names::One {
+        Some(2.0 + open + side_open)
+    } else {
+        None
+    };
+    let genres_full = eased_widths(ui.ctx(), "genres", vec![genres_width(room, app.config.ui.genres_share, beside_genres, m)])[0];
+    let genres_room = if narrow { 0.0 } else { (genres_full + m.column_gap) * genres_slid };
+    let (room, from_the_others) = if beside_genres.is_some() { (room - genres_room, 0.0) } else { (room, genres_room) };
+    let dealt = |left: f32, right: f32| theme::give_way(theme::columns_with_side(room, m, shares, layout, left, right), from_the_others);
+    let with = dealt(1.0, side_open);
+    let side_full = dealt(open, 1.0).side;
+    let columns = dealt(open, side_open);
+    let squeezed = from_the_others > 0.0 && columns.tracks <= theme::MIN_TRACK_COLUMN;
     let even = many.then(|| {
         let names = layout.count() as f32;
         let between: f32 = sides.iter().skip(1).map(|(_, t)| t).sum();
@@ -1180,7 +1295,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         theme::Columns { artists: w[0], albums: w[1], tracks: w[2], queue: w[3], side: w[4] }
     };
     let sliding = |t: f32| t > 0.0 && t < 1.0;
-    app.fourth_sliding = sliding(open) || sliding(side_open) || sides.iter().any(|(_, t)| sliding(*t));
+    app.fourth_sliding = sliding(open) || sliding(side_open) || sliding(genres_slid) || sides.iter().any(|(_, t)| sliding(*t));
     if split {
         if let Some(left) = app.left_side() {
             app.fourth_was = left;
@@ -1215,7 +1330,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     } else {
         theme::margin_top()
     };
-    let barless = cfg!(target_os = "linux") && app.config.ui.window_bar == "ohne";
+    let barless = cfg!(target_os = "linux") && theme::barless(&app.config.ui.window_bar);
     if on_a_mac || barless {
         let band = Rect::from_min_size(window.min, Vec2::new(window.width(), theme::band_middle() * 2.0));
         let held = ui.interact(band, egui::Id::unique("window-band"), Sense::click_and_drag());
@@ -1245,7 +1360,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     }
     if menu_in_the_band {
         let shift = if on_a_mac { 0.0 } else { off_the_band };
-        menu_in_band(app, ui, &head, window.top() + shift, window.right() - m.margin_x);
+        menu_in_band(app, ui, &head, window.top() + shift, window.x_range().shrink(m.margin_x));
     }
 
     let status_at_foot = true;
@@ -1303,11 +1418,12 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             columns_height + deeper_now
         };
         ui.data_mut(|d| d.remove_temp::<bool>(column_at_edge_id()));
-        let queue_others = if app.merged() {
-            m.artists_width + m.column_gap * 2.0
-        } else {
-            m.artists_width + m.albums_width + m.column_gap * 3.0
-        };
+        let queue_others = genres_room
+            + if app.merged() {
+                m.artists_width + m.column_gap * 2.0
+            } else {
+                m.artists_width + m.albums_width + m.column_gap * 3.0
+            };
         let queue_width = columns.queue;
         let queue_full = with.queue;
         let queue_gap = m.column_gap * open;
@@ -1322,6 +1438,22 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             ui.cursor().min,
             Vec2::new(full_width, columns_height),
         );
+
+        let (whole_width, left_top) = (full_width, ui.cursor().min);
+        let full_width = full_width - filters_room;
+        app.filters_at = None;
+        if let Some(width) = filters {
+            let height = reach(ui, 60, width);
+            let column = Rect::from_min_size(left_top, Vec2::new(width, height));
+            app.filters_at = Some(column);
+            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(column).layout(egui::Layout::top_down(egui::Align::Min)));
+            filters_column(app, &mut inside, m, &palette, width);
+            app.drawn_part("filter");
+        }
+        let row = Rect::from_min_size(left_top + Vec2::new(filters_room, 0.0), Vec2::new(full_width, ui.available_height()));
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::top_down(egui::Align::Min)));
+
+        let mut genres_at: Option<Rect> = None;
 
         let mut taken: Vec<Rect> = Vec::new();
         if app.showing_podcasts() {
@@ -1350,6 +1482,23 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                     let h = reach(ui, 0, m.artists_width);
                     taken.push(ui.allocate_ui(Vec2::new(m.artists_width, h), |ui| first_column(app, ui, m, &palette)).inner);
                     app.drawn_part("erste spalte");
+                    if genres_room > 0.5 {
+                        ui.add_space(m.column_gap * genres_slid);
+                        let width = genres_full * genres_slid;
+                        let h = reach(ui, 61, width);
+                        let (slot, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+                        let whole = Rect::from_min_size(slot.min, Vec2::new(genres_full, slot.height()));
+                        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole));
+                        if genres_slid < 1.0 {
+                            inside.set_clip_rect(slot.intersect(ui.clip_rect()));
+                        }
+                        genres_column(app, &mut inside, m, &palette, genres_full);
+                        if genres_slid < 1.0 {
+                            paint_side_fade(ui, slot, 1.0 - genres_slid, &palette);
+                        }
+                        genres_at = Some(slot);
+                        app.drawn_part("genres");
+                    }
                     if !app.merged() {
                         ui.add_space(m.column_gap);
                         let h = reach(ui, 1, m.albums_width);
@@ -1433,9 +1582,44 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
 
         let mut settled = false;
         let mut reset = false;
+        if let Some(column) = app.filters_at {
+            let beside = Rect::from_min_size(row.min, column.size());
+            match divider(ui, 500, column, beside, &palette) {
+                Some(Handle::Reset) => {
+                    app.config.ui.filters_share = None;
+                    settled = true;
+                }
+                Some(Handle::Width(width, done)) => {
+                    app.config.ui.filters_share = Some(width / whole_width);
+                    settled |= done;
+                }
+                None => {}
+            }
+        }
         let handles = if many { 0 } else { taken.len().saturating_sub(1) };
+        let drawn = Drawn { columns, queue: queue_full, side: side_full, genres: genres_at.map(|_| genres_full), of: full_width };
+        if let (Some(genres), Some(after)) = (genres_at.filter(|_| handles > 0), taken.get(1)) {
+            match divider(ui, 501, genres, *after, &palette) {
+                Some(Handle::Reset) => {
+                    app.config.ui.genres_share = None;
+                    settled = true;
+                }
+                Some(Handle::Width(width, done)) => {
+                    if app.merged() && app.config.ui.merged_even {
+                        drawn.write_down(app, m);
+                    }
+                    let most = genres_full + (columns.tracks - theme::MIN_TRACK_COLUMN).max(0.0);
+                    app.config.ui.genres_share = Some(width.min(most) / full_width);
+                    settled |= done;
+                }
+                None => {}
+            }
+        }
         for index in 0..handles {
-            let (left, right) = (taken[index], taken[index + 1]);
+            let (left, mut right) = (taken[index], taken[index + 1]);
+            if let Some(genres) = genres_at.filter(|_| index == 0) {
+                right = genres;
+            }
             let Some(handle) = divider(ui, index, left, right, &palette) else {
                 continue;
             };
@@ -1449,11 +1633,8 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                     width
                 }
             };
-            if app.merged() && app.config.ui.merged_even {
-                app.config.ui.merged_even = false;
-                app.config.ui.artists_share = Some(columns.artists / full_width);
-                app.config.ui.queue_share = Some(queue_full / full_width);
-                app.config.ui.side_share = Some(side_full / full_width);
+            if squeezed || (app.merged() && app.config.ui.merged_even) {
+                drawn.write_down(app, m);
             }
             let names = app.names_layout().count();
             let lent = theme::queue_handed_round(
@@ -1468,17 +1649,18 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             };
             match index {
                 0 => {
-                    let beside = if app.merged() {
-                        m.column_gap + queue_width + side_part
-                    } else {
-                        m.albums_width + m.column_gap * 2.0 + queue_width
-                    };
+                    let beside = genres_room
+                        + if app.merged() {
+                            m.column_gap + queue_width + side_part
+                        } else {
+                            m.albums_width + m.column_gap * 2.0 + queue_width
+                        };
                     app.config.ui.artists_share = share(width, beside);
                 }
                 i if i == names - 1 => {
                     app.config.ui.albums_share = share(
                         width,
-                        m.artists_width + m.column_gap * 2.0 + queue_width,
+                        genres_room + m.artists_width + m.column_gap * 2.0 + queue_width,
                     );
                 }
                 i if i == names + 1 => {
@@ -1502,7 +1684,8 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         if reset {
             let names = app.names_layout().count();
             let side = split && right_on;
-            let count = names + 2 + usize::from(side);
+            let genres = genres_at.is_some();
+            let count = names + 2 + usize::from(side) + usize::from(genres);
             let each = theme::even_columns(count, full_width, m.column_gap);
             let others = each * (count - 2) as f32 + m.column_gap * (count - 1) as f32;
             let even = Some(theme::fit_column(each, others, full_width) / full_width);
@@ -1513,6 +1696,9 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                 }
             }
             app.config.ui.queue_share = even;
+            if genres {
+                app.config.ui.genres_share = even;
+            }
             if side {
                 app.config.ui.side_share = even;
             }
@@ -1626,6 +1812,42 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     }
 }
 
+/// The widths a row is drawn at: the names, the queue and the side as wide as
+/// they are when open, the genres where they are, and the row they are in.
+#[derive(Clone, Copy)]
+struct Drawn {
+    columns: theme::Columns,
+    queue: f32,
+    side: f32,
+    genres: Option<f32>,
+    of: f32,
+}
+
+impl Drawn {
+    /// Keep them as they are drawn: a drag then moves the one column alone,
+    /// every other staying exactly where it was.
+    fn write_down(self, app: &mut GuiApp, m: Metrics) {
+        let merged = app.merged();
+        let queue = Some(self.queue / self.of);
+        let lent = if merged && app.config.ui.merged_even {
+            app.config.ui.merged_even = false;
+            0.0
+        } else {
+            theme::queue_handed_round(self.of, m, queue, app.names_layout(), app.fourth_open())
+        };
+        let ui = &mut app.config.ui;
+        ui.artists_share = Some((self.columns.artists - lent) / self.of);
+        if !merged {
+            ui.albums_share = Some((self.columns.albums - lent) / self.of);
+        }
+        ui.queue_share = queue;
+        ui.side_share = Some(self.side / self.of);
+        if let Some(genres) = self.genres {
+            ui.genres_share = Some(genres / self.of);
+        }
+    }
+}
+
 /// How far a narrow window's strip of columns, with its line of arrows,
 /// reaches down into the foot's band.
 const NARROW_INTO_FOOT: f32 = 24.0;
@@ -1652,14 +1874,16 @@ fn sliding_columns(
     let width = room;
     let gap = theme::SLIDE_GAP;
 
-    let names = app.names_layout().count();
+    let genres = app.genres_open();
+    let names = app.names_layout().count() + usize::from(genres);
     let count = names + 1 + usize::from(app.fourth_open());
     let index = match app.focus {
-        Column::Lists | Column::Artists => 0,
+        Column::Artists => 0,
+        Column::Genres => usize::from(genres),
         Column::Albums if app.merged() => 0,
         Column::Albums => names.saturating_sub(1),
         Column::Tracks => names,
-        Column::Queue => names + 1,
+        Column::Queue | Column::Lists => names + 1,
     }
     .min(count - 1);
 
@@ -1686,6 +1910,10 @@ fn sliding_columns(
     ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
         ui.horizontal_top(|ui| {
             first_column(app, ui, m, palette);
+            if genres {
+                ui.add_space(gap);
+                genres_column(app, ui, m, palette, width);
+            }
             if !app.merged() {
                 ui.add_space(gap);
                 albums_column(app, ui, m, palette);
@@ -1702,19 +1930,19 @@ fn sliding_columns(
     });
 
     let line = Rect::from_min_size(area.left_bottom(), Vec2::new(room, steps_height));
-    let order = strip_order(app, names);
+    let order = strip_order(app);
     column_steps(app, ui, line, &order, index, m, palette);
 }
 
 /// The columns of the sliding strip, left to right: where each one takes the
 /// keyboard, and what the line under the strip calls it.
-fn strip_order(app: &GuiApp, names: usize) -> Vec<(Column, &'static str)> {
-    let mut order: Vec<(Column, &'static str)> = Vec::new();
-    {
-        order.push((Column::Artists, tr!("künstler:innen")));
-        if names > 1 {
-            order.push((Column::Albums, tr!("alben")));
-        }
+fn strip_order(app: &GuiApp) -> Vec<(Column, &'static str)> {
+    let mut order: Vec<(Column, &'static str)> = vec![(Column::Artists, tr!("künstler:innen"))];
+    if app.genres_open() {
+        order.push((Column::Genres, tr!("genres")));
+    }
+    if !app.merged() {
+        order.push((Column::Albums, tr!("alben")));
     }
     order.push((Column::Tracks, if app.merged() { tr!("alben") } else { tr!("titel") }));
     if app.fourth_open() {
@@ -1910,6 +2138,26 @@ enum Handle {
 
 #[cfg(test)]
 mod tests {
+    /// Close stands in the window's corner on either side, and the middle of
+    /// the three is never it: from the left close, small, large, and small,
+    /// large, close where they stand on the right.
+    #[test]
+    fn the_circles_have_close_in_the_corner_on_either_side() {
+        let [close, small, large] = circle_places(true);
+        assert!(close < small && small < large);
+        let [close, small, large] = circle_places(false);
+        assert!(close < large && large < small);
+    }
+
+    /// „kreise" goes without the desktop's bar as „ohne" does; a word from
+    /// nowhere leaves the window its bar.
+    #[test]
+    fn only_circles_and_none_take_the_desktops_bar_away() {
+        assert!(theme::barless("kreise") && theme::barless("ohne"));
+        assert!(!theme::barless("system") && !theme::barless("") && !theme::barless("etwas"));
+        assert!(!theme::barless(&crate::config::UiConfig::default().window_bar));
+    }
+
     #[test]
     fn a_wheel_notch_moves_five_rows_on_linux_and_as_before_on_a_mac() {
         assert_eq!(super::wheel_step("normal", 24.0, false), 120.0);
@@ -2131,8 +2379,8 @@ mod tests {
     /// where the five did, the same gap apart.
     #[test]
     fn the_header_keeps_three_keys_without_the_modes() {
-        let all = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, true, false);
-        let three = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 }, false, false);
+        let all = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0, beside: MODES_BESIDE }, true, false);
+        let three = header_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0, beside: MODES_BESIDE }, false, false);
         assert_eq!(all.len(), 5);
         assert_eq!(three.len(), 3);
         assert_eq!(three[2].right(), 1000.0);
@@ -2146,11 +2394,11 @@ mod tests {
     /// play key the only wide one.
     #[test]
     fn the_keys_line_up_in_the_corner() {
-        let cells = key_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0 });
+        let cells = key_cells(1000.0, 800.0, KeyWidths { play: 50.0, skip: RING_CELL, apart: 0.0, beside: MODES_BESIDE });
         assert_eq!(cells[4].right(), 1000.0);
         assert_eq!(cells[1].width(), 50.0);
         let apart: Vec<f32> = cells.windows(2).map(|pair| pair[1].left() - pair[0].right()).collect();
-        assert_eq!(apart, vec![RING_STEP - RING_CELL, RING_STEP - RING_CELL, MODES_APART, RING_STEP - RING_CELL]);
+        assert_eq!(apart, vec![RING_STEP - RING_CELL, RING_STEP - RING_CELL, MODES_APART, MODES_STEP]);
         for cell in cells {
             assert_eq!(cell.bottom(), 800.0);
             assert_eq!(cell.height(), RING_CELL);
@@ -2159,21 +2407,21 @@ mod tests {
     }
 
     /// In the iPhone's order the five stand repeat, back, play, on, shuffle,
-    /// ending at the corner in one even row — no group set apart — and each
-    /// cell is still found under its own key.
+    /// ending at the corner in one row, the modes as far from the arrows on
+    /// either side, and each cell is still found under its own key.
     #[test]
     fn the_ios_order_puts_the_modes_either_side() {
-        let widths = KeyWidths { play: RING_CELL, skip: 30.0, apart: SIGNS_APART };
+        let widths = KeyWidths { play: RING_CELL, skip: 30.0, apart: SIGNS_APART, beside: MODES_BESIDE_SIGNS };
         let cells = header_cells(1000.0, 800.0, widths, true, true);
         let (back, play, on, repeat, shuffle) = (cells[0], cells[1], cells[2], cells[3], cells[4]);
         assert_eq!(shuffle.right(), 1000.0);
         assert!(repeat.right() < back.left() && back.right() < play.left());
         assert!(play.right() < on.left() && on.right() < shuffle.left());
         let gap = RING_STEP - RING_CELL;
-        assert_eq!(back.left() - repeat.right(), gap);
+        assert_eq!(back.left() - repeat.right(), MODES_BESIDE_SIGNS);
         assert_eq!(play.left() - back.right(), gap + SIGNS_APART);
         assert_eq!(on.left() - play.right(), gap + SIGNS_APART);
-        assert_eq!(shuffle.left() - on.right(), gap);
+        assert_eq!(shuffle.left() - on.right(), MODES_BESIDE_SIGNS);
         assert_eq!(back.width(), 30.0);
         assert_eq!(repeat.width(), RING_CELL);
         assert_eq!(
@@ -2186,13 +2434,13 @@ mod tests {
     /// than repeat stands from shuffle.
     #[test]
     fn signs_give_play_more_air() {
-        let cells = key_cells(1000.0, 800.0, KeyWidths { play: RING_CELL, skip: 30.0, apart: SIGNS_APART });
+        let cells = key_cells(1000.0, 800.0, KeyWidths { play: RING_CELL, skip: 30.0, apart: SIGNS_APART, beside: MODES_BESIDE_SIGNS });
         assert_eq!(cells[0].width(), 30.0);
         assert_eq!(cells[2].width(), 30.0);
         let gap = RING_STEP - RING_CELL;
         assert_eq!(cells[1].left() - cells[0].right(), gap + SIGNS_APART);
         assert_eq!(cells[2].left() - cells[1].right(), gap + SIGNS_APART);
-        assert_eq!(cells[4].left() - cells[3].right(), gap);
+        assert_eq!(cells[4].left() - cells[3].right(), MODES_STEP);
     }
 
     /// Every place reads back as itself, and the places that have been taken

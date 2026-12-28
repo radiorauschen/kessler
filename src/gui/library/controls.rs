@@ -251,82 +251,6 @@ pub(super) const KEY_AIR: f32 = 5.0;
 /// The air between „vol" and its rule.
 pub(super) const VOLUME_GAP: f32 = 10.0;
 
-/// The progress rule: two pixels to look at, a taller strip to grab.
-///
-/// It is drawn whether or not anything is playing — empty, it is the one line
-/// the design keeps, and it holds the header together as a block. The exception
-/// to "no lines" is that this one always turns out to be carrying something:
-/// how far into a track you are, or that there is no track. The chapters on the
-/// timeline `rule`, the starts as shares of the way: heard and not heard as
-/// with music, a mark where each begins — no shade for every other chapter.
-///
-/// `lit`, the chapter pointed at — on the rule or in the list — stands out a
-/// shade more, its number by it.
-fn paint_chapters(ui: &Ui, rule: Rect, starts: &[f32], palette: &Palette, lit: Option<usize>, plated: bool) {
-    if starts.len() < 2 {
-        return;
-    }
-    /// How wide the cut where a chapter begins is.
-    const CUT: f32 = 1.5;
-    let x = |share: f32| rule.left() + rule.width() * share;
-    for (i, &start) in starts.iter().enumerate() {
-        let from = x(start);
-        if i > 0 && from > rule.left() + CUT && from < rule.right() - CUT {
-            let mark = Rect::from_center_size(egui::pos2(from, rule.center().y), Vec2::new(MARK_WIDTH, rule.height() + MARK_OUT * 2.0));
-            ui.painter().rect_filled(mark, 0.0, sharpest(palette));
-        }
-    }
-    let Some(i) = lit.filter(|i| *i < starts.len()) else { return };
-    let from = x(starts[i]);
-    let to = starts.get(i + 1).map_or(rule.right(), |&next| x(next));
-    let inset = if i > 0 { MARK_WIDTH / 2.0 } else { 0.0 };
-    let part = Rect::from_min_max(egui::pos2(from + inset, rule.top()), egui::pos2(to - MARK_WIDTH / 2.0, rule.bottom()));
-    ui.painter().rect_filled(part, 0.0, palette.ink.gamma_multiply(0.25));
-    chapter_number(ui, rule, from, i + 1, plated, palette);
-}
-
-/// How wide a chapter's mark on the timeline is, and how far it stands out
-/// of the rule above and below.
-const MARK_WIDTH: f32 = 2.0;
-const MARK_OUT: f32 = 2.5;
-
-/// The tone of the scheme that stands out most from its ground — the ink, the
-/// accent or the second tone, whichever it is in this scheme — for the
-/// chapters' marks.
-fn sharpest(palette: &Palette) -> Color32 {
-    [palette.ink, palette.accent, palette.mid]
-        .into_iter()
-        .max_by(|a, b| crate::gui::theme::contrast(*a, palette.ground).total_cmp(&crate::gui::theme::contrast(*b, palette.ground)))
-        .unwrap_or(palette.ink)
-}
-
-/// The number of a chapter by the rule at `x`, where it begins. `plated` — the
-/// compact header — on the same plate the volume's figure wears while it is
-/// pulled, above the rule where the window has room, else under it; in the
-/// super compact one, small, in the scheme's sharpest tone on the ground.
-fn chapter_number(ui: &Ui, rule: Rect, x: f32, number: usize, plated: bool, palette: &Palette) {
-    let said = number.to_string();
-    if plated {
-        let above = badge_fits_above(ui, rule.center().y, &said);
-        badge_centred(ui, egui::pos2(x, rule.center().y), &said, above, palette);
-        return;
-    }
-    /// The air between the rule and the figure, and around the figure.
-    const AWAY: f32 = 5.0;
-    const PAD: Vec2 = Vec2::new(4.0, 2.0);
-    let tone = sharpest(palette);
-    let g = text::line(ui, &said, Role::FiguresLabel, tone);
-    let ink = text::ink_size(&g);
-    let above = rule.top() - AWAY - ink.y - PAD.y * 2.0 >= ui.ctx().content_rect().top();
-    let top = if above { rule.top() - AWAY - ink.y - PAD.y * 2.0 } else { rule.bottom() + AWAY };
-    let size = ink + PAD * 2.0;
-    let left = (x - size.x / 2.0).clamp(rule.left(), (rule.right() - size.x).max(rule.left()));
-    let plate = Rect::from_min_size(egui::pos2(left, top), size);
-    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("chapter-number")));
-    painter.rect_filled(plate, MARKER_RADIUS, palette.ground);
-    painter.galley(text::ink_centred(&g, plate), g, tone);
-}
-
 /// The air between a time and the end of the rule it belongs to.
 const TIME_GAP: f32 = 14.0;
 
@@ -347,12 +271,22 @@ pub(super) fn rule_least(app: &GuiApp, ui: &Ui, palette: &Palette, m: Metrics) -
     time + RULE_STROKE_LEAST + m.marker_pad_x * 2.0
 }
 
+/// The progress rule: two pixels to look at, a taller strip to grab.
+///
+/// It is drawn whether or not anything is playing — empty, it is the one line
+/// the design keeps, and it holds the header together as a block. The exception
+/// to "no lines" is that this one always turns out to be carrying something:
+/// how far into a track you are, or that there is no track.
+///
+/// How it is drawn is [`super::timeline`]'s; `above`, whether there is room over
+/// it for the chapters' numbers.
 pub(super) fn progress_rule(
     app: &mut GuiApp,
     ui: &mut Ui,
     palette: &Palette,
     m: Metrics,
     width: f32,
+    above: bool,
 ) {
     const GRAB_HEIGHT: f32 = 14.0;
 
@@ -363,7 +297,24 @@ pub(super) fn progress_rule(
     let has_track = app.player.current_track().is_some();
     let hot = has_track && (response.hovered() || response.dragged());
     let scrubbing = egui::Id::unique("scrubbing");
-    let in_the_time = has_track && response.dragged() && !badge_fits_above(ui, strip.center().y, "0:00");
+    let starts = if has_track { app.playing_chapter_starts() } else { Vec::new() };
+    let mut shown = Shown {
+        look: TimelineLook::of(&app.config.ui),
+        whose: "header",
+        starts: &starts,
+        progress: 0.0,
+        colour: palette.accent,
+        loaded: 0.0,
+        hot: 0.0,
+        knob: 0.0,
+        held: response.dragged(),
+        lit: None,
+        named: None,
+        above,
+        plated: PlayingAt::now(&app.config.ui) != PlayingAt::SuperCompact,
+    };
+    let clear = strip.center().y - shown.reaches_up(ui);
+    let in_the_time = has_track && response.dragged() && !badge_fits_above(ui, clear, "0:00");
     let pushed_to = in_the_time
         .then(|| ui.data(|d| d.get_temp::<f32>(scrubbing)))
         .flatten()
@@ -417,69 +368,71 @@ pub(super) fn progress_rule(
     if let Some(fraction) = held {
         ui.data_mut(|d| d.insert_temp(scrubbing, fraction as f32));
     }
+    let progress = held
+        .map(|f| f as f32)
+        .unwrap_or_else(|| app.player.progress().clamp(0.0, 1.0) as f32);
+    (shown.progress, shown.colour) = match (has_track, app.scan_fraction()) {
+        (true, _) => (progress, palette.accent),
+        (false, Some(scan)) => (scan, palette.mid),
+        (false, None) => (0.0, palette.accent),
+    };
+    let length = app.player.duration().as_secs_f64();
+    if let Some(reach) = app.player.reach().filter(|_| has_track && length > 0.0) {
+        shown.loaded = (reach / length).clamp(0.0, 1.0) as f32;
+    }
+    shown.hot = swell(ui, "timeline", hot);
+    shown.knob = knob_swell(ui, "timeline", hot);
+    let rule = shown.rule(strip);
+
+    let mut chapter_meant = None;
+    let mut on_a_number = None;
+    let mut hand_at = response.hover_pos().filter(|_| response.hovered()).map(|at| at.x);
+    for number in shown.numbers(ui, rule) {
+        let id = egui::Id::unique(("timeline-number", number.chapter));
+        let response = ui.interact(number.ink.expand(NUMBER_PLATE), id, Sense::click());
+        if response.hovered() {
+            on_a_number = Some(number.chapter);
+            hand_at = Some(number.ink.center().x);
+        }
+        if response.clicked() {
+            chapter_meant = Some(number.chapter);
+        }
+    }
     let landed = if response.drag_stopped() {
         let last = ui.data(|d| d.get_temp::<f32>(scrubbing)).map(f64::from);
         ui.data_mut(|d| d.remove_temp::<f32>(scrubbing));
         last.or_else(|| response.interact_pointer_pos().map(|at| fraction_at(at.x)))
     } else if response.clicked() {
-        response.interact_pointer_pos().map(|at| fraction_at(at.x))
+        let at = response.interact_pointer_pos();
+        chapter_meant = at.and_then(|at| shown.disc_under(ui, rule, at.x));
+        at.filter(|_| chapter_meant.is_none()).map(|at| fraction_at(at.x))
     } else {
         None
     };
-    if has_track {
-        if let Some(fraction) = landed {
-            if !app.player.seek_to_fraction(fraction) {
-                app.set_status(tr!("dieses format lässt sich nicht spulen"));
-            }
-        }
-    }
 
-    let (height, _) = rule_swell(swell(ui, "timeline", hot));
-    let knob = knob_swell(ui, "timeline", hot);
-    let top = strip.center().y - height / 2.0;
-    let rule = Rect::from_min_size(
-        egui::pos2(strip.left(), top),
-        Vec2::new(strip.width(), height),
-    );
-    paint_rule(ui, rule, palette.rule);
     if has_track {
-        let length = app.player.duration().as_secs_f64();
-        if let Some(reach) = app.player.reach().filter(|_| length > 0.0) {
-            let share = (reach / length).clamp(0.0, 1.0) as f32;
-            if share > 0.0 {
-                let loaded = Rect::from_min_size(rule.min, Vec2::new(rule.width() * share, height));
-                paint_rule(ui, loaded, palette.accent_faint);
-            }
-        }
-    }
-
-    let progress = held
-        .map(|f| f as f32)
-        .unwrap_or_else(|| app.player.progress().clamp(0.0, 1.0) as f32);
-    let (fraction, colour) = match (has_track, app.scan_fraction()) {
-        (true, _) => (progress, palette.accent),
-        (false, Some(scan)) => (scan, palette.mid),
-        (false, None) => (0.0, palette.accent),
-    };
-    if fraction > 0.0 {
-        let filled = Rect::from_min_size(rule.min, Vec2::new(rule.width() * fraction, height));
-        paint_rule(ui, filled, colour);
-    }
-    if has_track {
-        let starts = app.playing_chapter_starts();
-        let share = held.map(|f| f as f32).or_else(|| {
-            response.hovered().then(|| response.hover_pos().map(|at| fraction_at(at.x) as f32)).flatten()
+        let hand = response.hover_pos().filter(|_| response.hovered());
+        let under = on_a_number.or_else(|| match held {
+            Some(share) => shown.chapter_under_share(share as f32),
+            None => hand.and_then(|at| shown.chapter_under(ui, rule, at.x)),
         });
-        let under = share.filter(|_| starts.len() > 1).map(|s| starts.iter().rposition(|start| *start <= s).unwrap_or(0));
         point_at_chapter(ui.ctx(), ON_THE_RULE, under);
-        let lit = under.or_else(|| pointed_chapter(ui.ctx(), IN_THE_LIST));
-        let plated = PlayingAt::now(&app.config.ui) != PlayingAt::SuperCompact;
-        paint_chapters(ui, rule, &starts, palette, lit, plated);
+        shown.lit = under.or_else(|| pointed_chapter(ui.ctx(), IN_THE_LIST));
+        shown.named = under
+            .zip(hand_at)
+            .filter(|_| held.is_none())
+            .and_then(|(chapter, x)| app.podcasts.playing_chapters.get(chapter).map(|chapter| (x, chapter.title.clone())))
+            .filter(|(_, title)| !title.trim().is_empty());
     }
+    shown.paint(ui, strip, palette);
 
-    if knob > height / 2.0 {
-        let at = egui::pos2(rule.left() + rule.width() * progress, rule.center().y);
-        knob_at(ui, at, knob, height, colour);
+    let went = match (chapter_meant, landed) {
+        (Some(chapter), _) => app.go_to_chapter(chapter),
+        (None, Some(fraction)) if has_track => app.player.seek_to_fraction(fraction),
+        _ => true,
+    };
+    if !went {
+        app.set_status(tr!("dieses format lässt sich nicht spulen"));
     }
 
     if has_track && !in_the_time {
@@ -487,7 +440,7 @@ pub(super) fn progress_rule(
             let seconds = fraction * app.player.duration().as_secs_f64();
             badge(
                 ui,
-                egui::pos2(pointer.x, rule.center().y),
+                egui::pos2(pointer.x, clear),
                 &text::duration(seconds.max(0.0) as u64),
                 true,
                 palette,
@@ -611,7 +564,7 @@ fn station_rule(app: &GuiApp, ui: &Ui, strip: Rect, palette: &Palette) -> (f32, 
 /// A box with corners rounded by `radius`, any fraction of a point, as one
 /// outline — so that a colour faded in or out is even all over, with no
 /// overlaps.
-fn rounded_box(painter: &egui::Painter, rect: Rect, radius: f32, colour: Color32) {
+pub(super) fn rounded_box(painter: &egui::Painter, rect: Rect, radius: f32, colour: Color32) {
     let r = radius.clamp(0.0, rect.width().min(rect.height()) / 2.0);
     if r < 0.05 {
         painter.rect_filled(rect, 0, colour);
@@ -738,11 +691,11 @@ impl Show {
 }
 
 /// Eased at both ends, 0 to 1.
-fn ease_in_out(t: f32) -> f32 {
+pub(super) fn ease_in_out(t: f32) -> f32 {
     0.5 - 0.5 * (t.clamp(0.0, 1.0) * std::f32::consts::PI).cos()
 }
 
-fn lerp_colour(a: Color32, b: Color32, t: f32) -> Color32 {
+pub(super) fn lerp_colour(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
@@ -827,7 +780,6 @@ pub(super) fn paint_key(
     label: &str,
     role: Role,
     letters: Color32,
-    on: bool,
     hovered: bool,
     palette: &Palette,
 ) {
@@ -842,14 +794,9 @@ pub(super) fn paint_key(
     if role != Role::Label {
         if let Some(mark) = KeyMark::of(label) {
             let colour = letters;
-            let muto = crate::gui::glyphs::signs_there();
             let sign = matches!(mark, KeyMark::Shuffle | KeyMark::Repeat | KeyMark::RepeatOne);
-            let drawn = if key_signs() || (sign && muto) {
-                crate::gui::glyphs::paint_sized(ui, mark.sign(on), plate.center(), colour, crate::gui::glyphs::SIGN_SIZE)
-            } else {
-                let size = if muto { crate::gui::glyphs::SIGN_SIZE } else { crate::gui::glyphs::MARK_SIZE };
-                crate::gui::glyphs::paint_sized(ui, mark.glyph(), plate.center(), colour, size)
-            };
+            let glyph = if key_signs() || (sign && crate::gui::glyphs::signs_there()) { mark.sign() } else { mark.glyph() };
+            let drawn = crate::gui::glyphs::paint_sized(ui, glyph, plate.center(), colour, marks_size());
             if !drawn {
                 paint_mark(ui, mark, plate.center(), colour);
             }
@@ -894,19 +841,14 @@ impl KeyMark {
         }
     }
 
-    /// The same mark among Muto's signs: shuffle and the repeats in its
-    /// heavier stroke while `on`, so the sign itself says the mode runs, as
-    /// well as the accent.
-    pub(super) fn sign(self, on: bool) -> crate::gui::glyphs::Mark {
+    /// The same mark among Muto's signs.
+    pub(super) fn sign(self) -> crate::gui::glyphs::Mark {
         use crate::gui::glyphs::Mark;
         match self {
             Self::Back => Mark::SignBack,
             Self::On => Mark::SignOn,
-            Self::Shuffle if on => Mark::SignShuffleOn,
             Self::Shuffle => Mark::SignShuffle,
-            Self::Repeat if on => Mark::SignRepeatOn,
             Self::Repeat => Mark::SignRepeat,
-            Self::RepeatOne if on => Mark::SignRepeatOneOn,
             Self::RepeatOne => Mark::SignRepeatOne,
         }
     }
@@ -1028,6 +970,12 @@ fn step_signs() -> bool {
         && crate::gui::glyphs::signs_there()
 }
 
+/// How big the arrows, repeat and shuffle are set: small beside words, as large
+/// as the signs where back and on are signs.
+fn marks_size() -> f32 {
+    if step_signs() { crate::gui::glyphs::SIGN_SIZE } else { crate::gui::glyphs::MARK_SIZE }
+}
+
 /// The labels of the keys that carry Muto's signs — see `glyphs`. Only
 /// names: what is drawn is the glyph.
 const SIGN_PLAY: &str = "play-sign";
@@ -1130,6 +1078,23 @@ pub(super) const PLAY_PAD: f32 = 9.0;
 /// [`CONTROL_GAP`] from mark to mark.
 pub(super) const MODES_APART: f32 = CONTROL_GAP - 2.0 * KEY_AIR;
 
+/// The air between repeat and shuffle where they stand side by side. Their
+/// signs are the widest of the row and nearly fill their cells: at the other
+/// keys' spacing they ran together.
+pub(super) const MODES_STEP: f32 = 8.0;
+
+/// In the iPhone's order, the air between repeat and back, and between on and
+/// shuffle: so much that from sign to sign it is as far as from back to the
+/// word on the play key, and the row is even to the eye.
+pub(super) const MODES_BESIDE: f32 = 10.0;
+
+/// The same where back and on are signs, larger ones, beside a word.
+pub(super) const MODES_BESIDE_TRIANGLES: f32 = 12.0;
+
+/// The same where play is a sign too, which stands nearer to its neighbors
+/// than a word does.
+pub(super) const MODES_BESIDE_SIGNS: f32 = 9.0;
+
 /// How wide the play key is: the wider of its two words, plus its air, and
 /// never narrower than the other keys. Fixed, so the arrows either side do not
 /// move when it changes its word.
@@ -1153,6 +1118,8 @@ pub(super) struct KeyWidths {
     pub skip: f32,
     /// Added to the gap either side of play.
     pub apart: f32,
+    /// In the iPhone's order, the gap between a mode and the arrow by it.
+    pub beside: f32,
 }
 
 /// The air either side of play added under signs: the three marks are of a
@@ -1160,7 +1127,12 @@ pub(super) struct KeyWidths {
 pub(super) const SIGNS_APART: f32 = 4.0;
 
 pub(super) fn key_widths(ui: &Ui, palette: &Palette) -> KeyWidths {
-    KeyWidths { play: play_key_width(ui, palette), skip: skip_key_width(ui), apart: if key_signs() { SIGNS_APART } else { 0.0 } }
+    let (apart, beside) = match (key_signs(), step_signs()) {
+        (true, _) => (SIGNS_APART, MODES_BESIDE_SIGNS),
+        (false, true) => (0.0, MODES_BESIDE_TRIANGLES),
+        (false, false) => (0.0, MODES_BESIDE),
+    };
+    KeyWidths { play: play_key_width(ui, palette), skip: skip_key_width(ui), apart, beside }
 }
 
 /// How wide back and on are: a mark's cell, or under signs as wide as the
@@ -1183,7 +1155,7 @@ pub(super) fn skip_key_width(ui: &Ui) -> f32 {
 /// Lifted out so the arithmetic can be checked without a window.
 pub(super) fn key_cells(right: f32, bottom: f32, widths: KeyWidths) -> [Rect; 5] {
     let gap = RING_STEP - RING_CELL;
-    let after = [gap + widths.apart, gap + widths.apart, MODES_APART, gap];
+    let after = [gap + widths.apart, gap + widths.apart, MODES_APART, MODES_STEP];
     let widths = [widths.skip, widths.play, widths.skip, RING_CELL, RING_CELL];
     let mut cells = [Rect::NOTHING; 5];
     let mut x = right;
@@ -1201,18 +1173,19 @@ pub(super) fn key_cells(right: f32, bottom: f32, widths: KeyWidths) -> [Rect; 5]
 }
 
 /// The five keys in the order kessler on the iPhone sets them: repeat, back,
-/// play, on, shuffle — one row, the air the same between every two, play a
-/// little further from back and on under signs as in the usual order. Handed
+/// play, on, shuffle — one row, the signs as far from each other all along it
+/// ([`MODES_BESIDE`]), play a little further from back and on under signs as
+/// in the usual order. Handed
 /// back by key as [`key_cells`] does (back, play, on, repeat, shuffle), so
 /// whatever is pressed means the same thing in either order; only where each
 /// stands differs. The row ends at `right`.
 pub(super) fn ios_key_cells(right: f32, bottom: f32, widths: KeyWidths) -> [Rect; 5] {
     let gap = RING_STEP - RING_CELL;
     let row = [
-        (3, RING_CELL, gap),
+        (3, RING_CELL, widths.beside),
         (0, widths.skip, gap + widths.apart),
         (1, widths.play, gap + widths.apart),
-        (2, widths.skip, gap),
+        (2, widths.skip, widths.beside),
         (4, RING_CELL, 0.0),
     ];
     let mut cells = [Rect::NOTHING; 5];
@@ -1269,7 +1242,8 @@ pub(super) enum Key {
 pub(super) fn key_colour(key: Key, palette: &Palette) -> Color32 {
     match key {
         Key::Play(true) | Key::Switch(true) => palette.accent,
-        Key::Plain | Key::Play(false) | Key::Switch(false) => palette.mid,
+        Key::Plain | Key::Play(false) => palette.mid,
+        Key::Switch(false) => palette.off(),
     }
 }
 
@@ -1301,7 +1275,7 @@ pub(super) fn queue_mode_keys(app: &mut GuiApp, ui: &mut Ui, left: f32, middle: 
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        paint_key(ui, plate, label, role, key_colour(Key::Switch(on), palette), on, response.hovered(), palette);
+        paint_key(ui, plate, label, role, key_colour(Key::Switch(on), palette), response.hovered(), palette);
         if response.clicked() {
             if index == 0 {
                 app.player.toggle_repeat();
@@ -1309,13 +1283,26 @@ pub(super) fn queue_mode_keys(app: &mut GuiApp, ui: &mut Ui, left: f32, middle: 
                 app.player.toggle_shuffle();
             }
         }
-        x = plate.right() + (RING_STEP - RING_CELL);
+        x = plate.right() + MODES_STEP;
     }
-    x - (RING_STEP - RING_CELL)
+    x - MODES_STEP
+}
+
+/// The transport's keys as they stand under the look chosen, while something
+/// plays: by the order [`header_cells`] hands their places back in.
+pub(super) fn preview_key(index: usize) -> (&'static str, Role, Key) {
+    match index {
+        0 => (if step_signs() { SIGN_BACK } else { RING[0] }, Role::Content, Key::Plain),
+        1 if key_signs() => (SIGN_PAUSE, Role::Content, Key::Play(true)),
+        1 => (play_words()[1], Role::Label, Key::Play(true)),
+        2 => (if step_signs() { SIGN_ON } else { RING[1] }, Role::Content, Key::Plain),
+        3 => (RING[2], Role::Content, Key::Switch(false)),
+        _ => (RING[3], Role::Content, Key::Switch(false)),
+    }
 }
 
 /// How wide the two keys over the queue are.
-pub(super) const QUEUE_MODES_WIDTH: f32 = RING_CELL * 2.0 + (RING_STEP - RING_CELL);
+pub(super) const QUEUE_MODES_WIDTH: f32 = RING_CELL * 2.0 + MODES_STEP;
 
 /// The transport, standing in the corner all the time: back, play, on,
 /// repeat, shuffle — the play key between the two arrows; or, in the
@@ -1373,7 +1360,7 @@ pub(super) fn transport_keys(
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        paint_key(ui, plate, &label, role, key_colour(key, palette), key == Key::Switch(true), response.hovered(), palette);
+        paint_key(ui, plate, &label, role, key_colour(key, palette), response.hovered(), palette);
     }
 
     let outcome = match pressed {

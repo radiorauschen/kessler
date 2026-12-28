@@ -289,7 +289,7 @@ impl Weighed {
             station_abouts: pile(&c("radio-about")),
             station_pictures: pile(&c("radio-logos")) + pile(&c("radio-covers")),
             programmes: pile(&c("radio-shows")),
-            radio_heard: pile(&c("radio-heard.toml")),
+            radio_heard: pile(&c("radio-heard.toml")) + pile(&c("radio-tuned.toml")),
             artists,
             history: pile(&d("hoerverlauf.toml")),
             settings: pile(&c("config.toml")) + pile(&c("gehoert.toml")) + pile(&c("sync.toml")),

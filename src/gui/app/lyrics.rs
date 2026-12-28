@@ -4,25 +4,13 @@ use crate::gui::*;
 use crate::library::lyrics;
 
 impl GuiApp {
-    /// `y`: the words of the song into the side, or out of it again.
+    /// `y`: the words of the song into the side, or out of it again. Not in
+    /// the podcasts, which have no place for them: they would open unseen,
+    /// and closing them take the queue along.
     pub fn toggle_lyrics(&mut self) {
-        if self.lyrics_open {
-            self.lyrics_open = false;
-            self.follow_the_playing();
-            return;
+        if !self.showing_podcasts() {
+            self.toggle_side(Fourth::Lyrics);
         }
-        if !self.all_sides() {
-            if self.device_shown() {
-                self.close_device_panel();
-            }
-            self.log_open = false;
-            self.artist_open = false;
-            self.artist_form = None;
-            self.gaps.open = false;
-            self.eq_open = false;
-        }
-        self.lyrics_open = true;
-        self.leave_the_left();
     }
 
     /// Whose words the column shows: what is playing, to read along; when

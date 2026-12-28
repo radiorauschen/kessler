@@ -38,9 +38,9 @@ impl GuiApp {
         }
 
         if self.row_menu.is_some() {
-            let down = taken(ctx, NONE, Key::ArrowDown) + taken(ctx, NONE, Key::J) + taken(ctx, NONE, Key::Tab);
-            let up = taken(ctx, NONE, Key::ArrowUp) + taken(ctx, NONE, Key::K) + taken(ctx, SHIFT, Key::Tab);
-            self.row_menu_step += down as i32 - up as i32;
+            let down = taken(ctx, NONE, Key::ArrowDown) + taken(ctx, NONE, Key::J);
+            let up = taken(ctx, NONE, Key::ArrowUp) + taken(ctx, NONE, Key::K);
+            self.row_menu_step += down as i32 - up as i32 + tabbed(ctx);
             let right = taken(ctx, NONE, Key::ArrowRight) + taken(ctx, NONE, Key::L);
             let left = taken(ctx, NONE, Key::ArrowLeft) + taken(ctx, NONE, Key::H);
             self.row_menu_side += right as i32 - left as i32;
@@ -84,11 +84,17 @@ impl GuiApp {
                 self.handle_seed_keys(ctx);
                 return Ok(());
             }
-            if pressed(ctx, NONE, Key::Escape) || pressed(ctx, NONE, Key::M) {
+            if pressed(ctx, NONE, Key::Escape) {
+                if !crate::gui::menu::leave_page(self, ctx) {
+                    self.menu_open = false;
+                }
+                return Ok(());
+            }
+            if pressed(ctx, NONE, Key::M) {
                 self.menu_open = false;
                 return Ok(());
             }
-            use crate::gui::menu::{step_tab, with_menu_keys, Press};
+            use crate::gui::menu::{leave_page, step_tab, with_menu_keys, Press};
             if pressed(ctx, SHIFT, Key::H) || pressed(ctx, SHIFT, Key::ArrowLeft) || pressed(ctx, NONE, Key::OpenBracket) {
                 step_tab(self, -1);
             }
@@ -103,12 +109,12 @@ impl GuiApp {
                     }
                 }
             }
-            let down = (taken(ctx, NONE, Key::J) + taken(ctx, NONE, Key::ArrowDown) + taken(ctx, NONE, Key::Tab)) as isize;
-            let up = (taken(ctx, NONE, Key::K) + taken(ctx, NONE, Key::ArrowUp) + taken(ctx, SHIFT, Key::Tab)) as isize;
+            let down = (taken(ctx, NONE, Key::J) + taken(ctx, NONE, Key::ArrowDown)) as isize;
+            let up = (taken(ctx, NONE, Key::K) + taken(ctx, NONE, Key::ArrowUp)) as isize;
             let (h, l) = (taken(ctx, NONE, Key::H) as isize, taken(ctx, NONE, Key::L) as isize);
             let (arrow_left, arrow_right) =
                 (taken(ctx, NONE, Key::ArrowLeft) as isize, taken(ctx, NONE, Key::ArrowRight) as isize);
-            let mut by = down - up + 10 * taken(ctx, NONE, Key::PageDown) as isize - 10 * taken(ctx, NONE, Key::PageUp) as isize;
+            let mut by = down - up + tabbed(ctx) as isize + 10 * taken(ctx, NONE, Key::PageDown) as isize - 10 * taken(ctx, NONE, Key::PageUp) as isize;
             if pressed(ctx, NONE, Key::Home) {
                 by = isize::MIN / 2;
             }
@@ -120,6 +126,8 @@ impl GuiApp {
                 return Ok(());
             }
             let mut tab_by = 0;
+            let mut back = false;
+            let paged = self.menu_page.is_some();
             with_menu_keys(ctx, |keys| {
                 let last = keys.count.saturating_sub(1) as isize;
                 let (left, right) = if keys.tabbed {
@@ -138,6 +146,8 @@ impl GuiApp {
                 } else if let Some(at) = keys.cursor {
                     if keys.on_slider && (left > 0 || right > 0) {
                         keys.press = if left > 0 { Press::Less } else { Press::More };
+                    } else if paged && left > 0 {
+                        back = true;
                     } else if keys.tabbed && left > 0 {
                         keys.on_tabs = true;
                         keys.cursor = None;
@@ -147,6 +157,8 @@ impl GuiApp {
                     } else if right > 0 || act {
                         keys.press = Press::Act;
                     }
+                } else if paged && left > 0 {
+                    back = true;
                 } else if keys.tabbed && left > 0 {
                     keys.on_tabs = true;
                 } else if by != 0 {
@@ -158,6 +170,9 @@ impl GuiApp {
                     keys.follow = true;
                 }
             });
+            if back {
+                leave_page(self, ctx);
+            }
             if tab_by != 0 {
                 step_tab(self, tab_by);
             }
@@ -246,7 +261,7 @@ impl GuiApp {
             return Ok(());
         }
 
-        if self.transferring() && pressed(ctx, NONE, Key::Escape) {
+        if self.transferring() && !self.copying() && pressed(ctx, NONE, Key::Escape) {
             self.close_transfer();
             return Ok(());
         }
@@ -306,23 +321,38 @@ impl GuiApp {
         }
         self.field_art.let_go();
 
-        if self.showing_podcasts() {
+        if self.handle_side_choice_keys(ctx) {
+            return Ok(());
+        }
+
+        let page = self.handle_page_keys(ctx)?;
+
+        if self.showing_podcasts() && page.is_none_or(|page| page == super::EPISODE_PAGE) {
             self.handle_podcast_keys(ctx);
         }
         if self.showing_radio() {
-            self.handle_radio_keys(ctx);
+            if page.is_none() {
+                self.handle_radio_keys(ctx);
+            }
             self.focus = Column::Artists;
         }
-        let music = !self.showing_radio() && !self.showing_podcasts();
+        let music = !self.showing_radio() && !self.showing_podcasts() && page.is_none();
 
         if pressed(ctx, NONE, Key::V) || pressed(ctx, NONE, Key::Menu) || pressed(ctx, SHIFT, Key::F10) {
             self.open_row_menu_by_key(ctx);
             return Ok(());
         }
 
+        for _ in 0..taken(ctx, SHIFT, Key::S) {
+            self.turn_order_here(page.is_some())?;
+        }
+        if pressed(ctx, SHIFT, Key::P) {
+            self.go_to_playing();
+            return Ok(());
+        }
+
         if pressed(ctx, NONE, Key::Escape) {
-            let similar = self.radio.as_mut().and_then(|r| r.similar.take().map(|_| r.cursor = 0));
-            if similar.is_none() {
+            if !(self.showing_radio() && self.step_back_in_radio()) {
                 self.let_go();
             }
         }
@@ -430,24 +460,15 @@ impl GuiApp {
             }
             self.move_selection(down as i32 - up as i32)?;
         }
-        if self.showing_podcasts() && (left > 0 || right > 0) {
-            crate::gui::library::step_podcast_strip(ctx, right as isize - left as isize);
-        } else {
-            if left > 0 {
-                self.focus_column(self.focus.left())?;
-            }
-            if right > 0 {
-                self.focus_column(self.focus.right())?;
-            }
+        if music && left > 0 {
+            self.step_left()?;
         }
-        if pressed(ctx, NONE, Key::Tab) {
-            let first = Column::Artists;
-            let to = match self.focus {
-                Column::Tracks if self.queue_open() || self.lists_open() => Column::Queue,
-                Column::Tracks | Column::Queue | Column::Lists => first,
-                _ => Column::Tracks,
-            };
-            self.focus_column(to)?;
+        if music && right > 0 {
+            self.step_right()?;
+        }
+        let tabs = tabbed(ctx);
+        if music && tabs != 0 {
+            self.tab_on(tabs < 0)?;
         }
 
         if marked && pressed(ctx, NONE, Key::Enter) {
@@ -525,14 +546,7 @@ impl GuiApp {
             self.menu_open = true;
         }
         if self.showing_podcasts() && pressed(ctx, NONE, Key::W) {
-            if self.podcasts.info_open || self.log_open {
-                self.podcasts.info_open = false;
-                self.log_open = false;
-                self.config.ui.podcast_queue = true;
-            } else {
-                self.config.ui.podcast_queue = !self.config.ui.podcast_queue;
-            }
-            self.save_config();
+            self.toggle_episode_queue();
         } else if !self.showing_radio() && !self.showing_ipod() && pressed(ctx, NONE, Key::W) {
             self.toggle_queue();
         }
@@ -569,7 +583,11 @@ impl GuiApp {
         if pressed(ctx, NONE, Key::Z) {
             self.toggle_eq();
         }
-        if self.showing_radio() || self.showing_podcasts() {
+        if self.showing_radio() {
+            if pressed(ctx, NONE, Key::U) {
+                self.toggle_radio_songs();
+            }
+        } else if self.showing_podcasts() {
         } else if pressed(ctx, SHIFT, Key::U) {
             self.go_to_lists()?;
         } else if pressed(ctx, NONE, Key::U) {
@@ -578,7 +596,7 @@ impl GuiApp {
         if !music {
         } else if pressed(ctx, Modifiers::COMMAND, Key::A) {
             match self.focus {
-                Column::Tracks | Column::Albums => self.select_all_tracks(),
+                Column::Tracks | Column::Albums | Column::Genres => self.select_all_tracks(),
                 Column::Queue if self.editing.is_none() => self.pick_all_queued(),
                 _ => {}
             }
@@ -735,7 +753,6 @@ impl GuiApp {
         use egui::{Key, Modifiers};
 
         const NONE: Modifiers = Modifiers::NONE;
-        const SHIFT: Modifiers = Modifiers::SHIFT;
 
         let taken =
             |m: Modifiers, k: Key| -> usize { ctx.input_mut(|i| i.count_and_consume_key(m, k)) };
@@ -773,10 +790,11 @@ impl GuiApp {
             }
         }
 
-        for _ in 0..taken(NONE, Key::Tab) + taken(NONE, Key::ArrowDown) {
+        let tabs = tabbed(ctx);
+        for _ in 0..taken(NONE, Key::ArrowDown) + tabs.max(0) as usize {
             editor.step(1);
         }
-        for _ in 0..taken(SHIFT, Key::Tab) + taken(NONE, Key::ArrowUp) {
+        for _ in 0..taken(NONE, Key::ArrowUp) + (-tabs).max(0) as usize {
             editor.step(-1);
         }
         for _ in 0..taken(NONE, Key::ArrowLeft) {
@@ -852,10 +870,11 @@ impl GuiApp {
                 form.entry().clear();
             }
         }
-        for _ in 0..taken(NONE, Key::Tab) + taken(NONE, Key::ArrowDown) {
+        let tabs = tabbed(ctx);
+        for _ in 0..taken(NONE, Key::ArrowDown) + tabs.max(0) as usize {
             form.step(1);
         }
-        for _ in 0..taken(SHIFT, Key::Tab) + taken(NONE, Key::ArrowUp) {
+        for _ in 0..taken(NONE, Key::ArrowUp) + (-tabs).max(0) as usize {
             form.step(-1);
         }
         for _ in 0..taken(NONE, Key::ArrowLeft) {
@@ -1130,28 +1149,34 @@ impl GuiApp {
     fn open_row_menu_by_key(&mut self, ctx: &egui::Context) {
         use crate::gui::library::cursor_row;
         use crate::gui::{About, RowMenu};
-        let asked: Option<(About, &'static str)> = if self.showing_podcasts() {
+        let asked: Option<(About, &'static str)> = if self.page_in_hand().is_some_and(|page| page != super::EPISODE_PAGE) {
+            None
+        } else if self.showing_podcasts() {
             let (list, _) = self.podcasts.episodes(self.config.ui.podcast_show_archived);
             let looked = self.podcasts.episode.as_ref().map(|(e, _)| e.id.clone());
             let at = looked.and_then(|id| list.iter().position(|(e, _)| e.id == id));
-            let podcast = self.podcasts.chosen.as_ref().and_then(|c| self.podcasts_listed().iter().position(|s| s.feed == c.feed));
+            let queued = self.podcasts.queue_cursor.as_ref().and_then(|id| self.podcast_queue_rows().iter().position(|(e, _)| e.id == *id));
+            let beside = self.podcast_beside();
+            let podcast = beside.as_ref().or(self.podcasts.chosen.as_ref()).and_then(|c| self.podcasts_listed().iter().position(|s| s.feed == c.feed));
             match (self.podcasts.focus, at, podcast) {
-                (1, Some(at), _) => Some((About::Episode(at), "episode")),
-                (0, _, Some(at)) if !self.podcasts.only_fetched && !self.podcasts.only_starred && !self.podcasts.only_open => Some((About::Podcast(at), "podcast")),
+                (1 | 2, Some(at), _) => Some((About::Episode(at), "episode")),
+                (3, ..) => queued.map(|at| (About::QueuedEpisode(at), "podcast-queue")),
+                (0, _, Some(at)) => Some((About::Podcast(at), "podcast")),
                 _ => None,
             }
         } else if self.showing_radio() {
-            let cursor = self.radio.as_ref().map(|r| r.cursor);
+            let cursor = self.radio.as_ref().filter(|_| self.radio_door().is_none()).map(|r| r.cursor);
             match (self.radio_heard_keys, cursor) {
                 (None, Some(at)) if at < self.radio_listed().len() => Some((About::Station(at), "station")),
                 _ => None,
             }
         } else {
-            let first_name = crate::gui::ArtistRow::Named(0).index();
+            let name = match crate::gui::ArtistRow::at(self.artist_index) {
+                crate::gui::ArtistRow::Named(at) if at < self.artists.len() => Some(at),
+                _ => self.name_beside(),
+            };
             match self.focus {
-                Column::Artists if self.artist_index >= first_name && self.artist_index - first_name < self.artists.len() => {
-                    Some((About::Artist(self.artist_index - first_name), "artists"))
-                }
+                Column::Artists if name.is_some() => name.map(|at| (About::Artist(at), "artists")),
                 Column::Albums if self.album_index >= 1 && self.album_index - 1 < self.albums.len() => Some((About::Album(self.album_index - 1), "albums")),
                 Column::Tracks if !self.tracks.is_empty() => {
                     self.unmarked = false;
@@ -1221,6 +1246,81 @@ fn emacs_keys(ctx: &egui::Context) {
             }
         }
     });
+}
+
+/// How far `tab` goes: on with each press, back with shift held. The two are
+/// asked for in that order everywhere, since a plain check takes the key with
+/// shift held as well.
+pub(super) fn tabbed(ctx: &egui::Context) -> i32 {
+    use egui::{Key, Modifiers};
+    ctx.input_mut(|i| {
+        let back = i.count_and_consume_key(Modifiers::SHIFT, Key::Tab) as i32;
+        i.count_and_consume_key(Modifiers::NONE, Key::Tab) as i32 - back
+    })
+}
+
+/// The column `tab` goes to: the names, the genres while they are open
+/// (`genres`), the records where they have a column of their own (`albums`),
+/// the tracks, the one beside them where it is open (`fourth`), and round
+/// again. `back` the other way.
+pub(super) fn column_by_tab(from: Column, genres: bool, albums: bool, fourth: bool, back: bool) -> Column {
+    let stops: Vec<Column> = [
+        (Column::Artists, true),
+        (Column::Genres, genres),
+        (Column::Albums, albums),
+        (Column::Tracks, true),
+        (Column::Queue, fourth),
+    ]
+    .into_iter()
+    .filter_map(|(column, there)| there.then_some(column))
+    .collect();
+    let from = if from == Column::Lists { Column::Queue } else { from };
+    let at = stops.iter().position(|c| *c == from).unwrap_or(0);
+    stops[(at + if back { stops.len() - 1 } else { 1 }) % stops.len()]
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+    use eframe::egui::{Event, Key, Modifiers};
+
+    #[test]
+    fn tab_goes_on_and_with_shift_back() {
+        let tab = |modifiers| Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers };
+        let steps = |events: Vec<Event>| {
+            let ctx = egui::Context::default();
+            let mut steps = 0;
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| steps = tabbed(ui.ctx())).textures_delta.clear();
+            steps
+        };
+        assert_eq!(steps(vec![]), 0);
+        assert_eq!(steps(vec![tab(Modifiers::NONE)]), 1);
+        assert_eq!(steps(vec![tab(Modifiers::SHIFT)]), -1);
+        assert_eq!(steps(vec![tab(Modifiers::NONE), tab(Modifiers::NONE), tab(Modifiers::SHIFT)]), 1);
+    }
+
+    #[test]
+    fn shift_tab_undoes_tab() {
+        for which in 0..8 {
+            let (genres, albums, fourth) = (which & 1 != 0, which & 2 != 0, which & 4 != 0);
+            let mut at = Column::Artists;
+            let mut round = vec![at];
+            loop {
+                let next = column_by_tab(at, genres, albums, fourth, false);
+                assert_eq!(column_by_tab(next, genres, albums, fourth, true), at);
+                if next == Column::Artists {
+                    break;
+                }
+                round.push(next);
+                at = next;
+            }
+            assert_eq!(round.contains(&Column::Genres), genres);
+            assert_eq!(round.contains(&Column::Albums), albums);
+            assert_eq!(round.contains(&Column::Queue), fourth);
+            assert_eq!(round.len(), 2 + usize::from(genres) + usize::from(albums) + usize::from(fourth));
+        }
+        assert_eq!(column_by_tab(Column::Lists, true, true, true, true), Column::Tracks);
+    }
 }
 
 #[cfg(test)]

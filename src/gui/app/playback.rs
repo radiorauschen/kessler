@@ -20,7 +20,7 @@ impl GuiApp {
     /// two was going to happen.
     pub fn play_selected(&mut self) -> Result<()> {
         if self.focus == Column::Artists && self.showing_radio() {
-            self.play_radio_cursor();
+            self.enter_in_radio();
             return Ok(());
         }
         if self.focus == Column::Lists {
@@ -31,6 +31,7 @@ impl GuiApp {
             }
             return self.play_list(at);
         }
+        self.choose_the_name_beside(0)?;
         if self.tracks.is_empty() {
             return Ok(());
         }
@@ -269,7 +270,7 @@ impl GuiApp {
         (self.config.ui.show_queue || self.queue_peek)
             && !self.showing_ipod()
             && !self.lists_open()
-            && (self.split() || (!self.log_open && !self.artist_open && !self.lyrics_open && !self.gaps.open && !self.eq_open))
+            && (self.split() || self.right_side().is_none())
     }
 
     /// Bring the queue out while tracks are carried and it is put away, and
@@ -309,7 +310,7 @@ impl GuiApp {
             self.save_config();
         }
         if self.focus == Column::Queue {
-            self.focus = Column::Tracks;
+            self.focus = self.before_it_closed();
         }
     }
 
@@ -317,28 +318,23 @@ impl GuiApp {
     ///
     /// While the lists have the column, `w` swaps it back to the queue.
     pub fn toggle_queue(&mut self) {
-        if !self.split() && (self.log_open || self.artist_open || self.lyrics_open || self.gaps.open || self.eq_open) {
-            self.log_open = false;
-            self.artist_open = false;
-            self.lyrics_open = false;
-            self.gaps.open = false;
-            self.eq_open = false;
-            self.show_the_queue();
-            self.focus = Column::Queue;
-            return;
+        let covered = !self.split() && self.right_side().is_some();
+        if covered && self.device_shown() {
+            self.close_device_panel();
         }
-        if self.lists_open() {
+        if covered || self.lists_open() {
             self.show_the_queue();
-            self.focus = Column::Queue;
+            self.enter_the_fourth(Column::Queue);
             return;
         }
         let open = !self.config.ui.show_queue;
         self.config.ui.show_queue = open;
         self.save_config();
         if !open && self.focus == Column::Queue {
-            self.focus = Column::Tracks;
+            self.focus = self.before_it_closed();
         }
         if open {
+            self.opened_beside = Some(Column::Queue);
             self.scroll_to = Some(Column::Queue);
             self.follow_the_playing();
         }
@@ -350,7 +346,10 @@ impl GuiApp {
     /// record, everything listed under it. Which one it is follows the column
     /// the keyboard is in, because that is where the person was looking.
     pub fn enqueue_selection(&mut self, next: bool) -> Result<()> {
-        let tracks = self.selection_as_tracks();
+        let tracks = match self.name_beside() {
+            Some(at) => self.artist_as_tracks(at)?,
+            None => self.selection_as_tracks(),
+        };
         if tracks.is_empty() {
             self.set_status(tr!("nichts zum einreihen"));
             return Ok(());
@@ -377,7 +376,7 @@ impl GuiApp {
     /// What the focused column stands for, as tracks to queue up.
     pub(in crate::gui) fn selection_as_tracks(&self) -> Vec<Track> {
         match self.focus {
-            Column::Artists | Column::Albums => self.tracks.clone(),
+            Column::Artists | Column::Genres | Column::Albums => self.tracks.clone(),
             Column::Lists => self.editing_tracks.clone(),
             Column::Tracks => self.selected_tracks().into_iter().cloned().collect(),
             Column::Queue => Vec::new(),
@@ -673,6 +672,30 @@ impl GuiApp {
         self.set_status(tr!("warteschlange geleert"));
     }
 
+    /// What plays, where it lives, from any view: a track in the library or on
+    /// the iPod, a station on the radio, an episode in the podcasts — with the
+    /// keyboard on it.
+    pub(in crate::gui) fn go_to_playing(&mut self) {
+        if self.playing_episode() {
+            self.show_playing_episode();
+            return;
+        }
+        let Some(track) = self.player.current_track() else {
+            if self.on_air.is_some() {
+                self.show_on_air();
+            } else {
+                self.set_status(tr!("es läuft nichts"));
+            }
+            return;
+        };
+        let on_device = self.attached.as_ref().is_some_and(|device| track.path.starts_with(&device.mount));
+        self.read_from(false, on_device);
+        if let Err(e) = self.reveal_playing() {
+            self.set_status(format!("{e}"));
+        }
+        self.reveal_next = true;
+    }
+
     /// Put the three columns on the track that is playing.
     ///
     /// The way back from wherever the lists have wandered to. Matching is on
@@ -691,7 +714,6 @@ impl GuiApp {
     /// Put the three columns on the track `id`, filed under `artist_key` on
     /// the record `album_key` — the one playing, or one from the hörverlauf.
     pub(in crate::gui) fn reveal_track(&mut self, id: i64, artist_key: &str, album_key: &str) -> Result<()> {
-
         if self.filter.is_some() {
             self.close_filter()?;
         }
@@ -720,6 +742,7 @@ impl GuiApp {
             }
         }
 
+        self.side_in_hand = None;
         self.focus = Column::Tracks;
         self.scroll_to = Some(Column::Tracks);
         self.reveal_all = true;

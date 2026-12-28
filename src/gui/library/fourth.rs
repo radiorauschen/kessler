@@ -1,6 +1,7 @@
 //! The fourth column's other occupants: the queue, an open list and the log.
 
 use super::*;
+use crate::gui::app::Beside;
 
 /// The fourth column, whichever of its two things it is holding.
 ///
@@ -17,19 +18,29 @@ pub(super) fn fourth_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
     } else {
         app.fourth_was
     };
-    ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("fourth-column")), |ui| {
-        match holding {
-            crate::gui::Fourth::Device => device_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Lists => lists_panel(app, ui, m, palette, width),
-            crate::gui::Fourth::Queue => queue_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Log => log_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Artist => artist_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Lyrics => lyrics_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Others => gaps_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Equalizer => eq_column(app, ui, m, palette, width),
-        }
+    if app.choosing(Beside::Side(holding)) {
+        return side_choice_column(app, ui, m, palette, width, Beside::Side(holding));
+    }
+    ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("fourth-column")), |ui| what_it_holds(app, ui, m, palette, width, holding)).inner
+}
+
+/// A column with `holding` in it: a list, or a page the keyboard can be in.
+fn what_it_holds(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, holding: crate::gui::Fourth) -> Rect {
+    match holding {
+        crate::gui::Fourth::Lists => return lists_panel(app, ui, m, palette, width),
+        crate::gui::Fourth::Queue => return queue_column(app, ui, m, palette, width),
+        _ => {}
+    }
+    let hand = app.hand_on(holding.key());
+    in_page(ui, holding.key(), hand, width, m.row, |ui| match holding {
+        crate::gui::Fourth::Device => device_column(app, ui, m, palette, width),
+        crate::gui::Fourth::Log => log_column(app, ui, m, palette, width),
+        crate::gui::Fourth::Artist => artist_column(app, ui, m, palette, width),
+        crate::gui::Fourth::Lyrics => lyrics_column(app, ui, m, palette, width),
+        crate::gui::Fourth::Others => gaps_column(app, ui, m, palette, width),
+        crate::gui::Fourth::Equalizer => eq_column(app, ui, m, palette, width),
+        crate::gui::Fourth::Lists | crate::gui::Fourth::Queue => unreachable!("drawn above"),
     })
-    .inner
 }
 
 /// The side column, right of the fourth: the device, the information or the
@@ -50,19 +61,10 @@ pub(super) fn side_column_of(
     holding: crate::gui::Fourth,
     id: &str,
 ) -> Rect {
-    ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique(id)), |ui| {
-        match holding {
-            crate::gui::Fourth::Device => device_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Log => log_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Artist => artist_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Lyrics => lyrics_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Others => gaps_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Equalizer => eq_column(app, ui, m, palette, width),
-            crate::gui::Fourth::Lists => lists_panel(app, ui, m, palette, width),
-            crate::gui::Fourth::Queue => queue_column(app, ui, m, palette, width),
-        }
-    })
-    .inner
+    if app.choosing(Beside::Side(holding)) {
+        return side_choice_column(app, ui, m, palette, width, Beside::Side(holding));
+    }
+    ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique(id)), |ui| what_it_holds(app, ui, m, palette, width, holding)).inner
 }
 
 /// A list, open for rearranging, in the column the queue usually has.
@@ -73,7 +75,7 @@ pub(super) fn side_column_of(
 /// every change goes into the list itself, at once, because a running order
 /// with a „save" on it is one somebody will lose.
 pub(super) fn list_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32) -> Rect {
-    let focused = app.focus == Column::Queue;
+    let focused = app.focused(Column::Queue);
     let selected = app.queue_index;
     let follow = app.scroll_to == Some(Column::Queue) || app.reveal_all;
     let name = app.editing_name().unwrap_or(tr!("liste")).to_string();
@@ -308,7 +310,7 @@ pub(super) fn log_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pa
                 let word = text::line(ui, word, Role::Label, palette.faint).size().x;
                 named + HEADING_GAP + word <= width - m.marker_pad_x * 2.0
             });
-            let head = heading_with(ui, "log", &trailing, None, Some(tr!("schliessen")), at_end, m, palette);
+            let head = side_heading(app, ui, Beside::Side(crate::gui::Fourth::Log), "log", &trailing, at_end, 0.0, m, palette);
             if head.beside_clicked() && at_end.is_some() {
                 app.log.clear();
             } else if head.clicked() {
@@ -337,6 +339,7 @@ pub(super) fn log_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pa
             let total = (y - ui.spacing().item_spacing.y).max(0.0);
             let output = area
                 .show_viewport(ui, |ui, viewport| {
+                    scrolling_begins(ui);
                     ui.set_height(total);
                     let origin = ui.max_rect().min;
                     let first = starts.partition_point(|y| y + pitch < viewport.min.y);
@@ -407,13 +410,14 @@ pub(super) fn log_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pa
             let viewport = output.inner_rect;
             let above = output.state.clamped_offset().y;
             let below = (output.content_size.y - above - viewport.height()).max(0.0);
+            scrolling_ends(ui, viewport, above, below);
             paint_fade(ui, viewport, above, below, palette);
             paint_extent(ui, "log", viewport, above, output.content_size.y, palette);
         });
     });
 
     if close {
-        app.log_open = false;
+        app.toggle_log();
     }
     Rect::from_min_size(top, Vec2::new(width, height))
 }
@@ -442,7 +446,7 @@ pub(super) fn queue_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &
     /// taking up the part of the column you are actually reading.
     const SPENT_SHOWN: usize = 5;
 
-    let focused = app.focus == Column::Queue;
+    let focused = app.focused(Column::Queue);
     let selected = app.queue_index;
     let follow = app.scroll_to == Some(Column::Queue) || app.reveal_all;
     let playing = app.player.queue_position().filter(|_| app.player.on_air().is_none());
@@ -500,16 +504,9 @@ pub(super) fn queue_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &
                     let modes = if modes_here { QUEUE_MODES_WIDTH + HEADING_GAP } else { 0.0 };
                     named + HEADING_GAP + modes + word <= width - m.marker_pad_x * 2.0
                 });
-            let head = heading_with(
-                ui,
-                tr!("warteschlange"),
-                &trailing,
-                None,
-                Some(tr!("schliessen")),
-                at_end,
-                m,
-                palette,
-            );
+            let taken = if modes_here { named + HEADING_GAP + QUEUE_MODES_WIDTH } else { 0.0 };
+            let queue = Beside::Side(crate::gui::Fourth::Queue);
+            let head = side_heading(app, ui, queue, tr!("warteschlange"), &trailing, at_end, taken, m, palette);
             if head.beside_clicked() && at_end.is_some() {
                 emptied = true;
             } else if head.clicked() {

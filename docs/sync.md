@@ -12,9 +12,9 @@ Radio.
 
 ## Wo
 
-- mac/linux: `sync_folder` in den Einstellungen (menü → allgemein → abgleich),
+- mac/linux: `sync_folder` in den Einstellungen (menü → allgemein → über cloud-ordner abgleichen),
   z. B. `~/Library/Mobile Documents/com~apple~CloudDocs/kessler`.
-- iphone: menü → kessler → abgleich → ordner wählen (über die Dateien-App,
+- iphone: menü → kessler → über cloud-ordner abgleichen → ordner wählen (über die Dateien-App,
   derselbe Ordner in iCloud Drive). Die App merkt ihn sich als Lesezeichen.
 
 Im selben Ordner liegen neben `kessler-sync.json` der Ordner `zum iphone`
@@ -29,7 +29,7 @@ auch Bild- und Feed-Adressen, die beim Laden als Zählpixel taugen — und kann
 ausgeben und Musik vom Mac holen (als Mac ausgeben kann er sich nicht mehr,
 siehe „Musik im WLAN“).
 Adressen im eigenen Netz bleiben trotzdem erlaubt (ein Sender von zu Hause);
-auf dem iPhone sagt es menü → kessler → abgleich kurz.
+auf dem iPhone sagt es menü → kessler → über cloud-ordner abgleichen kurz.
 
 ## Die Datei
 
@@ -295,7 +295,7 @@ eigenen Ordner; die Bilder darin stammen, woher kessler desktop sie hat
 gezeigt, nie weitergegeben. Ist es auf dem iPhone aus (Vorgabe), fragt das
 iPhone wie bisher selbst MusicBrainz und Wikipedia und nennt die Quelle.
 
-Eingeschaltet wird es auf dem iPhone (menü → kessler → abgleich →
+Eingeschaltet wird es auf dem iPhone (menü → kessler → über cloud-ordner abgleichen →
 künstler:innen). Das iPhone sagt es in der Datei:
 
 ```json

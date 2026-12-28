@@ -83,7 +83,7 @@ impl GuiApp {
         self.editor = None;
         self.cover_pick = None;
         self.row_menu = None;
-        self.transfer = None;
+        self.close_transfer();
     }
 
     /// Answer the question that is open.
@@ -262,7 +262,7 @@ impl GuiApp {
     pub fn go_to_lists(&mut self) -> Result<()> {
         self.use_device(false)?;
         self.open_lists();
-        self.focus = Column::Lists;
+        self.enter_the_fourth(Column::Lists);
         self.scroll_to = Some(Column::Lists);
         let standing = self.editing.and_then(|id| self.list_at(id));
         let Some(next) = list_after(standing, self.lists.len()) else {

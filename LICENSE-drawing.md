@@ -22,7 +22,8 @@ whatever drawing is added later. at present:
 - `bundle/drawing-scan.webp`, `src/gui/drawing.png` and
   `docs/screenshots/drawing.png` — the drawing under „über" and at the head
   of the readme: its scan, its mask (made by `bundle/make-drawing.py`, a
-  script that is part of kessler and under its license) and the readme's copy
+  script that is part of kessler and under its license) and the readme's copy;
+  its face is also what the icon `zeichnung 1` shows
 - `bundle/drawing-off-scan.webp` and `src/gui/drawing-off.png` — the drawing
   over „alles ist ausgeschaltet", its scan and its mask
 - `docs/screenshots/drawing-2.png` — the drawing at the foot of the readme
@@ -50,12 +51,16 @@ whatever drawing is added later. at present:
 - `bundle/release-1.5.548-scan.webp` and
   `docs/screenshots/release-1.5.548.png` — the drawing at the head of the
   release notes of 1.5.548: its scan and its tinted copy
+- `bundle/release-1.5.582-scan.webp` and
+  `docs/screenshots/release-1.5.582.png` — the drawing at the head of the
+  release notes of 1.5.582: its scan and its tinted copy
 - `src/gui/release-1.5.322.png`, `src/gui/release-1.5.354.png`,
   `src/gui/release-1.5.411.png`, `src/gui/release-1.5.429.png`,
   `src/gui/release-1.5.456.png`, `src/gui/release-1.5.486.png`,
-  `src/gui/release-1.5.503.png` and `src/gui/release-1.5.548.png` — the masks
+  `src/gui/release-1.5.503.png`, `src/gui/release-1.5.548.png` and
+  `src/gui/release-1.5.582.png` — the masks
   of the drawings for 1.5, 1.5.354, 1.5.411, 1.5.429, 1.5.456, 1.5.486,
-  1.5.503 and 1.5.548, made from their scans by
+  1.5.503, 1.5.548 and 1.5.582, made from their scans by
   `bundle/make-drawing.py`, for the screen saver „release note drawings"
 - `bundle/dmg/seesaw-scan.webp`, `bundle/dmg/arrow-scan.webp`,
   `bundle/dmg/background.png` and `background@2x.png` — the disk image's

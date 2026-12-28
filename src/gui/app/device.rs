@@ -155,14 +155,12 @@ impl GuiApp {
 
         if gone {
             if was_showing {
-                self.source = Source::Library;
-                self.artist_index = self.home_row();
-                self.album_index = 0;
-                self.track_index = 0;
                 self.set_notice(tr!("ipod abgezogen"));
                 self.note(log::Kind::Ipod, tr!("abgezogen"));
+                self.use_device(false)?;
+            } else {
+                self.reload_all()?;
             }
-            self.reload_all()?;
         } else {
             self.set_status(tr!("{} angesteckt — {} titel",
                 name.unwrap_or_default(),
@@ -315,8 +313,6 @@ impl GuiApp {
         }
         if to {
             self.open_device_panel();
-        } else {
-            self.close_device_panel();
         }
     }
 
@@ -337,11 +333,7 @@ impl GuiApp {
     pub(in crate::gui) fn show_device_panel(&mut self) {
         self.device_open = true;
         if !self.all_sides() {
-            self.log_open = false;
-            self.artist_open = false;
-            self.lyrics_open = false;
-            self.gaps.open = false;
-            self.eq_open = false;
+            self.put_sides(Sides::default());
         }
         self.leave_the_left();
         self.refresh_device_summary();
@@ -563,11 +555,13 @@ impl GuiApp {
             self.switch_sides(View::Music, View::Ipod);
         } else {
             self.switch_sides(View::Ipod, View::Music);
+            self.close_device_panel();
         }
         self.artist_index = self.home_row();
         self.album_index = 0;
         self.track_index = 0;
         self.focus = Column::Artists;
+        self.doorstep.standing = false;
         self.reveal_all = true;
         self.reload_all()
     }
@@ -598,12 +592,10 @@ impl GuiApp {
         self.attached = None;
         self.close_device_panel();
         if self.source == Source::Device {
-            self.source = Source::Library;
-            self.artist_index = self.home_row();
-            self.album_index = 0;
-            self.track_index = 0;
+            self.use_device(false)?;
+        } else {
+            self.reload_all()?;
         }
-        self.reload_all()?;
         Ok(name)
     }
 

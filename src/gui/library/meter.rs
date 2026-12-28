@@ -172,12 +172,22 @@ fn field_reading(held: std::time::Duration) -> f32 {
 
 /// Draw the two instruments in `field`, `showing` of the way in.
 pub(in crate::gui) fn draw(app: &mut GuiApp, ui: &Ui, field: Rect, palette: &Palette, showing: f32) {
+    draw_heard(app, ui, field, palette, showing, None);
+}
+
+/// The same, moved by `made_up` instead of the music where there is any: for
+/// the menu's preview while nothing plays.
+pub(super) fn draw_heard(app: &mut GuiApp, ui: &Ui, field: Rect, palette: &Palette, showing: f32, made_up: Option<&[[f32; 2]]>) {
     let now = ui.input(|i| i.time);
     let dt = app.meter.last.map_or(0.0, |was| (now - was) as f32);
     app.meter.last = Some(now);
-    let playing = app.player.state() == crate::player::PlaybackState::Playing;
-    let station = app.player.current_track().is_none() && app.on_air.is_some();
-    let (left, right) = if playing { channels(&app.heard.recent_pairs()) } else { (0.0, 0.0) };
+    let playing = made_up.is_some() || app.player.state() == crate::player::PlaybackState::Playing;
+    let station = made_up.is_none() && app.player.current_track().is_none() && app.on_air.is_some();
+    let (left, right) = match made_up {
+        Some(pairs) => channels(pairs),
+        None if playing => channels(&app.heard.recent_pairs()),
+        None => (0.0, 0.0),
+    };
     let level_to = match (playing, station) {
         (false, _) => 0.0,
         (true, true) => field_reading(crate::player::ahead::station_held()),
@@ -296,7 +306,7 @@ pub(in crate::gui) fn draw(app: &mut GuiApp, ui: &Ui, field: Rect, palette: &Pal
         return;
     };
 
-    let painter = ui.painter().with_clip_rect(field);
+    let painter = ui.painter().with_clip_rect(field.intersect(ui.clip_rect()));
     let all = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     let scale = palette.field.lerp_to_gamma(palette.ink, 0.32).gamma_multiply(showing);
     let word_colour = palette.field.lerp_to_gamma(palette.ink, 0.45).gamma_multiply(showing);

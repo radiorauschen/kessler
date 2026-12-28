@@ -72,6 +72,19 @@ pub(super) fn show_file(app: &mut GuiApp, path: Option<std::path::PathBuf>) -> c
     Ok(())
 }
 
+/// The least the menu is wide, so the short ones are all of a width.
+const MENU_LEAST: f32 = 200.0;
+
+/// The menu's own air round its rows, and the words' in their row.
+const MENU_PAD: f32 = 10.0;
+const WORD_INSET: f32 = 6.0;
+
+/// How wide the menu is for its `widest` entry: as far from the plate's edge
+/// at the right as at the left, and never wider than the `room` there is.
+fn menu_width(widest: f32, room: f32) -> f32 {
+    (widest + (MENU_PAD + WORD_INSET) * 2.0).ceil().max(MENU_LEAST).min(room)
+}
+
 /// The little menu a right-click on a track row opens.
 ///
 /// It exists because the alternative is a row of buttons nobody needs to see
@@ -83,9 +96,8 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
     let (at, about) = (menu.at, menu.about);
     let palette = app.palette;
     let ctx = ui.ctx().clone();
-    const WIDTH: f32 = 200.0;
     const ROW: f32 = 24.0;
-    const PAD: f32 = 10.0;
+    const PAD: f32 = MENU_PAD;
 
     egui::Area::new(egui::Id::unique("row-menu-scrim"))
         .order(egui::Order::Middle)
@@ -189,6 +201,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
             entries
         }
         About::Episode(at) => app.episode_menu(at),
+        About::QueuedEpisode(at) => app.queued_episode_menu(at),
         About::Podcast(at) => {
             let follows = app.podcasts_listed().get(at).is_some_and(|s| app.podcasts.kept.follows(&s.feed));
             vec![(if follows { tr!("nicht mehr folgen") } else { tr!("folgen") }, true)]
@@ -231,7 +244,9 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
         })
     };
     let height = ROW * (entries.len() + usize::from(rated.is_some())) as f32 + PAD * 2.0;
-    let x = at.x.min(window.right() - WIDTH - 8.0).max(window.left());
+    let widest = entries.iter().map(|(label, _)| text::line(ui, label, Role::Content, palette.ink).size().x).fold(0.0, f32::max);
+    let width = menu_width(widest, window.width());
+    let x = at.x.min(window.right() - width - 8.0).max(window.left());
     let y = at.y.min(window.bottom() - height - 8.0).max(window.top());
 
     let shadow = menu_shade(&palette);
@@ -287,7 +302,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
                 .shadow(shadow)
                 .inner_margin(egui::Margin::same(PAD as i8))
                 .show(ui, |ui| {
-                    ui.set_width(WIDTH - PAD * 2.0);
+                    ui.set_width(width - PAD * 2.0);
                     for (i, (label, enabled)) in entries.iter().enumerate() {
                         let (rect, response) = ui.allocate_exact_size(
                             Vec2::new(ui.available_width(), ROW),
@@ -299,7 +314,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
                         let colour = if *enabled { palette.ink } else { palette.faint };
                         let g = text::line(ui, label, Role::Content, colour);
                         let at = egui::pos2(
-                            rect.left() + 6.0,
+                            rect.left() + WORD_INSET,
                             text::on_line(&g, rect.top(), text::row_line(ui, ROW, Role::Content)),
                         );
                         ui.painter().galley(at, g, colour);
@@ -482,6 +497,11 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
             app.episode_menu_chosen(at, n);
             Ok(())
         }
+        (About::QueuedEpisode(at), Some(n)) => {
+            app.row_menu = None;
+            app.queued_episode_menu_chosen(at, n);
+            Ok(())
+        }
         (About::Station(at), Some(n)) => {
             app.row_menu = None;
             let station = app.radio_listed().get(at).cloned();
@@ -576,7 +596,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
                 About::Queued(index) => app.player.queued().get(index).map(sung_by),
                 About::Listed(index) => app.editing_tracks.get(index).map(sung_by),
                 About::Artist(at) => app.artists.get(at).map(|a| a.name.clone()),
-                About::List(_) | About::Station(_) | About::StationPicture | About::Episode(_) | About::Podcast(_) => None,
+                About::List(_) | About::Station(_) | About::StationPicture | About::Episode(_) | About::QueuedEpisode(_) | About::Podcast(_) => None,
             };
             if let Some(name) = name {
                 app.about_artist(&name);
@@ -639,5 +659,19 @@ pub(in crate::gui) fn menu_shade(palette: &Palette) -> egui::epaint::Shadow {
             (shade[2] as f32 * down) as u8,
             if palette.is_dark() { 150 } else { 70 },
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Short entries leave the menu at its least, a long one makes it wider
+    /// with the same air at both ends, and a window too narrow is its end.
+    #[test]
+    fn the_menu_is_as_wide_as_its_longest_entry() {
+        assert_eq!(menu_width(80.0, 900.0), MENU_LEAST);
+        assert_eq!(menu_width(197.2, 900.0), 230.0);
+        assert_eq!(menu_width(400.0, 320.0), 320.0);
     }
 }

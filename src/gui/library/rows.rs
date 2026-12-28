@@ -725,6 +725,7 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
     let outer_heads = ui.data_mut(|d| d.remove_temp::<Vec<SubHead>>(sub_heads_id()));
     let list = |ui: &mut Ui, above: f32| {
         without_a_bar(ui, id).auto_shrink([false, false]).show(ui, |ui| {
+            scrolling_begins(ui);
             ui.add_space(above);
             body(ui);
             ui.add_space(end_air);
@@ -764,6 +765,8 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
     } else {
         None
     };
+    let seen = viewport.with_min_y(rows_top.unwrap_or(viewport.top()).min(viewport.bottom()));
+    scrolling_ends(ui, seen, above, below);
     let faded = pinned.map_or(viewport, |head| viewport.with_min_y(head.bottom().max(viewport.top())));
     paint_fade(ui, faded, above, if at_edge { 0.0 } else { below }, palette);
     paint_extent(ui, id, viewport, above, output.content_size.y, palette);
@@ -867,7 +870,8 @@ pub(in crate::gui) fn paint_extent(
         || ui
             .ctx()
             .pointer_latest_pos()
-            .is_some_and(|p| viewport.contains(p));
+            .is_some_and(|p| viewport.contains(p))
+        || page_has_hand(ui);
     let shown =
         ui.ctx()
             .animate_bool_with_time(egui::Id::unique(("extent", id)), over, FADE_SECS);
@@ -1361,6 +1365,38 @@ pub(super) fn heading_counted(ui: &mut Ui, label: &str, figure: &str, mark: Opti
     head_drawn(ui, label, figure, mark, None, None, false, true, m, palette)
 }
 
+/// A head's name and the arrow of its order in `room`: a name too long for its
+/// column — a genre may be a whole line of them — is cut, and would else stand
+/// in the head beside it.
+pub(super) fn head_words(ui: &Ui, label: &str, mark: Option<&str>, room: f32) -> String {
+    let mark = mark.map(|mark| format!(" {mark}")).unwrap_or_default();
+    cut_to(label, &mark, |words| text::line(ui, words, Role::Label, Color32::WHITE).size().x <= room)
+}
+
+/// `name` and `after` it, `name` cut with „…" where the two do not fit; what
+/// it says in brackets keeps the one that closes them.
+fn cut_to(name: &str, after: &str, fits: impl Fn(&str) -> bool) -> String {
+    let whole = format!("{name}{after}");
+    if fits(&whole) {
+        return whole;
+    }
+    let (name, close) = name.strip_suffix(')').map_or((name, ""), |inside| (inside, ")"));
+    let cut = |chars: usize| {
+        let start: String = name.chars().take(chars).collect();
+        format!("{}…{close}{after}", start.trim_end_matches([' ', ',', ';']))
+    };
+    let (mut fitting, mut over) = (0, name.chars().count());
+    while over - fitting > 1 {
+        let half = (fitting + over) / 2;
+        if fits(&cut(half)) {
+            fitting = half;
+        } else {
+            over = half;
+        }
+    }
+    cut(fitting)
+}
+
 /// Any head; a `still` one answers no pointer.
 #[allow(clippy::too_many_arguments)]
 fn head_drawn(
@@ -1397,8 +1433,7 @@ fn head_drawn(
     let offering = instead.filter(|_| pointer.is_some());
     let shown = match (offering, mark) {
         (Some(word), _) => word.to_string(),
-        (None, Some(mark)) => format!("{label} {mark}"),
-        (None, None) => label.to_string(),
+        (None, mark) => head_words(ui, label, mark, rect.right() - content.left()),
     };
     let shown_width = text::line(ui, &shown, Role::Label, palette.faint).size().x;
     let probe = text::line(ui, &shown, Role::Label, palette.faint);
@@ -1425,28 +1460,11 @@ fn head_drawn(
     }
     ui.painter().galley(at, galley, colour);
 
-    let far_word = |ui: &mut Ui, word: &str, hit: Option<&Response>, figure: bool| {
-        let lit = hit.is_some_and(Response::hovered);
-        let colour = match (lit, figure) {
-            (true, _) => palette.ink,
-            (false, true) => palette.heading(),
-            (false, false) => palette.mid,
-        };
-        let galley = text::line(ui, word, Role::Label, colour);
-        let at = egui::pos2(content.right() - galley.size().x, text::on_line(&galley, rect.top(), line));
-        head_field(ui, at, galley.size().x);
-        if lit {
-            plate_beyond(ui, head_plate(ui, at, galley.size().x), palette);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        ui.painter().galley(at, galley, colour);
-    };
-
     let mut beside = None;
     if let Some((word, cell)) = end {
         let hit = ui.interact(cell, egui::Id::unique(("head-end", label)), Sense::click());
         head_widget(ui, &hit);
-        far_word(ui, word, Some(&hit), false);
+        far_word(ui, word, content.right(), rect.top(), Some(&hit), false, m, palette);
         beside = Some(hit);
     } else if !trailing.is_empty() {
         let room = content.width() - shown_width - HEADING_GAP;
@@ -1462,7 +1480,7 @@ fn head_drawn(
             if let Some(hit) = &hit {
                 head_widget(ui, hit);
             }
-            far_word(ui, trailing, hit.as_ref(), is_count(trailing));
+            far_word(ui, trailing, content.right(), rect.top(), hit.as_ref(), is_count(trailing), m, palette);
             beside = hit;
         }
     }
@@ -1473,6 +1491,31 @@ fn head_drawn(
         beside,
         word,
     }
+}
+
+/// A word at the far end of a head, ending at `right`.
+///
+/// Every word there that does something looks alike under the pointer: the
+/// light plate and the ink, as the head's own offer does. A count there — „58",
+/// „noch 6", „12 titel", `figure` — is read with the name it stands beside, so
+/// at rest it takes the head's own color, as on the phone; a word that offers
+/// something keeps the second tone of an offer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn far_word(ui: &Ui, word: &str, right: f32, top: f32, hit: Option<&Response>, figure: bool, m: Metrics, palette: &Palette) {
+    let lit = hit.is_some_and(Response::hovered);
+    let colour = match (lit, figure) {
+        (true, _) => palette.ink,
+        (false, true) => palette.heading(),
+        (false, false) => palette.mid,
+    };
+    let galley = text::line(ui, word, Role::Label, colour);
+    let at = egui::pos2(right - galley.size().x, text::on_line(&galley, top, text::row_line(ui, m.row, Role::Label)));
+    head_field(ui, at, galley.size().x);
+    if lit {
+        plate_beyond(ui, head_plate(ui, at, galley.size().x), palette);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui.painter().galley(at, galley, colour);
 }
 
 /// Whether a head's word at its far end is a count — anything with a figure in
@@ -1814,5 +1857,20 @@ mod stretch_tests {
         assert_eq!(super::damp(40.0, 100.0), 40.0);
         assert_eq!(super::damp(-40.0, 10.0), -10.0);
         assert!((super::damp(40.0, 0.0) - 40.0 * super::PAST_THE_END).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod head_tests {
+    use super::cut_to;
+
+    #[test]
+    fn a_head_too_long_for_its_column_is_cut_and_keeps_its_arrow() {
+        let room = |most: usize| move |words: &str| words.chars().count() <= most;
+        assert_eq!(cut_to("alben", " ↓", room(7)), "alben ↓");
+        assert_eq!(cut_to("alben (acid rock; blues rock)", " ↓", room(21)), "alben (acid rock…) ↓");
+        assert_eq!(cut_to("alben (acid rock)", "", room(17)), "alben (acid rock)");
+        assert_eq!(cut_to("warteschlange", "", room(6)), "warte…");
+        assert_eq!(cut_to("warteschlange", "", room(0)), "…");
     }
 }

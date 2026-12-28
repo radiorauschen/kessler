@@ -188,6 +188,8 @@ are in `fonts/` with their licenses (see the
 | --- | --- |
 | `j` `k` / `↓` `↑` | row down / up |
 | `h` `l` / `←` `→`, `tab` | previous / next column |
+| `shift` + `p` | to what is playing |
+| `shift` + `s` | sort the column another way |
 | `g` `g` / `shift` + `g` | to the top / bottom of the column |
 | `shift` + `j` `k` | select several tracks |
 | `esc` | select nothing |
@@ -226,6 +228,7 @@ are in `fonts/` with their licenses (see the
 | `b` | the screen saver, now |
 | `y` | lyrics |
 | `z` | the equalizer |
+| `shift` + `w` | what else can stand in this column |
 | `shift` + `t` | light ↔ dark |
 | `shift` + `f` | next color scheme |
 | `alt` + `shift` + `f` | previous color scheme |

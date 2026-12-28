@@ -59,7 +59,7 @@ pub struct Kept {
     #[serde(default)]
     pub fetched: Vec<Fetched>,
     /// The episodes fetched by hand to have them („herunterladen"), by their sound's
-    /// address: heard, or older than „heruntergeladene löschen nach" says, their
+    /// address: heard, or older than „löschen nach" says, their
     /// files stay; only deleting or archiving them lets them go.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<String>,

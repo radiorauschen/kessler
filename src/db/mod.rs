@@ -1,3 +1,4 @@
+pub mod filters;
 pub mod loudness;
 pub mod models;
 

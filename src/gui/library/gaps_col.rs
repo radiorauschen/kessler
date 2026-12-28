@@ -1,6 +1,7 @@
 //! The other artists column — see [`crate::library::gaps`].
 
 use super::*;
+use crate::gui::app::Beside;
 
 /// How many of those naming a gap are listed under it before „+ n".
 const NAMERS_SHOWN: usize = 4;
@@ -22,7 +23,7 @@ pub(super) fn gaps_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
     ui.allocate_ui(Vec2::new(width, height), |ui| {
         ui.set_width(width);
         ui.vertical(|ui| {
-            if heading(ui, tr!("andere künstler:innen"), "", None, Some(tr!("schliessen")), m, palette).clicked() {
+            if side_heading(app, ui, Beside::Side(crate::gui::Fourth::Others), tr!("andere künstler:innen"), "", None, 0.0, m, palette).clicked() {
                 close = true;
             }
             ui.add_space(HEAD_AIR);
@@ -148,8 +149,9 @@ pub(super) fn gaps_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
 /// One gap: the name, and at the right how many name them. Returns whether
 /// it was clicked.
 fn gap_row(ui: &mut Ui, width: f32, name: &str, named: usize, m: Metrics, palette: &Palette) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
     paint_hover(ui, rect, &response, RowState::default(), m, palette);
+    stop(ui, marker_rect(rect, m), &mut response, palette);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -227,16 +229,17 @@ fn gap_tree(ui: &mut Ui, width: f32, gaps: &[crate::library::gaps::Gap], at: usi
     let mut name_at = |ui: &mut Ui, name: &str, x: f32, top: f32, room: f32, role: Role, colour: Color32, salt: (usize, usize)| {
         let g = text::line_within(ui, name, role, colour, room);
         let cell = Rect::from_min_size(egui::pos2(x, top), Vec2::new(g.size().x.min(room), m.row));
-        let response = ui.interact(cell, ui.scope_id().with(("gap-tree", at, salt)), Sense::click());
+        let mut response = ui.interact(cell, ui.scope_id().with(("gap-tree", at, salt)), Sense::click());
+        let plate = cell.expand2(Vec2::new(m.marker_pad_x / 2.0, -m.marker_inset_y));
         let colour = if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            let plate = cell.expand2(Vec2::new(m.marker_pad_x / 2.0, -m.marker_inset_y));
             ui.painter().rect_filled(plate, crate::gui::theme::ROW_RADIUS, hover_colour(ui, palette));
             palette.ink
         } else {
             colour
         };
-        ui.painter().galley(egui::pos2(x, text::on_line(&g, top, line)), g, colour);
+        let colour = if stop(ui, plate, &mut response, palette) { palette.ink } else { colour };
+        ui.painter().galley_with_override_text_color(egui::pos2(x, text::on_line(&g, top, line)), g, colour);
         if response.clicked() {
             clicked = Some(name.to_string());
         }

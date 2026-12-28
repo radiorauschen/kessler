@@ -30,9 +30,10 @@
 //! are no signs, and the keys say words.
 //!
 //! Where Muto came along, the keys take everything from it: shuffle, repeat
-//! and repeat once are its signs under every look — in its heavier stroke
-//! while they are on — and the arrows for back and on are its own. Only
-//! without Muto do the marks come out of the window's face.
+//! and repeat once are its signs under every look, and the arrows for back and
+//! on are its own. Those three it draws twice, and the keys take the heavier
+//! drawing, whose strokes are the arrows' and the words'. Only without Muto do
+//! the marks come out of the window's face.
 //!
 //! An episode's skips are Muto's rings, an arrow round the seconds, where it
 //! draws one for that length: 10, 15, 30 and 60, back and on.
@@ -63,14 +64,12 @@ pub enum Mark {
     SignOn,
     SignPlay,
     SignPause,
+    /// Shuffle, repeat and repeat once: out of Muto's stylistic set 14, which
+    /// draws them in the stroke of its arrows and letters. Its plain ones
+    /// are a good third lighter and look thin beside a word.
     SignShuffle,
     SignRepeat,
     SignRepeatOne,
-    /// Shuffle, repeat and repeat once while they are on: Muto's stylistic
-    /// set 14 draws them in a heavier stroke, as wide as the light ones.
-    SignShuffleOn,
-    SignRepeatOn,
-    SignRepeatOneOn,
     /// A skip of so many seconds, back or on: the arrow round the figures.
     /// Made only through [`Mark::skip`], for the lengths Muto has one for.
     SignSkip { back: bool, seconds: u8 },
@@ -102,12 +101,9 @@ impl Mark {
             Self::SignOn => (&["buttonForward"], NO_CHARACTER),
             Self::SignPlay => (&["buttonPlay"], NO_CHARACTER),
             Self::SignPause => (&["buttonPause"], NO_CHARACTER),
-            Self::SignShuffle => (&["buttonShuffle"], NO_CHARACTER),
-            Self::SignRepeat => (&["buttonRepeat"], NO_CHARACTER),
-            Self::SignRepeatOne => (&["buttonRepeat_once"], NO_CHARACTER),
-            Self::SignShuffleOn => (&["buttonShuffle.ss14"], NO_CHARACTER),
-            Self::SignRepeatOn => (&["buttonRepeat.ss14"], NO_CHARACTER),
-            Self::SignRepeatOneOn => (&["buttonRepeat_once.ss14"], NO_CHARACTER),
+            Self::SignShuffle => (&["buttonShuffle.ss14", "buttonShuffle"], NO_CHARACTER),
+            Self::SignRepeat => (&["buttonRepeat.ss14", "buttonRepeat"], NO_CHARACTER),
+            Self::SignRepeatOne => (&["buttonRepeat_once.ss14", "buttonRepeat_once"], NO_CHARACTER),
             Self::SignSkip { back, seconds } => {
                 let names: &'static [&'static str] = match (seconds, back) {
                     (10, true) => &["button10Minus"],
@@ -142,9 +138,6 @@ impl Mark {
                 | Self::SignShuffle
                 | Self::SignRepeat
                 | Self::SignRepeatOne
-                | Self::SignShuffleOn
-                | Self::SignRepeatOn
-                | Self::SignRepeatOneOn
                 | Self::SignSkip { .. }
         )
     }
@@ -159,7 +152,8 @@ impl Mark {
     }
 }
 
-/// How big the marks are set, in points per em.
+/// How big the marks are set, in points per em: the arrows, and Muto's repeat
+/// and shuffle where they stand beside words.
 ///
 /// A step above the label words (eleven) and below the lists (fifteen). At
 /// eleven the arrows were drawn as small as a lowercase x, and the stems
@@ -169,9 +163,9 @@ impl Mark {
 /// same pen — measured against the word `pause`.
 pub const MARK_SIZE: f32 = 12.5;
 
-/// How big the keys' signs are set, in points per em: every one of them at
-/// the one size, an episode's rings too, and that large so the figures in a
-/// ring still read.
+/// How big the keys' signs are set where back and on are signs too, in points
+/// per em: every one of them at the one size, an episode's rings too, and that
+/// large so the figures in a ring still read.
 pub const SIGN_SIZE: f32 = 18.0;
 
 /// A character no face maps: what a glyph reached only by name falls back on.
@@ -491,9 +485,6 @@ fn compose(font: &FontRef, mark: Mark, pixels: f32) -> Option<Vec<(Vec2, Vec2)>>
         | Mark::SignShuffle
         | Mark::SignRepeat
         | Mark::SignRepeatOne
-        | Mark::SignShuffleOn
-        | Mark::SignRepeatOn
-        | Mark::SignRepeatOneOn
         | Mark::SignSkip { .. } => return None,
     };
     if pen.round > 0.0 {
@@ -1095,14 +1086,21 @@ mod tests {
         assert!(!Mark::Back.is_sign());
     }
 
-    /// The heavier modes and the skips' rings are found by name: a new Muto
-    /// that renamed one would leave its key bare. In every cut the signs may
-    /// be read from.
+    /// The skips' rings are found by name: a new Muto that renamed one would
+    /// leave its key bare. So are the heavier modes, and without them the
+    /// lighter ones would come in their place unseen. In every cut the signs
+    /// may be read from.
     #[test]
-    fn muto_has_the_modes_on_and_the_rings() {
+    fn muto_has_the_heavier_modes_and_the_rings() {
         for cut in ["fonts/Muto/MutoRegular.otf", "fonts/Muto/MutoScreen.otf", "fonts/Muto/MutoMedium.otf", "fonts/Muto/MutoBold.otf"] {
             let Ok(muto) = std::fs::read(cut) else { continue };
-            let mut marks = vec![Mark::SignShuffleOn, Mark::SignRepeatOn, Mark::SignRepeatOneOn];
+            let mut marks = vec![Mark::SignShuffle, Mark::SignRepeat, Mark::SignRepeatOne];
+            let font = FontRef::new(&muto).unwrap();
+            for mark in &marks {
+                let heavier = mark.wanted().0[0];
+                assert!(heavier.ends_with(".ss14"));
+                assert!(GlyphNames::new(&font).iter().any(|(_, name)| name.as_str() == heavier), "{cut} {heavier}");
+            }
             for seconds in SKIP_RINGS {
                 for back in [true, false] {
                     marks.push(Mark::skip(seconds, back).expect("a ring"));

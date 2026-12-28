@@ -137,6 +137,13 @@ pub struct UiConfig {
     pub library_line: bool,
     /// The „compilations" row under „zuletzt" in the first column.
     pub show_compilations: bool,
+    /// The row of the records heard last. Off, like the two after it: the
+    /// first column stays short until more is asked of it.
+    pub show_heard: bool,
+    /// The row of the records not heard for long.
+    pub show_unheard: bool,
+    /// The row that opens the genres' column.
+    pub show_genres: bool,
     /// Whether the header offers „radio". Off, nothing of the radio is read,
     /// held or fetched — see `crate:radio`.
     pub radio: bool,
@@ -202,6 +209,13 @@ pub struct UiConfig {
     /// Whether the episodes archived stand in the lists, greyed, or are left
     /// out; and whether archiving one lets go of its file.
     pub podcast_show_archived: bool,
+    /// Which of the views stand over the podcasts in their first column:
+    /// „neueste", „offen", „heruntergeladen" and „gemerkt". All of them; the
+    /// last only once something is kept.
+    pub podcast_newest: bool,
+    pub podcast_open: bool,
+    pub podcast_fetched: bool,
+    pub podcast_starred: bool,
     /// How often new episodes are looked for: every so many minutes — „15",
     /// „30", „60", „180" — or „hand", only when asked (menu → podcasts, or
     /// „aktualisieren" at the podcasts' head).
@@ -260,6 +274,15 @@ pub struct UiConfig {
     /// A register over the stations kept, as in the artists': only while
     /// they are in alphabetical order. On.
     pub radio_letters: bool,
+    /// The rows over the stations, each a list to open in their place: those
+    /// heard last, the kept ones by land and by genre, the directory to look
+    /// through, and the songs kept, which open beside the stations. Off but
+    /// for the songs, so the column stays short until more is asked of it.
+    pub radio_heard: bool,
+    pub radio_lands: bool,
+    pub radio_genres: bool,
+    pub radio_discover: bool,
+    pub radio_songs: bool,
     pub radio_found: String,
     /// Whether the first column has its „zuletzt" row at all, and the lists
     /// their newest-tracks row. Off, the window opens on the whole library; the
@@ -315,10 +338,11 @@ pub struct UiConfig {
     /// „k"; `menubar_mark`, `menubar_box` and `menubar_title_size`, which an
     /// old config may still hold, nothing reads.
     pub menubar: String,
-    /// The application's icon: „wie die farben", the k in the scheme's
-    /// colours, or „version", „kessler" with the version under it, in the
-    /// scheme's ground, ink and third tone — offered only in a dev build, to
-    /// tell which build is running — see `gui::appicon::version_marks`.
+    /// What the application's icon shows, in the scheme's colours and by the
+    /// names the iPhone has for it: „buchstabe", the k, „zeichnung 1", the
+    /// face from the drawing, „schriftzug", the name whole, or „version", the
+    /// name over the version — offered only in a dev build, to tell which one
+    /// is running. Anything else is the k — see `gui::appicon::Motif`.
     pub icon: String,
     /// One's own scheme, „eigenes", as the code of its four colours — ground,
     /// names, what plays, heads — see `gui:theme:Seed`. Empty until somebody
@@ -373,6 +397,15 @@ pub struct UiConfig {
     /// enough for the side to have a column; then also in the view with both
     /// name columns. See `GuiApp::all_sides`.
     pub all_columns: bool,
+    /// Whether the filters — the rows over the artists, the stations and the
+    /// podcasts — stand in a column of their own before every other, in a
+    /// window wide enough for one more. A beta, off.
+    pub filters_apart: bool,
+    /// How wide that column is, as a share of the row; none for its own
+    /// width.
+    pub filters_share: Option<f32>,
+    /// How wide the genres' column is, the same way.
+    pub genres_share: Option<f32>,
     /// How the library marks a track that is on the plugged-in iPod already:
     /// the word „ipod" beside its title, as „flac" stands there, a dot, or not
     /// at all — see `library::rows::DEVICE_MARKS`.
@@ -477,10 +510,15 @@ pub struct UiConfig {
     /// the pointer). One colour.
     pub window_buttons: String,
     /// The window's title bar on Linux: "system" (the desktop's own, or
-    /// GNOME's look where the desktop draws none) or "ohne" (none at all —
-    /// for a tiling window manager; the window then moves by the empty parts
-    /// of the masthead's band and grows from its edges). The desktop's own.
+    /// GNOME's look where the desktop draws none), "kreise" (none, but
+    /// kessler's own three buttons on the masthead's line, coloured as
+    /// `window_buttons` says, at the end `window_circles_at` says) or "ohne" (none at all — for a tiling window
+    /// manager). Without the bar the window moves by the empty parts of the
+    /// masthead's band and grows from its edges. The desktop's own.
     pub window_bar: String,
+    /// Where those circles stand: "rechts", after the menu, or "links", in
+    /// the corner a Mac has them in. On the right.
+    pub window_circles_at: String,
     /// The keys the lists move by: "vim" (j k h l, gg G — always there) or
     /// "emacs", which adds Emacs's own on top: ctrl + n p f b, ctrl + v and
     /// alt + v, alt + < >, ctrl + s, ctrl + g. Vim's.
@@ -499,6 +537,10 @@ pub struct UiConfig {
     /// set off, the lists still fade in under the columns' heads, and the
     /// foot's words stand in small fields of that tone.
     pub bars: String,
+    /// How the timeline is drawn: „striche" (a stroke where a chapter
+    /// begins), „kreise" (the chapters as discs on it) or „pfeil" (their
+    /// numbers beside it and an arrow at the one playing).
+    pub timeline: String,
     /// What the transport keys carry: „worte" (play and pause written out,
     /// arrows for the tracks), „dreiecke" (the words, Muto's step signs for
     /// the tracks) or „zeichen" (every key one of Muto's signs), as on the
@@ -529,6 +571,8 @@ pub struct UiConfig {
     /// How the dots are laid down: "geordnet", "halbton", "streuung",
     /// "atkinson" or "rauschen". An unknown name falls back to the first.
     pub dither_method: String,
+    /// The one to go back to from „eingefärbt", which is kept in its place.
+    pub raster_before: String,
     /// How fine the dots are, from 0 (a mosaic) to 1 (nearly the picture
     /// back). The middle is what the program did before there was a choice.
     pub dither_fineness: f32,
@@ -678,6 +722,9 @@ impl Default for UiConfig {
             compilations_whole: true,
             library_line: true,
             show_compilations: true,
+            show_heard: false,
+            show_unheard: false,
+            show_genres: false,
             radio: false,
             ipod: true,
             podcasts: false,
@@ -697,6 +744,10 @@ impl Default for UiConfig {
             podcast_ahead: 10,
             podcast_keep: "gehört".into(),
             podcast_show_archived: true,
+            podcast_newest: true,
+            podcast_open: true,
+            podcast_fetched: true,
+            podcast_starred: true,
             podcast_check: "30".into(),
             podcast_queue: true,
             radio_info: true,
@@ -718,11 +769,19 @@ impl Default for UiConfig {
             radio_found: "rechts".to_string(),
             radio_order: "eigene".to_string(),
             radio_letters: true,
+            radio_heard: false,
+            radio_lands: false,
+            radio_genres: false,
+            radio_discover: false,
+            radio_songs: true,
             show_recent: true,
             show_all_artists: true,
             start_on_recent: true,
             show_lists: false,
             all_columns: false,
+            filters_apart: false,
+            filters_share: None,
+            genres_share: None,
             playing_at: "kompakt".to_string(),
             saver_after: 0,
             saver_dots: 2,
@@ -734,7 +793,7 @@ impl Default for UiConfig {
             saver_colours: 0,
             saver_picture: "vektorskop".into(),
             menubar: "aus".into(),
-            icon: "wie die farben".into(),
+            icon: "buchstabe".into(),
             custom_colours: String::new(),
             menubar_cover: "daneben".into(),
             menubar_cover_screened: true,
@@ -780,16 +839,19 @@ impl Default for UiConfig {
             picture_outline: "aus".into(),
             window_buttons: "einfarbig".into(),
             window_bar: "system".into(),
+            window_circles_at: "rechts".into(),
             keymap: "vim".into(),
             view_fade: true,
             columns_to_edge: true,
             bars: "wie die liste".into(),
+            timeline: "striche".into(),
             key_look: "worte".into(),
             key_order: "kessler".into(),
             muto_cuts: "automatisch".into(),
             one_cut: true,
             foot_clock: "aus".into(),
             dither_method: "blaues rauschen".into(),
+            raster_before: "blaues rauschen".into(),
             dither_fineness: 0.6,
             dither_tones: 4,
             heading_cover_size: HEADING_COVER_DEFAULT,
@@ -1051,6 +1113,8 @@ impl UiConfig {
         self.albums_share = None;
         self.queue_share = None;
         self.side_share = None;
+        self.filters_share = None;
+        self.genres_share = None;
         self.radio_stations_share = None;
         self.radio_side_share = None;
         self.radio_page_share = None;
@@ -1079,6 +1143,7 @@ mod tests {
         assert_eq!(ui.ground, "公園");
         assert_eq!(ui.brightness, "system");
         assert!(ui.show_all_artists && ui.show_recent && ui.start_on_recent && ui.show_compilations);
+        assert!(!ui.show_heard && !ui.show_unheard && !ui.show_genres);
         assert!(!ui.artist_counts);
         assert!(ui.albums_in_tracks && ui.heading_covers && ui.heading_count && ui.compilations_whole);
         assert_eq!(ui.heading_cover(), 80.0);

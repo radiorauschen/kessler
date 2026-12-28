@@ -1,8 +1,9 @@
 //! The podcasts by the keyboard, as the music's columns are worked.
 //!
-//! Three columns take the keyboard: the podcasts (0), their episodes (1) and
-//! the podcasts' queue (3). The episode's page between them (2) is buttons,
-//! each with a key of its own, and is stepped over.
+//! Four columns take the keyboard: the podcasts (0), their episodes (1), the
+//! episode's page (2), and the podcasts' queue or whatever is open in its
+//! place (3). The keys of the pages among them are in
+//! [`crate::gui::app::side_keys`]; the ones here are the lists'.
 //!
 //! - `↑` `↓` (`k` `j`): in the first column the next row is chosen at
 //!   once, as an artist is; in the others the next episode is looked at.
@@ -26,7 +27,7 @@ use crate::podcast::{Episode, Show};
 
 /// A row of the podcasts' first column, as the keyboard steps through it.
 #[derive(Clone, PartialEq)]
-enum ShowRow {
+pub(in crate::gui) enum ShowRow {
     All,
     Open,
     Fetched,
@@ -49,16 +50,26 @@ impl GuiApp {
             rows.extend(directory.into_iter().map(ShowRow::Podcast));
             return rows;
         }
-        let mut rows = vec![ShowRow::All, ShowRow::Open, ShowRow::Fetched];
-        if !self.podcasts.kept.starred.is_empty() || self.podcasts.only_starred {
-            rows.push(ShowRow::Starred);
-        }
+        let mut rows = self.podcast_views();
         rows.extend(self.shows_in_order().into_iter().map(ShowRow::Podcast));
         rows
     }
 
-    /// Which of them is chosen now.
-    fn podcast_row_now(&self, rows: &[ShowRow]) -> usize {
+    /// The views over the podcasts that are switched on.
+    pub(in crate::gui) fn podcast_views(&self) -> Vec<ShowRow> {
+        let ui = &self.config.ui;
+        let views = [
+            (ui.podcast_newest, ShowRow::All),
+            (ui.podcast_open, ShowRow::Open),
+            (ui.podcast_fetched, ShowRow::Fetched),
+            (self.starred_row(), ShowRow::Starred),
+        ];
+        views.into_iter().filter_map(|(on, row)| on.then_some(row)).collect()
+    }
+
+    /// Which of them is chosen now; none while the newest are shown and their
+    /// row is switched off.
+    fn podcast_row_now(&self, rows: &[ShowRow]) -> Option<usize> {
         let panel = &self.podcasts;
         let now = if panel.only_open {
             Some(ShowRow::Open)
@@ -67,12 +78,13 @@ impl GuiApp {
         } else if panel.only_starred {
             Some(ShowRow::Starred)
         } else {
-            panel.chosen.clone().map(ShowRow::Podcast)
+            Some(panel.chosen.clone().map_or(ShowRow::All, ShowRow::Podcast))
         };
-        now.and_then(|row| rows.iter().position(|r| *r == row)).unwrap_or(0)
+        now.and_then(|row| rows.iter().position(|r| *r == row))
     }
 
-    fn choose_podcast_row(&mut self, row: ShowRow) {
+    pub(in crate::gui) fn choose_podcast_row(&mut self, row: ShowRow) {
+        self.podcasts.doorstep.standing = false;
         match row {
             ShowRow::All => self.choose_podcast(None),
             ShowRow::Open => self.choose_open(),
@@ -93,7 +105,7 @@ impl GuiApp {
 
     /// The queue's rows as it draws them: what it has played, the episode
     /// playing, what comes after.
-    fn podcast_queue_rows(&self) -> Vec<(Episode, Show)> {
+    pub(in crate::gui) fn podcast_queue_rows(&self) -> Vec<(Episode, Show)> {
         let kept = &self.podcasts.kept;
         let mut rows: Vec<(Episode, Show)> = kept.spent.iter().map(crate::podcast::Fetched::episode).collect();
         if self.playing_episode() {
@@ -109,7 +121,7 @@ impl GuiApp {
     /// out of the played rows, one to come out of what comes; the one
     /// playing stays. The next row is looked at then, as the music's
     /// cursor stays where it was.
-    fn take_out_of_episode_queue(&mut self, id: &str) {
+    pub(in crate::gui) fn take_out_of_episode_queue(&mut self, id: &str) {
         let before = self.podcast_queue_rows();
         let Some(at) = before.iter().position(|(e, _)| e.id == id) else { return };
         if self.podcasts.kept.spent.iter().any(|s| s.id == id) {
@@ -126,6 +138,13 @@ impl GuiApp {
         } else {
             self.podcasts.queue_cursor = None;
         }
+    }
+
+    /// The rows picked in the queue out of it, and nothing picked any more.
+    pub(in crate::gui) fn take_picked_out_of_episode_queue(&mut self) {
+        let picked = std::mem::take(&mut self.podcasts.picked);
+        let ids: Vec<String> = picked.into_iter().map(|(e, _)| e.id).collect();
+        self.take_all_out_of_episode_queue(&ids);
     }
 
     /// `backspace` on rows picked in the queue: each out of it, the played
@@ -189,14 +208,27 @@ impl GuiApp {
 
     /// One step, or many, through the column the keyboard is in.
     pub(in crate::gui) fn podcast_step(&mut self, by: i32) {
+        if let Some(beside) = self.podcast_beside() {
+            let shows = self.shows_in_order();
+            let at = shows.iter().position(|show| show.feed == beside.feed).unwrap_or(0);
+            if let Some(show) = shows.into_iter().nth(super::doorstep::stepped(at, by, self.podcasts.kept.show.len())) {
+                self.podcasts.follow.replace(Some(show.feed.clone()));
+                self.choose_podcast(Some(show));
+            }
+            return;
+        }
         if self.podcasts.focus == 0 {
             let rows = self.podcast_rows();
             if rows.is_empty() {
                 return;
             }
-            let now = self.podcast_row_now(&rows) as i64;
-            let to = (now + i64::from(by)).clamp(0, rows.len() as i64 - 1) as usize;
-            if to as i64 != now {
+            let now = self.podcast_row_now(&rows);
+            let last = rows.len() as i64 - 1;
+            let to = match now {
+                Some(now) => (now as i64 + i64::from(by)).clamp(0, last) as usize,
+                None => (i64::from(by) - 1).clamp(0, last) as usize,
+            };
+            if Some(to) != now {
                 if let ShowRow::Podcast(show) = &rows[to] {
                     self.podcasts.follow.replace(Some(show.feed.clone()));
                 }
@@ -259,25 +291,46 @@ impl GuiApp {
         self.podcast_reach(to, list.len());
     }
 
-    /// The columns the keyboard goes along: the podcasts, the episodes, and
-    /// the queue while it is there.
-    fn podcast_columns(&self) -> Vec<usize> {
-        let mut columns = vec![0, 1];
-        if self.config.ui.podcast_queue && !self.podcasts.info_open && !self.log_open && !self.eq_open {
-            columns.push(3);
-        }
-        columns
+    /// How many columns the keyboard goes along: the podcasts, the episodes,
+    /// the episode's page, and what stands beside it — the queue, the log —
+    /// while something does that answers it.
+    fn podcast_columns(&self) -> usize {
+        let beside = self.beside_the_episode().is_some_and(|of| match of {
+            super::Beside::Side(side) => self.answers_the_keys(side.key()),
+            super::Beside::Songs => false,
+        });
+        3 + usize::from(beside)
     }
 
-    fn podcast_focus_by(&mut self, by: i32) {
-        let columns = self.podcast_columns();
-        let now = columns.iter().position(|&c| c == self.podcasts.focus).unwrap_or(0) as i64;
-        let to = (now + i64::from(by)).clamp(0, columns.len() as i64 - 1) as usize;
-        if self.podcasts.focus != columns[to] {
+    /// So many columns on; `round`, from the last to the first again.
+    pub(in crate::gui) fn podcast_focus_by(&mut self, by: i32, round: bool) {
+        if by != 0 && self.stand_beside_the_view(by > 0) {
+            return;
+        }
+        let (columns, was) = (self.podcast_columns() as i32, self.podcasts.focus);
+        let to = was as i32 + by;
+        let to = if round { to.rem_euclid(columns) } else { to.clamp(0, columns - 1) } as usize;
+        if was == 0 && by < 0 && !round && self.filters_at.is_some() && self.podcasts.chosen.is_some() && self.podcasts_found().is_none() {
+            if let Some(view) = self.podcast_views().into_iter().next() {
+                self.choose_podcast_row(view);
+            }
+            return;
+        }
+        self.podcast_focus_to(to);
+        if by < 0 && was > 0 {
+            self.stand_beside_the_view(true);
+        }
+    }
+
+    /// The keyboard to the column `to`.
+    fn podcast_focus_to(&mut self, to: usize) {
+        let was = self.podcasts.focus;
+        self.podcasts.doorstep.standing = false;
+        if to != was && !matches!((was, to), (1, 2) | (2, 1)) {
             self.podcasts.picked.clear();
         }
-        self.podcasts.focus = columns[to];
-        if self.podcasts.focus != 0 {
+        self.podcasts.focus = to;
+        if to == 1 || (to == 3 && self.page_in_hand().is_none()) {
             let list = self.podcast_list_here();
             if self.podcast_looked_at(&list).is_none() {
                 let first = if self.podcasts.focus == 3 {
@@ -302,6 +355,10 @@ impl GuiApp {
         const SHIFT: Modifiers = Modifiers::SHIFT;
         let taken = |m: Modifiers, k: Key| ctx.input_mut(|i| i.count_and_consume_key(m, k));
         let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+
+        if self.podcasts.focus > 2 && self.beside_the_episode().is_none() {
+            self.podcasts.focus = if self.narrow { self.podcasts.before_the_fourth } else { 1 };
+        }
 
         if !self.podcasts.picked.is_empty() && pressed(NONE, Key::Escape) {
             self.podcasts.picked.clear();
@@ -339,9 +396,7 @@ impl GuiApp {
             }
             if pressed(NONE, Key::Backspace) || pressed(NONE, Key::Delete) || pressed(NONE, Key::D) || pressed(Modifiers::COMMAND, Key::Backspace) {
                 if self.podcasts.picked.len() > 1 {
-                    let picked = std::mem::take(&mut self.podcasts.picked);
-                    let ids: Vec<String> = picked.iter().map(|(e, _)| e.id.clone()).collect();
-                    self.take_all_out_of_episode_queue(&ids);
+                    self.take_picked_out_of_episode_queue();
                 } else if let Some(id) = looked_id {
                     self.take_out_of_episode_queue(&id);
                 }
@@ -372,11 +427,11 @@ impl GuiApp {
         let left = taken(NONE, Key::ArrowLeft) + taken(NONE, Key::H);
         if right != left {
             let by = right as i32 - left as i32;
-            self.podcast_focus_by(by);
-            crate::gui::library::step_podcast_strip(ctx, by as isize);
+            self.podcast_focus_by(by, false);
         }
-        if pressed(NONE, Key::Tab) {
-            self.podcast_focus_by(1);
+        let tabs = super::keys::tabbed(ctx);
+        if tabs != 0 {
+            self.podcast_focus_by(tabs, true);
         }
 
         if self.podcasts.focus == 3 && pressed(Modifiers::COMMAND, Key::A) {
@@ -399,7 +454,12 @@ impl GuiApp {
         let several = self.podcasts.picked.len() > 1;
         if pressed(NONE, Key::Enter) {
             match (self.podcasts.focus, looked.clone()) {
-                (0, _) => self.podcast_focus_by(1),
+                (0, _) => {
+                    if let Some(show) = self.podcast_beside() {
+                        self.choose_podcast(Some(show));
+                    }
+                    self.podcast_focus_to(1);
+                }
                 (3, Some((episode, _))) if self.playing_this_episode(&episode.id) => {}
                 (3, Some((episode, show))) => self.play_queued_episode(episode, show),
                 (_, Some((episode, show))) => self.fetch_and_play(episode, show, None),

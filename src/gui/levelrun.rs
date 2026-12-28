@@ -142,11 +142,8 @@ impl GuiApp {
         self.fill_level_table();
     }
 
-    /// Step through off, per track, per record.
-    pub fn cycle_leveling(&mut self) {
-        let now = Level::from_name(&self.config.player.leveling);
-        let at = Level::ALL.iter().position(|l| *l == now).unwrap_or(0);
-        let next = Level::ALL[(at + 1) % Level::ALL.len()];
+    /// Off, per track or per record, from the menu.
+    pub fn set_leveling(&mut self, next: Level) {
         self.config.player.leveling = next.name().to_string();
         self.save_config();
         self.player.leveling().set_level(next);

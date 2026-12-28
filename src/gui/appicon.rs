@@ -1,4 +1,5 @@
-//! The application's icon, drawn while it runs: a tile and a k.
+//! The application's icon, drawn while it runs: a tile and a k — or, as
+//! chosen, the face from the drawing or the name whole, see [`Motif`].
 //!
 //! The icon the system shows before kessler starts — in the Finder, the
 //! Launchpad, a start menu — is fixed, black and white, and drawn by
@@ -50,6 +51,104 @@ const BY_WEIGHT: f32 = 0.5;
 
 /// How many looks each pixel of the tile's edge is given, each way.
 const LOOKS: usize = 4;
+
+/// What stands on the tile: the same ones, under the same names, as kessler
+/// on the iPhone offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motif {
+    /// The k, in the accent; a ケ in Japanese.
+    Letter,
+    /// The face from the drawing under „über", in the accent.
+    Face,
+    /// „kessler" whole, in the ink.
+    Name,
+    /// The same over the version, for telling which build is running: only
+    /// where builds are tried out.
+    Version,
+}
+
+impl Motif {
+    /// Those there are to choose from.
+    pub fn offered() -> &'static [Motif] {
+        const ALL: [Motif; 4] = [Motif::Letter, Motif::Face, Motif::Name, Motif::Version];
+        if crate::DEV {
+            &ALL
+        } else {
+            &ALL[..3]
+        }
+    }
+
+    /// From what the config says. Whatever is not offered — a name out of an
+    /// older config, the version in a public build — is the letter.
+    pub fn from_name(name: &str) -> Motif {
+        Self::offered().iter().copied().find(|motif| motif.name() == name).unwrap_or(Motif::Letter)
+    }
+
+    /// As the config holds it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Motif::Letter => "buchstabe",
+            Motif::Face => "zeichnung 1",
+            Motif::Name => "schriftzug",
+            Motif::Version => "version",
+        }
+    }
+
+    /// As the menu says it.
+    pub fn said(self) -> &'static str {
+        match self {
+            Motif::Letter => tr!("buchstabe"),
+            Motif::Face => tr!("zeichnung 1"),
+            Motif::Name => tr!("schriftzug"),
+            Motif::Version => tr!("version"),
+        }
+    }
+}
+
+/// What an icon is drawn in: the tile's ground at its top and at its foot,
+/// what stands on it, and the version's figures under the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dress {
+    pub grounds: (Color32, Color32),
+    pub ink: Color32,
+    pub faint: Color32,
+}
+
+impl Dress {
+    /// For `motif` in `theme`, under the system's icon style. Regular, the
+    /// scheme's own colours, in the half `theme` is; dark, those of its dark
+    /// half on the ground the system gives its dark icons; clear and tinted,
+    /// white there, as the system draws the icons it tints itself.
+    pub fn of(motif: Motif, theme: super::theme::Theme, style: crate::media::IconStyle) -> Dress {
+        use crate::media::IconStyle;
+        let theme = if style == IconStyle::Dark { theme.side(true) } else { theme };
+        let (ground, ink, faint) = match motif {
+            Motif::Letter | Motif::Face => {
+                let (ground, accent) = theme.icon_colours();
+                (ground, accent, accent)
+            }
+            Motif::Name | Motif::Version => name_colours(theme),
+        };
+        match style {
+            IconStyle::Regular => Dress { grounds: (ground, ground), ink, faint },
+            IconStyle::Dark => Dress { grounds: DARK_GROUND, ink, faint },
+            IconStyle::Systems => Dress { grounds: DARK_GROUND, ink: Color32::WHITE, faint: Color32::from_gray(0xA0) },
+        }
+    }
+}
+
+/// The icon with `motif` on it at `size` pixels, four bytes each and not
+/// premultiplied. Where a motif has nothing to be drawn from — Muto did not
+/// come along — it is the letter. `None` without a face to draw that in.
+pub fn draw(ctx: &egui::Context, motif: Motif, size: usize, shape: Shape, dress: Dress) -> Option<Vec<u8>> {
+    let drawn = match motif {
+        Motif::Letter => None,
+        Motif::Face => face_mark(size, shape).map(|face| compose_face(size, shape, dress, &face)),
+        Motif::Name => name_mark(size, shape).map(|name| compose_name(size, shape, dress, &name)),
+        Motif::Version => version_marks(size, shape, env!("CARGO_PKG_VERSION")).map(|lines| compose_version(size, shape, dress, &lines)),
+    };
+    drawn.or_else(|| letter(ctx, size).map(|letter| compose_shaded(size, shape, dress.grounds, dress.ink, Some(&letter))))
+}
 
 /// The shape of the tile, after the desktop it is shown on. Everything in
 /// canvas units, 0 … 1 across and down.
@@ -117,6 +216,12 @@ impl Shape {
     pub fn letter_share(self) -> f32 {
         let (face, _, _) = self.outline();
         LETTER * (face.bottom - face.top)
+    }
+
+    /// The tile's face as a rectangle of the canvas, 0 … 1.
+    pub fn face(self) -> egui::Rect {
+        let (face, _, _) = self.outline();
+        egui::Rect::from_min_max(egui::pos2(face.left, face.top), egui::pos2(face.right, face.bottom))
     }
 
     /// Where the letter stands: in the middle of the face.
@@ -256,65 +361,145 @@ fn compose_marks(size: usize, shape: Shape, grounds: (Color32, Color32), marks: 
     out
 }
 
-/// How wide both lines of the version icon stand, as a share of the tile's
-/// face; and how far apart, from the foot of the name to the top of the
-/// figures, as a share of its height — the iPhone's icon for builds being
-/// tried out, measured on its canvas of 1024 (790 and 92), which is all face.
-const VERSION_WIDE: f32 = 790.0 / 1024.0;
+/// How wide the name stands, and the version under it, as a share of the
+/// tile's face; and how far apart the two, from the foot of the name to the
+/// top of the figures, as a share of its height — the iPhone's icons,
+/// measured on their canvas of 1024 (790 and 92), which is all face.
+const NAME_WIDE: f32 = 790.0 / 1024.0;
 const VERSION_BETWEEN: f32 = 92.0 / 1024.0;
 
-/// The second line's tone is the scheme's third, as on the iPhone, where it
-/// stands out from the ground at least this much — in the WCAG's measure;
-/// in many schemes it is a gray too faint to read on a tile in the Dock,
-/// and there the second tone takes its place.
+/// How far above the middle the name alone stands, as a share of the face's
+/// height: a little, as letters weigh low. As on the iPhone.
+const NAME_LIFT: f32 = 0.01;
+
+/// The face in the drawing, hood and all, as a square of the drawing's own
+/// pixels: its left, its top — above the picture, where there is nothing —
+/// and its side. The square the iPhone's icon shows.
+const FACE: (f32, f32, f32) = (334.0, -20.0, 365.0);
+
+/// In the square's lower left corner, from this far down the drawing, its
+/// next line begins. The iPhone's round corner cuts that off; a square tile
+/// would show it as a speck, so it is left out.
+const FACE_ENDS: i64 = 340;
+
+/// How far the name has to stand out from the ground it is on, in the WCAG's
+/// measure; and the version under it, whose tone is the scheme's third, as on
+/// the iPhone — in many schemes a gray too faint to read on a tile in the
+/// Dock, and there the second tone takes its place.
+const NAME_LEAST: f32 = 4.5;
 const VERSION_FAINT_LEAST: f32 = 3.0;
 
-/// The colours of the version icon in `theme`: its ground, its ink for the
-/// name, and for the version its third tone — or its second, where the
-/// third does not stand out enough ([`VERSION_FAINT_LEAST`]).
-pub fn version_colours(theme: super::theme::Theme) -> (Color32, Color32, Color32) {
+/// The colours the name is set in in `theme`: the ground every icon of that
+/// scheme has — the scheme's plain one where the ink could not be read on
+/// it —, the ink, and for the version its third tone or its second, see
+/// [`VERSION_FAINT_LEAST`].
+pub fn name_colours(theme: super::theme::Theme) -> (Color32, Color32, Color32) {
+    use super::theme::contrast;
     let palette = theme.palette();
-    let faint = if super::theme::contrast(palette.ground, palette.faint) >= VERSION_FAINT_LEAST { palette.faint } else { palette.mid };
-    (palette.ground, palette.ink, faint)
+    let tone_on = |ground: Color32| [palette.faint, palette.mid].into_iter().find(|&tone| contrast(ground, tone) >= VERSION_FAINT_LEAST);
+    let (own, _) = theme.icon_colours();
+    match tone_on(own) {
+        Some(tone) if contrast(own, palette.ink) >= NAME_LEAST => (own, palette.ink, tone),
+        _ => (palette.ground, palette.ink, tone_on(palette.ground).unwrap_or(palette.mid)),
+    }
 }
 
-/// The two lines of the version icon for a `size` canvas in `shape`:
-/// „kessler" in Muto's medium and `version` under it in Muto Mono's medium,
-/// with its open zero as the window sets its figures, both as wide as
-/// [`VERSION_WIDE`] and trimmed to their ink. `None` where the faces are not
-/// there to read.
+/// `text` in one of Muto's cuts, as wide as [`NAME_WIDE`] of the face of a
+/// `size` canvas in `shape`, trimmed to its ink. `None` where the cut is not
+/// there to read. Figures with their open zero, as the window sets them.
+fn muto_line(size: usize, shape: Shape, cut: &str, text: &str) -> Option<Mask> {
+    let data = std::fs::read(super::theme::font_folder(None)?.join("Muto").join(cut)).ok()?;
+    let data = if cut.contains("Mono") { super::theme::with_open_zero(&data) } else { data };
+    let wide = NAME_WIDE * shape.face().width() * size as f32;
+    const PROBE: usize = 200;
+    let probe = inked(&super::glyphs::line_in(&data, text, PROBE)?)?;
+    let tall = (PROBE as f32 * wide / probe.width.max(1) as f32).round().max(1.0) as usize;
+    let first = inked(&super::glyphs::line_in(&data, text, tall)?)?;
+    let tall = (tall as f32 * wide / first.width.max(1) as f32).round().max(1.0) as usize;
+    inked(&super::glyphs::line_in(&data, text, tall)?)
+}
+
+/// „kessler", in Muto's medium: its bold closes up the e and the s at the
+/// size of an icon, its regular goes thin there.
+pub fn name_mark(size: usize, shape: Shape) -> Option<Mask> {
+    muto_line(size, shape, "MutoMedium.otf", "kessler")
+}
+
+/// The two lines of the version icon: the name, and `version` under it in
+/// Muto Mono's medium, as wide.
 pub fn version_marks(size: usize, shape: Shape, version: &str) -> Option<(Mask, Mask)> {
-    let folder = super::theme::font_folder(None)?.join("Muto");
-    let name_face = std::fs::read(folder.join("MutoMedium.otf")).ok()?;
-    let figure_face = super::theme::with_open_zero(&std::fs::read(folder.join("MutoMonoMedium.otf")).ok()?);
-    let (face, _, _) = shape.outline();
-    let wide = VERSION_WIDE * (face.right - face.left) * size as f32;
-    let line = |data: &[u8], text: &str| -> Option<Mask> {
-        const PROBE: usize = 200;
-        let probe = inked(&super::glyphs::line_in(data, text, PROBE)?)?;
-        let tall = (PROBE as f32 * wide / probe.width.max(1) as f32).round().max(1.0) as usize;
-        let first = inked(&super::glyphs::line_in(data, text, tall)?)?;
-        let tall = (tall as f32 * wide / first.width.max(1) as f32).round().max(1.0) as usize;
-        inked(&super::glyphs::line_in(data, text, tall)?)
-    };
-    Some((line(&name_face, "kessler")?, line(&figure_face, version)?))
+    Some((name_mark(size, shape)?, muto_line(size, shape, "MutoMonoMedium.otf", version)?))
 }
 
-/// The version icon: the tile in `grounds`, the name in `ink` and the
-/// version in `faint` under it, the two together in the middle of the face.
-pub fn compose_version(size: usize, shape: Shape, grounds: (Color32, Color32), ink: Color32, faint: Color32, lines: &(Mask, Mask)) -> Vec<u8> {
+/// [`FACE`] out of the drawing, `wide` by `tall` pixels: as wide as it is,
+/// and of its height as much as `tall` has room for, the middle of it.
+fn face_in(wide: usize, tall: usize) -> Option<Mask> {
+    let drawing = image::load_from_memory(super::menu::DRAWING).ok()?.to_luma8();
+    let (left, top, side) = FACE;
+    let seen = (side * tall as f32 / wide.max(1) as f32).round();
+    let top = (top + (side - seen) / 2.0).round() as i64;
+    let square = image::GrayImage::from_fn(side as u32, seen.max(1.0) as u32, |x, y| {
+        let (x, y) = (left as i64 + i64::from(x), top + i64::from(y));
+        let speck = y >= FACE_ENDS && (x as f32) < left + side / 3.0;
+        let inside = (0..i64::from(drawing.width())).contains(&x) && (0..i64::from(drawing.height())).contains(&y);
+        if inside && !speck {
+            *drawing.get_pixel(x as u32, y as u32)
+        } else {
+            image::Luma([0])
+        }
+    });
+    let cover = image::imageops::resize(&square, wide as u32, tall as u32, image::imageops::FilterType::Lanczos3);
+    Some(Mask { width: wide, height: tall, cover: cover.into_raw() })
+}
+
+/// The face from the drawing, as large as the tile's own in a `size` canvas.
+pub fn face_mark(size: usize, shape: Shape) -> Option<Mask> {
+    let face = shape.face();
+    let pixels = |v: f32| (v * size as f32).round() as usize;
+    face_in(pixels(face.right()) - pixels(face.left()), pixels(face.bottom()) - pixels(face.top()))
+}
+
+/// The face alone on a square `side` pixels across, one byte a pixel, for
+/// the menu's head — as [`letter_square`] the k.
+pub fn face_square(side: usize) -> Option<Vec<u8>> {
+    face_in(side, side).map(|mask| mask.cover)
+}
+
+/// The tile with the drawing's face over the whole of it.
+pub fn compose_face(size: usize, shape: Shape, dress: Dress, face: &Mask) -> Vec<u8> {
+    let corner = shape.face().min;
+    let pixels = |v: f32| (v * size as f32).round() as isize;
+    let mark = Mark { mask: face, left: pixels(corner.x), top: pixels(corner.y), ink: dress.ink };
+    compose_marks(size, shape, dress.grounds, &[mark])
+}
+
+/// The tile with the name in the middle of it.
+pub fn compose_name(size: usize, shape: Shape, dress: Dress, name: &Mask) -> Vec<u8> {
+    let middle = shape.face().center() * size as f32;
+    let lift = NAME_LIFT * shape.face().height() * size as f32;
+    let mark = Mark {
+        mask: name,
+        left: (middle.x - name.width as f32 / 2.0).round() as isize,
+        top: (middle.y - lift - name.height as f32 / 2.0).round() as isize,
+        ink: dress.ink,
+    };
+    compose_marks(size, shape, dress.grounds, &[mark])
+}
+
+/// The version icon: the name and the version under it, the two together in
+/// the middle of the tile.
+pub fn compose_version(size: usize, shape: Shape, dress: Dress, lines: &(Mask, Mask)) -> Vec<u8> {
     let (name, number) = lines;
-    let (face, _, _) = shape.outline();
-    let (mx, my) = shape.middle();
-    let between = (VERSION_BETWEEN * (face.bottom - face.top) * size as f32).round() as isize;
+    let middle = shape.face().center() * size as f32;
+    let between = (VERSION_BETWEEN * shape.face().height() * size as f32).round() as isize;
     let block = name.height as isize + between + number.height as isize;
-    let top = (my * size as f32).round() as isize - block / 2;
-    let left_of = |m: &Mask| (mx * size as f32 - m.width as f32 / 2.0).round() as isize;
+    let top = middle.y.round() as isize - block / 2;
+    let left_of = |m: &Mask| (middle.x - m.width as f32 / 2.0).round() as isize;
     let marks = [
-        Mark { mask: name, left: left_of(name), top, ink },
-        Mark { mask: number, left: left_of(number), top: top + name.height as isize + between, ink: faint },
+        Mark { mask: name, left: left_of(name), top, ink: dress.ink },
+        Mark { mask: number, left: left_of(number), top: top + name.height as isize + between, ink: dress.faint },
     ];
-    compose_marks(size, shape, grounds, &marks)
+    compose_marks(size, shape, dress.grounds, &marks)
 }
 
 /// A mask cut down to where it has ink. `None` where it has none.
@@ -615,12 +800,13 @@ mod tests {
         let shape = Shape::Mac;
         let lines = version_marks(size, shape, "1.5.534").expect("Muto is in fonts/");
         let (face, _, _) = shape.outline();
-        let wide = VERSION_WIDE * (face.right - face.left) * size as f32;
+        let wide = NAME_WIDE * (face.right - face.left) * size as f32;
         for line in [&lines.0, &lines.1] {
             assert!((line.width as f32 - wide).abs() <= 3.0, "{} wide, wanted {wide}", line.width);
         }
-        let (ground, ink, faint) = version_colours(super::super::theme::Theme::KoenHell);
-        let rgba = compose_version(size, shape, (ground, ground), ink, faint, &lines);
+        let dress = Dress::of(Motif::Version, super::super::theme::Theme::KoenHell, crate::media::IconStyle::Regular);
+        let (ground, ink, faint) = (dress.grounds.0, dress.ink, dress.faint);
+        let rgba = compose_version(size, shape, dress, &lines);
         let near = |at: usize, c: Color32| (0..3).all(|i| rgba[at * 4 + i].abs_diff([c.r(), c.g(), c.b()][i]) < 8);
         let (mut name_low, mut number_high) = (0, size);
         let inside = |v: f32| (v * size as f32).round() as usize;
@@ -644,24 +830,71 @@ mod tests {
     fn every_version_icon_is_legible() {
         use super::super::theme::{contrast, Theme};
         for theme in Theme::all() {
-            let (ground, ink, faint) = version_colours(theme);
-            assert!(contrast(ground, ink) >= 4.5, "{theme:?}: the name, {}", contrast(ground, ink));
+            let (ground, ink, faint) = name_colours(theme);
+            assert!(contrast(ground, ink) >= NAME_LEAST, "{theme:?}: the name, {}", contrast(ground, ink));
             assert!(contrast(ground, faint) >= VERSION_FAINT_LEAST, "{theme:?}: the version, {}", contrast(ground, faint));
         }
     }
 
-    /// The version icon of every scheme written out, to look at, one sheet
-    /// with a row a scheme, light beside dark, as the Dock shows them:
-    /// `KESSLER_ICON_OUT=… cargo test version_icon_picture -- --ignored`.
+    /// What an older config says, and what is no icon at all, is the letter;
+    /// what the menu offers is read back as itself.
+    #[test]
+    fn an_icon_is_read_by_its_name() {
+        for &motif in Motif::offered() {
+            assert_eq!(Motif::from_name(motif.name()), motif);
+        }
+        assert_eq!(Motif::from_name("wie die farben"), Motif::Letter);
+        assert_eq!(Motif::from_name(""), Motif::Letter);
+        assert_eq!(Motif::from_name(&crate::config::UiConfig::default().icon), Motif::Letter);
+    }
+
+    /// The face and the name stand on the tile in its shape on every
+    /// desktop: in their colour, on the ground, and nothing past its edge.
+    #[test]
+    fn the_face_and_the_name_stand_on_the_tile() {
+        let size = 256;
+        for shape in [Shape::Mac, Shape::Gnome, Shape::Kde] {
+            let tile = tile_cover(size, shape);
+            for motif in [Motif::Face, Motif::Name] {
+                let dress = Dress { grounds: (Color32::WHITE, Color32::WHITE), ink: Color32::BLUE, faint: Color32::BLUE };
+                let rgba = match motif {
+                    Motif::Face => compose_face(size, shape, dress, &face_mark(size, shape).expect("the drawing is in the program")),
+                    _ => compose_name(size, shape, dress, &name_mark(size, shape).expect("Muto is in fonts/")),
+                };
+                let inked = (0..size * size).filter(|&n| rgba[n * 4] < 60 && rgba[n * 4 + 2] > 200 && rgba[n * 4 + 3] == 255).count();
+                let bare = (0..size * size).filter(|&n| rgba[n * 4] > 240 && rgba[n * 4 + 3] == 255).count();
+                assert!(inked > size * size / 200, "{shape:?} {motif:?}: {inked} inked");
+                assert!(bare > size * size / 4, "{shape:?} {motif:?}: {bare} bare");
+                let stray = (0..size * size).filter(|&n| tile[n].0 == 0.0 && rgba[n * 4 + 3] > 0 && rgba[n * 4 + 2] > 0).count();
+                assert_eq!(stray, 0, "{shape:?} {motif:?}: ink off the tile");
+            }
+        }
+    }
+
+    /// Every icon in every scheme written out, to look at: a sheet for each
+    /// [`Motif`] with a pair a scheme, light beside dark, as the Dock shows
+    /// them, and one with every shape and icon style:
+    /// `KESSLER_ICON_OUT=… cargo test every_icon_picture -- --ignored`.
     #[test]
     #[ignore]
-    fn version_icon_picture() {
+    fn every_icon_picture() {
         use super::super::theme::Theme;
-        let out = std::path::PathBuf::from(std::env::var("KESSLER_ICON_OUT").unwrap_or_else(|_| "version-icon".into()));
+        use crate::media::IconStyle;
+        let out = std::path::PathBuf::from(std::env::var("KESSLER_ICON_OUT").unwrap_or_else(|_| "icons".into()));
         std::fs::create_dir_all(&out).unwrap();
-        let size = 160;
-        let shape = Shape::Mac;
-        let lines = version_marks(size, shape, env!("CARGO_PKG_VERSION")).unwrap();
+        let muto = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/Muto/MutoBold.otf")).unwrap();
+        let drawn = |motif: Motif, size: usize, shape: Shape, dress: Dress| -> image::RgbaImage {
+            let rgba = match motif {
+                Motif::Letter => {
+                    let letter = sized(size, |p| super::super::glyphs::letter_in(&muto, 'k', p, &[])).unwrap();
+                    compose_shaded(size, shape, dress.grounds, dress.ink, Some(&letter))
+                }
+                Motif::Face => compose_face(size, shape, dress, &face_mark(size, shape).unwrap()),
+                Motif::Name => compose_name(size, shape, dress, &name_mark(size, shape).unwrap()),
+                Motif::Version => compose_version(size, shape, dress, &version_marks(size, shape, env!("CARGO_PKG_VERSION")).unwrap()),
+            };
+            image::RgbaImage::from_raw(size as u32, size as u32, rgba).unwrap()
+        };
         let mut pairs: Vec<(Theme, Theme)> = Vec::new();
         for theme in Theme::all() {
             let (light, dark) = (theme.side(false), theme.side(true));
@@ -669,24 +902,34 @@ mod tests {
                 pairs.push((light, dark));
             }
         }
-        let across = 6;
-        let rows = pairs.len().div_ceil(across / 2);
-        let mut sheet = image::RgbaImage::from_pixel((across * size) as u32, (rows * size) as u32, image::Rgba([0xE8, 0xE8, 0xE8, 255]));
-        for (at, (light, dark)) in pairs.iter().enumerate() {
-            for (half, theme) in [light, dark].into_iter().enumerate() {
-                let (ground, ink, faint) = version_colours(*theme);
-                let rgba = compose_version(size, shape, (ground, ground), ink, faint, &lines);
-                let tile = image::RgbaImage::from_raw(size as u32, size as u32, rgba).unwrap();
-                let (x, y) = ((at % (across / 2) * 2 + half) * size, at / (across / 2) * size);
-                image::imageops::overlay(&mut sheet, &tile, x as i64, y as i64);
+        let size = 160;
+        let sheet = |across: usize, down: usize| image::RgbaImage::from_pixel((across * size) as u32, (down * size) as u32, image::Rgba([0xE8, 0xE8, 0xE8, 255]));
+        let across = 5;
+        for &motif in Motif::offered() {
+            let mut all = sheet(across * 2, pairs.len().div_ceil(across));
+            for (at, (light, dark)) in pairs.iter().enumerate() {
+                for (half, theme) in [light, dark].into_iter().enumerate() {
+                    let tile = drawn(motif, size, Shape::Mac, Dress::of(motif, *theme, IconStyle::Regular));
+                    image::imageops::overlay(&mut all, &tile, ((at % across * 2 + half) * size) as i64, (at / across * size) as i64);
+                }
+            }
+            all.save(out.join(format!("{}.png", motif.name()))).unwrap();
+        }
+        let rows = [
+            (Shape::Mac, IconStyle::Regular),
+            (Shape::Gnome, IconStyle::Regular),
+            (Shape::Kde, IconStyle::Regular),
+            (Shape::Mac, IconStyle::Dark),
+            (Shape::Mac, IconStyle::Systems),
+        ];
+        let mut all = sheet(Motif::offered().len(), rows.len());
+        for (down, (shape, style)) in rows.into_iter().enumerate() {
+            for (at, &motif) in Motif::offered().iter().enumerate() {
+                let tile = drawn(motif, size, shape, Dress::of(motif, Theme::KoenHell, style));
+                image::imageops::overlay(&mut all, &tile, (at * size) as i64, (down * size) as i64);
             }
         }
-        sheet.save(out.join("every-scheme.png")).unwrap();
-        let (_, ink, faint) = version_colours(Theme::Koen);
-        for (name, ink, faint) in [("dark", ink, faint), ("tinted", Color32::WHITE, Color32::from_gray(0xA0))] {
-            let rgba = compose_version(SIDE, shape, DARK_GROUND, ink, faint, &version_marks(SIDE, shape, env!("CARGO_PKG_VERSION")).unwrap());
-            image::RgbaImage::from_raw(SIDE as u32, SIDE as u32, rgba).unwrap().save(out.join(format!("mac-{name}.png"))).unwrap();
-        }
+        all.save(out.join("shapes.png")).unwrap();
     }
 
     /// Every scheme's k stands out on its icon's ground.

@@ -38,7 +38,7 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
     if app.prompt.is_some() && !app.prompt_inline() && !app.lists_open() {
         return prompt_form(app, ui, m, palette);
     }
-    let focused = app.focus == Column::Tracks;
+    let focused = app.focused(Column::Tracks);
     let shown = !app.unmarked && !matches!(app.focus, Column::Queue | Column::Lists);
     let selected = app.track_index;
     let picked = app.track_selection.clone();
@@ -59,6 +59,12 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
         app.columns.clone()
     }
     .fitting(width - m.marker_pad_x * 2.0, CELL_GAP);
+    app.track_heads.clear();
+    if !merged {
+        let (number, title) = left_heads(columns.leading().is_some());
+        app.track_heads.extend(number.or(title));
+        app.track_heads.extend(columns.trailing().map(|column| column.sort_field()));
+    }
     let on_heading: Vec<crate::gui::columns::TrackColumn> = app.columns.on_heading().collect();
     let device_mark = DeviceMark::of(&app.config.ui.device_mark).filter(|_| !app.showing_ipod());
     let whole_titles = app.config.ui.whole_titles;
@@ -139,7 +145,8 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
 
         if merged {
             let line = text::row_line(ui, m.row, Role::Label);
-            let name = text::line(ui, &app.albums_head(), Role::Label, palette.heading());
+            let name = head_words(ui, &app.albums_head(), None, content.width());
+            let name = text::line(ui, &name, Role::Label, palette.heading());
             let at = egui::pos2(content.left(), text::on_line(&name, rect.top(), line));
             let name_width = name.size().x;
             head_field(ui, at, name_width);

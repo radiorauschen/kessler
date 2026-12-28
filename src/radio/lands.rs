@@ -1,0 +1,346 @@
+//! The lands a station can stand in: by the two letters the directory gives
+//! them, named in the window's three languages, small as everything here is.
+
+use super::Station;
+use crate::lang::Lang;
+
+/// Where the directory names none.
+pub const NONE: &str = "?";
+
+/// A land in the language spoken; „andere" where there is none.
+pub fn name(code: &str) -> String {
+    in_lang(crate::lang::current(), code).unwrap_or_else(|| match code {
+        NONE => tr!("andere").to_string(),
+        code => code.to_lowercase(),
+    })
+}
+
+fn in_lang(lang: Lang, code: &str) -> Option<String> {
+    let at = NAMES.binary_search_by_key(&code, |(code, ..)| code).ok()?;
+    let (_, de, en, ja) = NAMES[at];
+    Some(match lang {
+        Lang::De => de,
+        Lang::En => en,
+        Lang::Ja => ja,
+    }
+    .to_string())
+}
+
+/// What a list of lands is sorted by: the name without its accents, so that
+/// „ägypten" stands under a; those without a land come last.
+pub fn key(code: &str) -> (bool, String) {
+    (code == NONE, crate::db::sort_key(&name(code)))
+}
+
+/// A station's land. One kept long ago may have the land's name without its
+/// letters: found again by the name the directory gives it.
+pub fn of(station: &Station) -> String {
+    let code = station.countrycode.trim().to_uppercase();
+    if code.len() == 2 {
+        return code;
+    }
+    let said = station.country.trim().to_lowercase();
+    let said = LONG.iter().find(|(long, _)| *long == said).map_or(said.as_str(), |(_, short)| short);
+    NAMES.iter().find(|(_, _, en, _)| *en == said).map_or(NONE, |(code, ..)| code).to_string()
+}
+
+/// The lands the directory gives in full state form, and what they are called.
+const LONG: &[(&str, &str)] = &[
+    ("the united kingdom of great britain and northern ireland", "united kingdom"),
+    ("the united states of america", "united states"),
+    ("the russian federation", "russia"),
+    ("the netherlands", "netherlands"),
+    ("the czech republic", "czechia"),
+    ("korea, republic of", "south korea"),
+    ("the republic of korea", "south korea"),
+    ("iran, islamic republic of", "iran"),
+    ("islamic republic of iran", "iran"),
+    ("taiwan, province of china", "taiwan"),
+    ("taiwan, republic of china", "taiwan"),
+    ("viet nam", "vietnam"),
+    ("bolivia, plurinational state of", "bolivia"),
+    ("bolivarian republic of venezuela", "venezuela"),
+    ("venezuela, bolivarian republic of", "venezuela"),
+    ("tanzania, united republic of", "tanzania"),
+    ("united republic of tanzania", "tanzania"),
+    ("moldova, republic of", "moldova"),
+    ("the republic of moldova", "moldova"),
+    ("the philippines", "philippines"),
+    ("the dominican republic", "dominican republic"),
+    ("the united arab emirates", "united arab emirates"),
+    ("turkey", "türkiye"),
+];
+
+/// Letters, german, english, japanese, by the letters.
+const NAMES: &[(&str, &str, &str, &str)] = &[
+    ("AD", "andorra", "andorra", "アンドラ"),
+    ("AE", "vereinigte arabische emirate", "united arab emirates", "アラブ首長国連邦"),
+    ("AF", "afghanistan", "afghanistan", "アフガニスタン"),
+    ("AG", "antigua und barbuda", "antigua & barbuda", "アンティグア・バーブーダ"),
+    ("AI", "anguilla", "anguilla", "アンギラ"),
+    ("AL", "albanien", "albania", "アルバニア"),
+    ("AM", "armenien", "armenia", "アルメニア"),
+    ("AO", "angola", "angola", "アンゴラ"),
+    ("AQ", "antarktis", "antarctica", "南極"),
+    ("AR", "argentinien", "argentina", "アルゼンチン"),
+    ("AS", "amerikanisch-samoa", "american samoa", "米領サモア"),
+    ("AT", "österreich", "austria", "オーストリア"),
+    ("AU", "australien", "australia", "オーストラリア"),
+    ("AW", "aruba", "aruba", "アルバ"),
+    ("AX", "ålandinseln", "åland islands", "オーランド諸島"),
+    ("AZ", "aserbaidschan", "azerbaijan", "アゼルバイジャン"),
+    ("BA", "bosnien und herzegowina", "bosnia & herzegovina", "ボスニア・ヘルツェゴビナ"),
+    ("BB", "barbados", "barbados", "バルバドス"),
+    ("BD", "bangladesch", "bangladesh", "バングラデシュ"),
+    ("BE", "belgien", "belgium", "ベルギー"),
+    ("BF", "burkina faso", "burkina faso", "ブルキナファソ"),
+    ("BG", "bulgarien", "bulgaria", "ブルガリア"),
+    ("BH", "bahrain", "bahrain", "バーレーン"),
+    ("BI", "burundi", "burundi", "ブルンジ"),
+    ("BJ", "benin", "benin", "ベナン"),
+    ("BL", "st. barthélemy", "st. barthélemy", "サン・バルテルミー"),
+    ("BM", "bermuda", "bermuda", "バミューダ"),
+    ("BN", "brunei darussalam", "brunei", "ブルネイ"),
+    ("BO", "bolivien", "bolivia", "ボリビア"),
+    ("BQ", "karibische niederlande", "caribbean netherlands", "オランダ領カリブ"),
+    ("BR", "brasilien", "brazil", "ブラジル"),
+    ("BS", "bahamas", "bahamas", "バハマ"),
+    ("BT", "bhutan", "bhutan", "ブータン"),
+    ("BV", "bouvetinsel", "bouvet island", "ブーベ島"),
+    ("BW", "botsuana", "botswana", "ボツワナ"),
+    ("BY", "belarus", "belarus", "ベラルーシ"),
+    ("BZ", "belize", "belize", "ベリーズ"),
+    ("CA", "kanada", "canada", "カナダ"),
+    ("CC", "kokosinseln", "cocos (keeling) islands", "ココス(キーリング)諸島"),
+    ("CD", "kongo-kinshasa", "congo - kinshasa", "コンゴ民主共和国(キンシャサ)"),
+    ("CF", "zentralafrikanische republik", "central african republic", "中央アフリカ共和国"),
+    ("CG", "kongo-brazzaville", "congo - brazzaville", "コンゴ共和国(ブラザビル)"),
+    ("CH", "schweiz", "switzerland", "スイス"),
+    ("CI", "côte d’ivoire", "côte d’ivoire", "コートジボワール"),
+    ("CK", "cookinseln", "cook islands", "クック諸島"),
+    ("CL", "chile", "chile", "チリ"),
+    ("CM", "kamerun", "cameroon", "カメルーン"),
+    ("CN", "china", "china", "中国"),
+    ("CO", "kolumbien", "colombia", "コロンビア"),
+    ("CR", "costa rica", "costa rica", "コスタリカ"),
+    ("CU", "kuba", "cuba", "キューバ"),
+    ("CV", "cabo verde", "cape verde", "カーボベルデ"),
+    ("CW", "curaçao", "curaçao", "キュラソー"),
+    ("CX", "weihnachtsinsel", "christmas island", "クリスマス島"),
+    ("CY", "zypern", "cyprus", "キプロス"),
+    ("CZ", "tschechien", "czechia", "チェコ"),
+    ("DE", "deutschland", "germany", "ドイツ"),
+    ("DJ", "dschibuti", "djibouti", "ジブチ"),
+    ("DK", "dänemark", "denmark", "デンマーク"),
+    ("DM", "dominica", "dominica", "ドミニカ国"),
+    ("DO", "dominikanische republik", "dominican republic", "ドミニカ共和国"),
+    ("DZ", "algerien", "algeria", "アルジェリア"),
+    ("EC", "ecuador", "ecuador", "エクアドル"),
+    ("EE", "estland", "estonia", "エストニア"),
+    ("EG", "ägypten", "egypt", "エジプト"),
+    ("EH", "westsahara", "western sahara", "西サハラ"),
+    ("ER", "eritrea", "eritrea", "エリトリア"),
+    ("ES", "spanien", "spain", "スペイン"),
+    ("ET", "äthiopien", "ethiopia", "エチオピア"),
+    ("FI", "finnland", "finland", "フィンランド"),
+    ("FJ", "fidschi", "fiji", "フィジー"),
+    ("FK", "falklandinseln", "falkland islands", "フォークランド諸島"),
+    ("FM", "mikronesien", "micronesia", "ミクロネシア連邦"),
+    ("FO", "färöer", "faroe islands", "フェロー諸島"),
+    ("FR", "frankreich", "france", "フランス"),
+    ("GA", "gabun", "gabon", "ガボン"),
+    ("GB", "vereinigtes königreich", "united kingdom", "イギリス"),
+    ("GD", "grenada", "grenada", "グレナダ"),
+    ("GE", "georgien", "georgia", "ジョージア"),
+    ("GF", "französisch-guayana", "french guiana", "仏領ギアナ"),
+    ("GG", "guernsey", "guernsey", "ガーンジー"),
+    ("GH", "ghana", "ghana", "ガーナ"),
+    ("GI", "gibraltar", "gibraltar", "ジブラルタル"),
+    ("GL", "grönland", "greenland", "グリーンランド"),
+    ("GM", "gambia", "gambia", "ガンビア"),
+    ("GN", "guinea", "guinea", "ギニア"),
+    ("GP", "guadeloupe", "guadeloupe", "グアドループ"),
+    ("GQ", "äquatorialguinea", "equatorial guinea", "赤道ギニア"),
+    ("GR", "griechenland", "greece", "ギリシャ"),
+    ("GS", "südgeorgien und die südlichen sandwichinseln", "south georgia & south sandwich islands", "サウスジョージア・サウスサンドウィッチ諸島"),
+    ("GT", "guatemala", "guatemala", "グアテマラ"),
+    ("GU", "guam", "guam", "グアム"),
+    ("GW", "guinea-bissau", "guinea-bissau", "ギニアビサウ"),
+    ("GY", "guyana", "guyana", "ガイアナ"),
+    ("HK", "hongkong", "hong kong", "香港"),
+    ("HM", "heard und mcdonaldinseln", "heard island & mcdonald islands", "ハード島・マクドナルド諸島"),
+    ("HN", "honduras", "honduras", "ホンジュラス"),
+    ("HR", "kroatien", "croatia", "クロアチア"),
+    ("HT", "haiti", "haiti", "ハイチ"),
+    ("HU", "ungarn", "hungary", "ハンガリー"),
+    ("ID", "indonesien", "indonesia", "インドネシア"),
+    ("IE", "irland", "ireland", "アイルランド"),
+    ("IL", "israel", "israel", "イスラエル"),
+    ("IM", "isle of man", "isle of man", "マン島"),
+    ("IN", "indien", "india", "インド"),
+    ("IO", "britisches territorium im indischen ozean", "british indian ocean territory", "英領インド洋地域"),
+    ("IQ", "irak", "iraq", "イラク"),
+    ("IR", "iran", "iran", "イラン"),
+    ("IS", "island", "iceland", "アイスランド"),
+    ("IT", "italien", "italy", "イタリア"),
+    ("JE", "jersey", "jersey", "ジャージー"),
+    ("JM", "jamaika", "jamaica", "ジャマイカ"),
+    ("JO", "jordanien", "jordan", "ヨルダン"),
+    ("JP", "japan", "japan", "日本"),
+    ("KE", "kenia", "kenya", "ケニア"),
+    ("KG", "kirgisistan", "kyrgyzstan", "キルギス"),
+    ("KH", "kambodscha", "cambodia", "カンボジア"),
+    ("KI", "kiribati", "kiribati", "キリバス"),
+    ("KM", "komoren", "comoros", "コモロ"),
+    ("KN", "st. kitts und nevis", "st. kitts & nevis", "セントクリストファー・ネーヴィス"),
+    ("KP", "nordkorea", "north korea", "北朝鮮"),
+    ("KR", "südkorea", "south korea", "韓国"),
+    ("KW", "kuwait", "kuwait", "クウェート"),
+    ("KY", "kaimaninseln", "cayman islands", "ケイマン諸島"),
+    ("KZ", "kasachstan", "kazakhstan", "カザフスタン"),
+    ("LA", "laos", "laos", "ラオス"),
+    ("LB", "libanon", "lebanon", "レバノン"),
+    ("LC", "st. lucia", "st. lucia", "セントルシア"),
+    ("LI", "liechtenstein", "liechtenstein", "リヒテンシュタイン"),
+    ("LK", "sri lanka", "sri lanka", "スリランカ"),
+    ("LR", "liberia", "liberia", "リベリア"),
+    ("LS", "lesotho", "lesotho", "レソト"),
+    ("LT", "litauen", "lithuania", "リトアニア"),
+    ("LU", "luxemburg", "luxembourg", "ルクセンブルク"),
+    ("LV", "lettland", "latvia", "ラトビア"),
+    ("LY", "libyen", "libya", "リビア"),
+    ("MA", "marokko", "morocco", "モロッコ"),
+    ("MC", "monaco", "monaco", "モナコ"),
+    ("MD", "republik moldau", "moldova", "モルドバ"),
+    ("ME", "montenegro", "montenegro", "モンテネグロ"),
+    ("MF", "st. martin", "st. martin", "サン・マルタン"),
+    ("MG", "madagaskar", "madagascar", "マダガスカル"),
+    ("MH", "marshallinseln", "marshall islands", "マーシャル諸島"),
+    ("MK", "nordmazedonien", "north macedonia", "北マケドニア"),
+    ("ML", "mali", "mali", "マリ"),
+    ("MM", "myanmar", "myanmar (burma)", "ミャンマー (ビルマ)"),
+    ("MN", "mongolei", "mongolia", "モンゴル"),
+    ("MO", "macau", "macao", "マカオ"),
+    ("MP", "nördliche marianen", "northern mariana islands", "北マリアナ諸島"),
+    ("MQ", "martinique", "martinique", "マルティニーク"),
+    ("MR", "mauretanien", "mauritania", "モーリタニア"),
+    ("MS", "montserrat", "montserrat", "モントセラト"),
+    ("MT", "malta", "malta", "マルタ"),
+    ("MU", "mauritius", "mauritius", "モーリシャス"),
+    ("MV", "malediven", "maldives", "モルディブ"),
+    ("MW", "malawi", "malawi", "マラウイ"),
+    ("MX", "mexiko", "mexico", "メキシコ"),
+    ("MY", "malaysia", "malaysia", "マレーシア"),
+    ("MZ", "mosambik", "mozambique", "モザンビーク"),
+    ("NA", "namibia", "namibia", "ナミビア"),
+    ("NC", "neukaledonien", "new caledonia", "ニューカレドニア"),
+    ("NE", "niger", "niger", "ニジェール"),
+    ("NF", "norfolkinsel", "norfolk island", "ノーフォーク島"),
+    ("NG", "nigeria", "nigeria", "ナイジェリア"),
+    ("NI", "nicaragua", "nicaragua", "ニカラグア"),
+    ("NL", "niederlande", "netherlands", "オランダ"),
+    ("NO", "norwegen", "norway", "ノルウェー"),
+    ("NP", "nepal", "nepal", "ネパール"),
+    ("NR", "nauru", "nauru", "ナウル"),
+    ("NU", "niue", "niue", "ニウエ"),
+    ("NZ", "neuseeland", "new zealand", "ニュージーランド"),
+    ("OM", "oman", "oman", "オマーン"),
+    ("PA", "panama", "panama", "パナマ"),
+    ("PE", "peru", "peru", "ペルー"),
+    ("PF", "französisch-polynesien", "french polynesia", "仏領ポリネシア"),
+    ("PG", "papua-neuguinea", "papua new guinea", "パプアニューギニア"),
+    ("PH", "philippinen", "philippines", "フィリピン"),
+    ("PK", "pakistan", "pakistan", "パキスタン"),
+    ("PL", "polen", "poland", "ポーランド"),
+    ("PM", "st. pierre und miquelon", "st. pierre & miquelon", "サンピエール島・ミクロン島"),
+    ("PN", "pitcairninseln", "pitcairn islands", "ピトケアン諸島"),
+    ("PR", "puerto rico", "puerto rico", "プエルトリコ"),
+    ("PS", "palästinensische autonomiegebiete", "palestinian territories", "パレスチナ自治区"),
+    ("PT", "portugal", "portugal", "ポルトガル"),
+    ("PW", "palau", "palau", "パラオ"),
+    ("PY", "paraguay", "paraguay", "パラグアイ"),
+    ("QA", "katar", "qatar", "カタール"),
+    ("RE", "réunion", "réunion", "レユニオン"),
+    ("RO", "rumänien", "romania", "ルーマニア"),
+    ("RS", "serbien", "serbia", "セルビア"),
+    ("RU", "russland", "russia", "ロシア"),
+    ("RW", "ruanda", "rwanda", "ルワンダ"),
+    ("SA", "saudi-arabien", "saudi arabia", "サウジアラビア"),
+    ("SB", "salomonen", "solomon islands", "ソロモン諸島"),
+    ("SC", "seychellen", "seychelles", "セーシェル"),
+    ("SD", "sudan", "sudan", "スーダン"),
+    ("SE", "schweden", "sweden", "スウェーデン"),
+    ("SG", "singapur", "singapore", "シンガポール"),
+    ("SH", "st. helena", "st. helena, ascension & tristan da cunha", "セントヘレナ"),
+    ("SI", "slowenien", "slovenia", "スロベニア"),
+    ("SJ", "spitzbergen und jan mayen", "svalbard & jan mayen", "スバールバル諸島・ヤンマイエン島"),
+    ("SK", "slowakei", "slovakia", "スロバキア"),
+    ("SL", "sierra leone", "sierra leone", "シエラレオネ"),
+    ("SM", "san marino", "san marino", "サンマリノ"),
+    ("SN", "senegal", "senegal", "セネガル"),
+    ("SO", "somalia", "somalia", "ソマリア"),
+    ("SR", "suriname", "suriname", "スリナム"),
+    ("SS", "südsudan", "south sudan", "南スーダン"),
+    ("ST", "são tomé und príncipe", "são tomé & príncipe", "サントメ・プリンシペ"),
+    ("SV", "el salvador", "el salvador", "エルサルバドル"),
+    ("SX", "sint maarten", "sint maarten", "シント・マールテン"),
+    ("SY", "syrien", "syria", "シリア"),
+    ("SZ", "eswatini", "eswatini", "エスワティニ"),
+    ("TC", "turks- und caicosinseln", "turks & caicos islands", "タークス・カイコス諸島"),
+    ("TD", "tschad", "chad", "チャド"),
+    ("TF", "französische süd- und antarktisgebiete", "french southern and antarctic lands", "仏領極南諸島"),
+    ("TG", "togo", "togo", "トーゴ"),
+    ("TH", "thailand", "thailand", "タイ"),
+    ("TJ", "tadschikistan", "tajikistan", "タジキスタン"),
+    ("TK", "tokelau", "tokelau", "トケラウ"),
+    ("TL", "timor-leste", "timor-leste", "東ティモール"),
+    ("TM", "turkmenistan", "turkmenistan", "トルクメニスタン"),
+    ("TN", "tunesien", "tunisia", "チュニジア"),
+    ("TO", "tonga", "tonga", "トンガ"),
+    ("TR", "türkei", "türkiye", "トルコ"),
+    ("TT", "trinidad und tobago", "trinidad & tobago", "トリニダード・トバゴ"),
+    ("TV", "tuvalu", "tuvalu", "ツバル"),
+    ("TW", "taiwan", "taiwan", "台湾"),
+    ("TZ", "tansania", "tanzania", "タンザニア"),
+    ("UA", "ukraine", "ukraine", "ウクライナ"),
+    ("UG", "uganda", "uganda", "ウガンダ"),
+    ("UM", "amerikanische überseeinseln", "u.s. outlying islands", "合衆国領有小離島"),
+    ("US", "vereinigte staaten", "united states", "アメリカ合衆国"),
+    ("UY", "uruguay", "uruguay", "ウルグアイ"),
+    ("UZ", "usbekistan", "uzbekistan", "ウズベキスタン"),
+    ("VA", "vatikanstadt", "vatican city", "バチカン市国"),
+    ("VC", "st. vincent und die grenadinen", "st. vincent & grenadines", "セントビンセント及びグレナディーン諸島"),
+    ("VE", "venezuela", "venezuela", "ベネズエラ"),
+    ("VG", "britische jungferninseln", "british virgin islands", "英領ヴァージン諸島"),
+    ("VI", "amerikanische jungferninseln", "u.s. virgin islands", "米領ヴァージン諸島"),
+    ("VN", "vietnam", "vietnam", "ベトナム"),
+    ("VU", "vanuatu", "vanuatu", "バヌアツ"),
+    ("WF", "wallis und futuna", "wallis & futuna", "ウォリス・フツナ"),
+    ("WS", "samoa", "samoa", "サモア"),
+    ("XK", "kosovo", "kosovo", "コソボ"),
+    ("YE", "jemen", "yemen", "イエメン"),
+    ("YT", "mayotte", "mayotte", "マヨット"),
+    ("ZA", "südafrika", "south africa", "南アフリカ"),
+    ("ZM", "sambia", "zambia", "ザンビア"),
+    ("ZW", "simbabwe", "zimbabwe", "ジンバブエ"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_land_is_found_by_its_letters_or_its_name() {
+        assert!(NAMES.windows(2).all(|two| two[0].0 < two[1].0));
+        assert!(LONG.iter().all(|(_, short)| NAMES.iter().any(|(_, _, en, _)| en == short)));
+        assert_eq!(in_lang(Lang::De, "JP").as_deref(), Some("japan"));
+        assert_eq!(in_lang(Lang::Ja, "DE").as_deref(), Some("ドイツ"));
+        let of_words = |countrycode: &str, country: &str| {
+            of(&Station { countrycode: countrycode.into(), country: country.into(), ..Station::by_address("http://a") })
+        };
+        assert_eq!(of_words("de", ""), "DE");
+        assert_eq!(of_words("", "the united kingdom of great britain and northern ireland"), "GB");
+        assert_eq!(of_words("", "japan"), "JP");
+        assert_eq!(of_words("", ""), NONE);
+    }
+}
