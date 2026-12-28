@@ -167,7 +167,7 @@ fn parse_moov(moov: &[u8]) -> Option<Trim> {
             if movie_scale <= 0.0 || media_scale <= 0.0 {
                 return None;
             }
-            let keep = (duration > 0).then(|| duration as f64 / movie_scale);
+            let keep = (duration > 0).then_some(duration as f64 / movie_scale);
             return Some(Trim {
                 skip: media_time as f64 / media_scale,
                 keep,
@@ -204,7 +204,7 @@ fn itunsmpb(moov: &[u8]) -> Option<Trim> {
         let rate = sample_rate(moov)? as f64;
         return Some(Trim {
             skip: delay as f64 / rate,
-            keep: (length > 0).then(|| length as f64 / rate),
+            keep: (length > 0).then_some(length as f64 / rate),
         });
     }
     None

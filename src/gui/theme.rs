@@ -4625,7 +4625,7 @@ pub fn install_fonts(
                 .filter(|r| r.contains("Screen") || one_cut)
                 .and_then(|r| cut_beside(std::path::Path::new(r), "Bold"))
                 .and_then(|b| std::fs::read(b).ok())
-                .map(&altered);
+                .map(altered);
             match (true_bold, bold) {
                 (Some(b_data), _) if at.is_empty() => (b_data, at),
                 (None, Some((_, b_data))) if at.is_empty() => (b_data.clone(), at),
