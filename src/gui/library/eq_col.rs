@@ -3,6 +3,7 @@
 //! settings over them. `z`.
 
 use super::*;
+use crate::gui::app::Beside;
 use crate::player::eq;
 
 /// The swell's name for each band, so each thickens on its own.
@@ -22,6 +23,10 @@ const NAME_GAP: f32 = 6.0;
 /// Between the field and a name lying on its side.
 const NAME_DROP: f32 = 6.0;
 
+/// How much heavier the line under the word in use is while the keyboard
+/// stands on it, as a share of its weight.
+const LINE_HEAVIER: f32 = 0.7;
+
 /// How much a turn of the wheel moves a band, in decibels.
 const WHEEL_DB: f32 = 0.5;
 
@@ -38,7 +43,7 @@ pub(super) fn eq_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
     ui.allocate_ui(Vec2::new(width, height), |ui| {
         ui.set_width(width);
         ui.vertical(|ui| {
-            if heading(ui, "equalizer", "", None, Some(tr!("schliessen")), m, palette).clicked() {
+            if side_heading(app, ui, Beside::Side(crate::gui::Fourth::Equalizer), "equalizer", "", None, 0.0, m, palette).clicked() {
                 close = true;
             }
             ui.add_space(HEAD_AIR);
@@ -47,12 +52,15 @@ pub(super) fn eq_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
             if let Some(at) = word_row(ui, width, &state, m, palette) {
                 switch = Some(at == 0);
             }
+            if !on {
+                return;
+            }
             let slot = app.config.ui.eq_slot;
             let current = eq::preset_of(&gains).filter(|_| slot == 0);
             let mut presets: Vec<(&str, bool, bool)> =
-                eq::PRESETS.iter().map(|(name, _)| (preset_word(name), on && current == Some(*name), false)).collect();
-            presets.push((tr!("eigene 1"), on && slot == 1, app.eq_own(0).is_none()));
-            presets.push((tr!("eigene 2"), on && slot == 2, app.eq_own(1).is_none()));
+                eq::PRESETS.iter().map(|(name, _)| (preset_word(name), current == Some(*name), false)).collect();
+            presets.push((tr!("eigene 1"), slot == 1, app.eq_own(0).is_none()));
+            presets.push((tr!("eigene 2"), slot == 2, app.eq_own(1).is_none()));
             if let Some(at) = word_row(ui, width, &presets, m, palette) {
                 match at.checked_sub(eq::PRESETS.len()) {
                     None => {
@@ -66,17 +74,12 @@ pub(super) fn eq_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
             ui.add_space(BLOCK_AIR);
 
             let field_height = (ui.available_height() * 0.55).clamp(FIELD_LEAST, FIELD_MOST);
-            let mut shown = if on { gains } else { [0.0; eq::COUNT] };
-            if let Some(keep) = bands(ui, width, field_height, &mut shown, on, m, palette) {
+            if let Some(keep) = bands(ui, width, field_height, &mut gains, m, palette) {
                 changed = Some(keep);
-                gains = shown;
-                if !on {
-                    pick_own = Some(None);
-                }
             }
 
             let room = eq::headroom_db(&gains);
-            if on && room >= 0.05 {
+            if room >= 0.05 {
                 ui.add_space(BLOCK_AIR);
                 prose(ui, width, &tr!("um {} db leiser, damit nichts übersteuert", decibels(room).trim_start_matches('+')), Role::Label, palette.faint, m);
             }
@@ -125,8 +128,12 @@ fn decibels(db: f32) -> String {
 
 /// Words side by side, wrapping onto a further line where the column is
 /// narrow; the chosen ones in the ink and underlined, the rest in the second
-/// tone — a quiet one, the third — and the ink under the pointer. Each word
-/// is (what it says, chosen, quiet). Which one was clicked.
+/// tone — a quiet one, the third — and in the ink on a plate under the
+/// pointer and the keyboard. The chosen ones wear none, as the open one in the
+/// masthead's switch: a click there changes nothing, and line and plate
+/// together say one thing too much. Where the keyboard stands on one, its line
+/// is heavier. Each word is (what it says, chosen, quiet). Which one was
+/// clicked.
 fn word_row(ui: &mut Ui, width: f32, words: &[(&str, bool, bool)], m: Metrics, palette: &Palette) -> Option<usize> {
     let gap = m.marker_pad_x * 2.0;
     let room = (width - m.marker_pad_x * 2.0).max(40.0);
@@ -151,13 +158,15 @@ fn word_row(ui: &mut Ui, width: f32, words: &[(&str, bool, bool)], m: Metrics, p
         for i in line {
             let w = galleys[i].size().x;
             let cell = Rect::from_min_max(egui::pos2(x - m.marker_pad_x, rect.top()), egui::pos2(x + w + m.marker_pad_x, rect.bottom()));
-            let response = ui.interact(cell, ui.scope_id().with(("eq-word", words[i].0)), Sense::click());
-            let hot = response.hovered();
-            if hot {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                ui.painter().rect_filled(cell.shrink2(Vec2::new(0.0, 3.0)), 3.0, palette.hover);
-            }
+            let mut response = ui.interact(cell, ui.scope_id().with(("eq-word", words[i].0)), Sense::click());
+            let plate = cell.shrink2(Vec2::new(0.0, 3.0));
             let chosen = words[i].1;
+            if response.hovered() && !chosen {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                ui.painter().rect_filled(plate, crate::gui::theme::ROW_RADIUS, palette.hover);
+            }
+            let stood = page_keys::stop_among(ui, plate, &mut response, chosen, palette);
+            let hot = stood || response.hovered();
             let colour = if chosen || hot {
                 palette.ink
             } else if words[i].2 {
@@ -170,7 +179,8 @@ fn word_row(ui: &mut Ui, width: f32, words: &[(&str, bool, bool)], m: Metrics, p
             let foot = at.y + text::baseline(&g);
             ui.painter().galley(at, g, colour);
             if chosen {
-                paint_underline(ui, x, w, foot, text::ink_height(ui, Role::Label), colour);
+                let more = LINE_HEAVIER * ui.ctx().animate_bool_with_time(response.id.with("line"), stood, HOVER_FADE);
+                switch::paint_underline_heavier(ui, x, w, foot, text::ink_height(ui, Role::Label), more, colour);
             }
             if response.clicked() {
                 clicked = Some(i);
@@ -183,8 +193,7 @@ fn word_row(ui: &mut Ui, width: f32, words: &[(&str, bool, bool)], m: Metrics, p
 
 /// The ten bands and the curve. Some(keep) when a band moved: `keep` once
 /// the hand has let go.
-#[allow(clippy::too_many_arguments)]
-fn bands(ui: &mut Ui, width: f32, height: f32, gains: &mut [f32; eq::COUNT], on: bool, m: Metrics, palette: &Palette) -> Option<bool> {
+fn bands(ui: &mut Ui, width: f32, height: f32, gains: &mut [f32; eq::COUNT], m: Metrics, palette: &Palette) -> Option<bool> {
     let slot_width = (width - m.marker_pad_x * 2.0) / eq::COUNT as f32;
     let widest = NAMES.iter().map(|n| text::line(ui, n, Role::Label, palette.faint).size().x).fold(0.0, f32::max);
     let turned = widest + NAME_GAP > slot_width;
@@ -201,7 +210,6 @@ fn bands(ui: &mut Ui, width: f32, height: f32, gains: &mut [f32; eq::COUNT], on:
     };
     let y_of = |db: f32| travel.center().y - db / eq::RANGE_DB * travel.height() / 2.0;
     let db_at = |y: f32| ((travel.center().y - y) / (travel.height() / 2.0) * eq::RANGE_DB).clamp(-eq::RANGE_DB, eq::RANGE_DB);
-    let tone = |c: Color32| if on { c } else { c.gamma_multiply(0.45) };
 
     let zero = y_of(0.0);
     ui.painter().line_segment(
@@ -219,7 +227,7 @@ fn bands(ui: &mut Ui, width: f32, height: f32, gains: &mut [f32; eq::COUNT], on:
             egui::pos2(x_of(band), y_of(soft_edge(eq::curve_db(gains, hz), ceiling)))
         })
         .collect();
-    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5, tone(palette.accent).gamma_multiply(0.55))));
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5, palette.accent.gamma_multiply(0.55))));
 
     let mut moved = None;
     for band in 0..eq::COUNT {
@@ -227,7 +235,16 @@ fn bands(ui: &mut Ui, width: f32, height: f32, gains: &mut [f32; eq::COUNT], on:
         let slot = inner.width() / eq::COUNT as f32;
         let grab = Rect::from_center_size(egui::pos2(x, inner.center().y), Vec2::new(slot.min(28.0), inner.height()));
         let response = ui.interact(grab, ui.scope_id().with(("eq-band", band)), Sense::click_and_drag());
-        let hot = response.hovered() || response.dragged();
+        let name_plate = Rect::from_min_max(egui::pos2(x - slot / 2.0, area.top() + height), egui::pos2(x + slot / 2.0, area.bottom()));
+        let stood = stood(ui, grab.union(name_plate), name_plate, palette);
+        if stood.act {
+            gains[band] = 0.0;
+            moved = Some(true);
+        } else if stood.nudge != 0 {
+            gains[band] = (gains[band] + WHEEL_DB * stood.nudge as f32).clamp(-eq::RANGE_DB, eq::RANGE_DB);
+            moved = Some(true);
+        }
+        let hot = response.hovered() || response.dragged() || stood.on;
         let (thick, knob) = rule_swell(swell(ui, SWELLS[band], hot));
 
         if response.dragged() {
@@ -270,10 +287,10 @@ fn bands(ui: &mut Ui, width: f32, height: f32, gains: &mut [f32; eq::COUNT], on:
         let at = y_of(gains[band]);
         if gains[band] != 0.0 {
             let filled = Rect::from_min_max(egui::pos2(rule.left(), at.min(zero)), egui::pos2(rule.right(), at.max(zero)));
-            ui.painter().rect_filled(filled, capped(thick), tone(palette.accent));
+            ui.painter().rect_filled(filled, capped(thick), palette.accent);
         }
         if knob > thick / 2.0 {
-            knob_at(ui, egui::pos2(x, at), knob, thick, tone(palette.accent));
+            knob_at(ui, egui::pos2(x, at), knob, thick, palette.accent);
         }
         if hot {
             let said = format!("{} db", decibels(gains[band]));

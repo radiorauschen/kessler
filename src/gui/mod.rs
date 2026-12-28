@@ -19,6 +19,7 @@ pub mod changes;
 pub mod columns;
 pub mod device;
 pub mod dither;
+mod emoji;
 pub mod coverpick;
 pub mod covers;
 pub mod folder;
@@ -117,6 +118,12 @@ pub enum ArtistRow {
     /// Every compilation in the library, as records, as iTunes has them — see
     /// `GuiApp::compilation_records`.
     Compilations,
+    /// The records heard last, the latest first.
+    Heard,
+    /// The records not heard for long, the longest ago first.
+    Unheard,
+    /// The row that opens the genres' column, and what is chosen there.
+    Genres,
     /// The artist at this position of `artists`.
     Named(usize),
 }
@@ -137,7 +144,17 @@ pub enum ArtistRow {
 /// looking at is another, and answering both in one column meant the first
 /// column's top row quietly changed what the other two columns were made of.
 /// It moved to the masthead, where switching it switches the whole window.
-pub const PINNED: [ArtistRow; 3] = [ArtistRow::All, ArtistRow::Recent, ArtistRow::Compilations];
+///
+/// The genres' row is the last of them, the nearest to the column it opens
+/// beside the names.
+pub const PINNED: [ArtistRow; 6] = [
+    ArtistRow::All,
+    ArtistRow::Recent,
+    ArtistRow::Heard,
+    ArtistRow::Unheard,
+    ArtistRow::Compilations,
+    ArtistRow::Genres,
+];
 
 impl ArtistRow {
     /// What sits at this index of the column: the pinned rows, then the names.
@@ -369,6 +386,18 @@ pub fn track_order_key(field: SortField, order: SortOrder) -> String {
     format!("{} {direction}", field.sql_column())
 }
 
+/// The order after `now` among `heads`, the fields the track list's heads sort
+/// by, left to right: each of them down, then up, then the next. From an order
+/// none of them holds, the first head's.
+pub fn track_order_after(heads: &[SortField], now: (SortField, SortOrder)) -> Option<(SortField, SortOrder)> {
+    let first = *heads.first()?;
+    let Some(at) = heads.iter().position(|field| *field == now.0) else { return Some((first, SortOrder::Ascending)) };
+    Some(match now.1 {
+        SortOrder::Ascending => (now.0, SortOrder::Descending),
+        SortOrder::Descending => (heads[(at + 1) % heads.len()], SortOrder::Ascending),
+    })
+}
+
 /// And back. `None` for anything it does not recognise.
 pub fn track_order_from_key(key: &str) -> Option<(SortField, SortOrder)> {
     let mut words = key.split_whitespace();
@@ -464,6 +493,8 @@ pub enum Column {
     /// the same kind of thing, a running order to walk and rearrange.
     Lists,
     Artists,
+    /// The genres, beside the names while their row among those is chosen.
+    Genres,
     Albums,
     Tracks,
     Queue,
@@ -473,7 +504,8 @@ impl Column {
     pub fn left(self) -> Self {
         match self {
             Self::Artists => Self::Artists,
-            Self::Albums => Self::Artists,
+            Self::Genres => Self::Artists,
+            Self::Albums => Self::Genres,
             Self::Lists => Self::Tracks,
             Self::Tracks => Self::Albums,
             Self::Queue => Self::Tracks,
@@ -483,7 +515,8 @@ impl Column {
     pub fn right(self) -> Self {
         match self {
             Self::Lists => Self::Lists,
-            Self::Artists => Self::Albums,
+            Self::Artists => Self::Genres,
+            Self::Genres => Self::Albums,
             Self::Albums => Self::Tracks,
             Self::Tracks => Self::Queue,
             Self::Queue => Self::Queue,
@@ -511,6 +544,21 @@ pub struct Sides {
     pub lyrics: bool,
     pub others: bool,
     pub eq: bool,
+}
+
+impl Sides {
+    /// `side` asked into it, or let go; the queue, the lists and the iPod's
+    /// column are not the side's to open.
+    pub fn set(&mut self, side: Fourth, open: bool) {
+        match side {
+            Fourth::Artist => self.artist = open,
+            Fourth::Log => self.log = open,
+            Fourth::Lyrics => self.lyrics = open,
+            Fourth::Others => self.others = open,
+            Fourth::Equalizer => self.eq = open,
+            Fourth::Queue | Fourth::Lists | Fourth::Device => {}
+        }
+    }
 }
 
 /// What the fourth column is holding.
@@ -582,6 +630,18 @@ impl ListSort {
             Self::Descending => Self::Added,
             Self::Added => Self::Ascending,
             Self::Year | Self::YearBack => Self::Ascending,
+        }
+    }
+
+    /// The next of all the orders the albums have, the name's and then the
+    /// year's: one key goes round both heads.
+    pub fn round(self) -> Self {
+        match self {
+            Self::Ascending => Self::Descending,
+            Self::Descending => Self::Added,
+            Self::Added => Self::Year,
+            Self::Year => Self::YearBack,
+            Self::YearBack => Self::Ascending,
         }
     }
 
@@ -664,6 +724,9 @@ pub enum About {
     StationPicture,
     /// One episode in the podcasts' second column, by its place in the list.
     Episode(usize),
+    /// One row of the podcasts' queue, by its place in it, the played ones
+    /// counted (see `GuiApp::podcast_queue_rows`).
+    QueuedEpisode(usize),
     /// One podcast in the podcasts' first column, by its place among the
     /// podcasts it lists (see `GuiApp::podcasts_listed`).
     Podcast(usize),
@@ -672,14 +735,14 @@ pub enum About {
 /// The picked name, the cursor's row and the playing track's id.
 pub type ArtistAnchor = (Option<String>, usize, Option<i64>);
 
-/// How many rows the first column has: the pinned two, then the names.
+/// How many rows the first column has: the pinned ones, then the names.
 ///
 /// Written once because two things read it and they must not disagree —
 /// [`ArtistRow::at`], which says what is *at* a row, and
 /// [`GuiApp::column_len`], from which the keyboard learns where the column
 /// ends.
 pub fn artist_rows(names: usize) -> usize {
-    names + PINNED.len()
+    PINNED.len() + names
 }
 
 /// The records none of whose tracks says a genre, as (artist, album) —
@@ -878,13 +941,12 @@ pub type OnDevice = std::sync::Arc<std::collections::HashSet<i64>>;
 
 /// What the menu head's still k was drawn for: its size in pixels, the
 /// language (a ケ in Japanese), the typeface, and the width and bold it is
-/// set at.
-pub type MarkKey = (usize, crate::lang::Lang, (String, u32, Option<u32>));
+/// set at — and whether it is the drawing's face instead, as the icon.
+pub type MarkKey = (usize, crate::lang::Lang, (String, u32, Option<u32>), bool);
 
-/// What the icon was last drawn from — see `dress_the_icon`: its ground and
-/// letter colour, the typeface, the language, the Mac's icon style, and the
-/// version icon's ground, name and figures where that one is drawn.
-type IconDressed = (egui::Color32, egui::Color32, Option<String>, crate::lang::Lang, crate::media::IconStyle, Option<(egui::Color32, egui::Color32, egui::Color32)>);
+/// What the icon was last drawn from — see `dress_the_icon`: what stands on
+/// it, its colours, the typeface, the language, and the Mac's icon style.
+type IconDressed = (appicon::Motif, appicon::Dress, Option<String>, crate::lang::Lang, crate::media::IconStyle);
 
 pub struct GuiApp {
     pub db: Database,
@@ -918,8 +980,6 @@ pub struct GuiApp {
     pub typeface: Option<String>,
     /// The families in the `fonts` folder, for the menu to step through.
     pub families: Vec<theme::Family>,
-    /// Whether the colour schemes are expanded in the menu.
-    pub theme_list_open: bool,
     /// Which of one's own scheme's four colours has its rules open in the menu,
     /// if any.
     pub seed_role_open: Option<usize>,
@@ -965,10 +1025,6 @@ pub struct GuiApp {
     /// library with it, which is too far to go on one click of a row that is
     /// mostly there to show a path.
     pub forget_asked: Option<usize>,
-    /// Whether the list of halftone methods is unfolded under „bilder".
-    pub picture_screen_list_open: bool,
-    /// The same for the screen saver's.
-    pub saver_screen_list_open: bool,
     /// How tall each section of the menu came out when last drawn, and
     /// where its two columns break — found when it opens and kept while it
     /// stays open. See `menu::body`.
@@ -982,6 +1038,14 @@ pub struct GuiApp {
     pub zoom_dip: Option<app::ZoomDip>,
     /// The menu's tab, as panels — see `menu::TABS`.
     pub menu_tab: usize,
+    /// The page open in the tab's place, and the row it was opened from.
+    pub(in crate::gui) menu_page: Option<menu::Page>,
+    pub menu_page_from: Option<usize>,
+    /// What the previews on those pages keep while they are looked at.
+    pub(in crate::gui) field_previews: Option<Box<library::FieldPreviews>>,
+    /// The icons as the menu's page shows them, kept while it is open.
+    icon_previews: Option<menu::IconPreviews>,
+    pub saver_preview: Option<Box<saver::Preview>>,
     /// Whether the fourth column held the device when it was last open — so
     /// it slides out still showing it.
     pub fourth_was: Fourth,
@@ -1132,6 +1196,9 @@ pub struct GuiApp {
     /// a press outside the artists' column, whose marker would otherwise
     /// stay, as its focus does.
     pub untouched: bool,
+    /// The keyboard on a name beside the filter that holds, that name not
+    /// chosen.
+    doorstep: app::doorstep::Doorstep,
     /// How many tracks „zuletzt" has fetched beyond its length, by
     /// scrolling to its end; back to none once another row is chosen.
     pub recent_more: usize,
@@ -1140,6 +1207,12 @@ pub struct GuiApp {
     /// next records alone, without asking for every record again.
     recent_albums: Vec<Album>,
     recent_taken: usize,
+    /// The genres, for the column their row opens, and the row chosen there:
+    /// „alle" first, so the first genre is row one, as with the albums.
+    genres: Vec<crate::db::filters::Genre>,
+    genre_index: usize,
+    /// How the rows by hearing stand, while one of them is chosen.
+    by_hearing: Option<app::ByHearing>,
 
     /// Which track rows are picked out, as indexes into `tracks`. Always holds
     /// `track_index`: the cursor is part of the selection, so that everything
@@ -1209,6 +1282,9 @@ pub struct GuiApp {
     /// How the track list is ordered, and which way round.
     pub sort: SortField,
     pub order: SortOrder,
+    /// The fields the track list's heads sort by, left to right, as they were
+    /// last drawn; none where the heads are only names.
+    pub track_heads: Vec<SortField>,
     /// How each of the two name columns runs.
     pub artist_sort: ListSort,
     pub album_sort: ListSort,
@@ -1222,6 +1298,9 @@ pub struct GuiApp {
     /// the last frame found it. Read by the columns: while they are sliding, a
     /// click on a name also moves on to the next one.
     pub narrow: bool,
+    /// Where the filters' own column stood in the last frame; none while they
+    /// stand over the lists they belong to — see `library::filter_col`.
+    pub filters_at: Option<egui::Rect>,
     /// Where the cursor stands among the lists' names, one past the last for.
     pub lists_index: usize,
     /// The list open last, to open again when the lists come back.
@@ -1232,7 +1311,7 @@ pub struct GuiApp {
     /// accord — which is once: finding the playing track.
     pub reveal_all: bool,
     /// Keep `scroll_to` and `reveal_all` for one more frame — see
-    /// `library::found_it`.
+    /// `GuiApp::go_to_playing`.
     pub reveal_next: bool,
 
     /// A column whose selected row wants bringing back into view.
@@ -1331,6 +1410,12 @@ pub struct GuiApp {
     /// The station whose answer has been written in the log, so it is written
     /// once.
     station_noted: Option<String>,
+    /// The station whose tuning in is written down already — see
+    /// `radio::tuned`.
+    station_tuned: Option<String>,
+    /// The keyboard just moved in the stations' column: its row is scrolled
+    /// into sight, once.
+    pub radio_follow: bool,
     /// Since when the station on the air stands paused: the time it stands
     /// is not heard, and is not counted towards last.fm.
     pub(in crate::gui) radio_paused_since: Option<chrono::DateTime<chrono::Local>>,
@@ -1374,6 +1459,21 @@ pub struct GuiApp {
     /// On the radio, whether the songs kept stand in a column of their own
     /// beside the programme.
     pub radio_songs_open: bool,
+    /// The column that lists what else could stand in its place, while one
+    /// does.
+    pub(in crate::gui) side_choice: Option<app::SideChoice>,
+    /// A column was just opened to be looked at, the fourth or the genres': a
+    /// narrow window, which shows one at a time, slides to it as it is drawn
+    /// next.
+    pub(in crate::gui) opened_beside: Option<Column>,
+    /// The column the keyboard went to the fourth from, where a narrow window
+    /// slides back to as that closes.
+    pub(in crate::gui) before_the_fourth: Column,
+    /// The page of the side the keyboard is in, and the column it went there
+    /// from: gone to another column since, it is no longer in the page.
+    pub(in crate::gui) side_in_hand: Option<(Column, Fourth)>,
+    /// The pages with nothing on them to press or to scroll, as last drawn.
+    pub(in crate::gui) pages_at_rest: Vec<&'static str>,
     /// A rescan running on another thread. Scanning a real library takes long
     /// enough that doing it on the UI thread would freeze the window.
     scan: Option<mpsc::Receiver<ScanOutcome>>,
@@ -1440,8 +1540,8 @@ pub struct GuiApp {
     /// Counted up whenever a new weighing comes in, for the sheet's lists
     /// that are read with it.
     pub weighed_rev: u64,
-    /// What the icon was last dressed in — ground, accent and typeface —
-    /// so it is drawn again only when one of them changes.
+    /// What the icon was last dressed in, so it is drawn again only when some
+    /// of that changes.
     icon_dressed: Option<IconDressed>,
     /// The Mac's icon style, and when it was last asked: asked every few
     /// seconds, as the system says nothing when it changes.
@@ -1573,7 +1673,6 @@ impl GuiApp {
             typeface,
             families,
             transfer: None,
-            theme_list_open: false,
             seed_role_open: None,
             seed_entry: None,
             seed_hex: None,
@@ -1589,13 +1688,16 @@ impl GuiApp {
             naming_station: None,
             picking_station_picture: None,
             choosing_model: false,
-            picture_screen_list_open: false,
-            saver_screen_list_open: false,
             menu_heights: [0.0; menu::SECTION_COUNT],
             menu_top: None,
             menu_leaving: None,
             zoom_dip: None,
             menu_tab: 0,
+            menu_page: None,
+            menu_page_from: None,
+            field_previews: None,
+            icon_previews: None,
+            saver_preview: None,
             fourth_was: Fourth::Queue,
             side_was: Fourth::Artist,
             side_fits: false,
@@ -1640,6 +1742,8 @@ impl GuiApp {
             radio_heard: None,
             aired: Vec::new(),
             station_noted: None,
+            station_tuned: None,
+            radio_follow: false,
             radio_paused_since: None,
             spins: None,
             programme: None,
@@ -1666,9 +1770,13 @@ impl GuiApp {
             track_index: 0,
             focus: Column::Artists,
             untouched: true,
+            doorstep: Default::default(),
             recent_more: 0,
             recent_albums: Vec::new(),
             recent_taken: 0,
+            genres: Vec::new(),
+            genre_index: 0,
+            by_hearing: None,
             lists_index: 0,
             lists_last: None,
             track_selection: std::collections::BTreeSet::new(),
@@ -1692,12 +1800,14 @@ impl GuiApp {
             details: None,
             tag_hunt: None,
             sort: track_sort,
+            track_heads: Vec::new(),
             order: track_direction,
             artist_sort: artist_order,
             album_sort: album_order,
             columns: columns::TrackColumns::from_names(&config_columns),
             cover_cache: covers::CoverCache::new(artwork_dir),
             narrow: false,
+            filters_at: None,
             reveal_all: false,
             reveal_next: false,
             scroll_to: None,
@@ -1727,6 +1837,11 @@ impl GuiApp {
             filter_caret: None,
             radio_heard_keys: None,
             radio_songs_open: false,
+            side_choice: None,
+            opened_beside: None,
+            before_the_fourth: Column::Tracks,
+            side_in_hand: None,
+            pages_at_rest: Vec::new(),
             window_was: None,
             window_still_since: None,
             missing: std::collections::HashSet::new(),
@@ -1818,6 +1933,7 @@ impl GuiApp {
             self.albums = Vec::new();
             self.tracks = Vec::new();
             self.compilations = Vec::new();
+            self.genres = Vec::new();
             return Ok(());
         }
         self.total_tracks = self.db.track_count()?;
@@ -1849,6 +1965,7 @@ impl GuiApp {
         } else {
             Vec::new()
         };
+        self.reload_genres(query.as_deref())?;
         self.reload_dependent()
     }
 
@@ -1857,12 +1974,13 @@ impl GuiApp {
     /// Clicking a column head twice to turn it round is the one convention
     /// worth keeping from every other list of things ever built.
     pub fn sort_tracks_by(&mut self, field: SortField) -> Result<()> {
-        if self.sort == field {
-            self.order = self.order.toggle();
-        } else {
-            self.sort = field;
-            self.order = SortOrder::Ascending;
-        }
+        let order = if self.sort == field { self.order.toggle() } else { SortOrder::Ascending };
+        self.order_tracks_by(field, order)
+    }
+
+    /// The track list in this order, from its top.
+    pub(in crate::gui) fn order_tracks_by(&mut self, field: SortField, order: SortOrder) -> Result<()> {
+        (self.sort, self.order) = (field, order);
         self.remember_orders();
         self.track_index = 0;
         self.scroll_to = Some(Column::Tracks);
@@ -1886,13 +2004,13 @@ impl GuiApp {
         self.artist_sort = self.artist_sort.next();
         self.remember_orders();
         self.scroll_to = Some(Column::Artists);
-        let row = self.artist_row(self.artist_index);
+        let row = ArtistRow::at(self.artist_index);
         self.reload_all()?;
         if let (ArtistRow::Named(_), Some(name)) = (row, kept) {
             let key = crate::db::sort_key(&name);
             let names: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
             let found = artist_row_for(&names, &key);
-            if found != self.artist_row(self.artist_index) {
+            if found != ArtistRow::at(self.artist_index) {
                 self.artist_index = found.index();
                 self.reload_dependent()?;
             }
@@ -1902,7 +2020,12 @@ impl GuiApp {
 
     /// Step the album list on to its next order.
     pub fn cycle_album_order(&mut self) -> Result<()> {
-        self.album_sort = self.album_sort.next();
+        self.order_albums_by(self.album_sort.next())
+    }
+
+    /// The albums in this order, from their top.
+    pub(in crate::gui) fn order_albums_by(&mut self, order: ListSort) -> Result<()> {
+        self.album_sort = order;
         self.remember_orders();
         self.album_index = 0;
         self.scroll_to = Some(Column::Albums);
@@ -1916,11 +2039,7 @@ impl GuiApp {
     /// figure you can see down the column is a figure you expect to be able to
     /// sort by.
     pub fn cycle_album_years(&mut self) -> Result<()> {
-        self.album_sort = self.album_sort.other_year();
-        self.remember_orders();
-        self.album_index = 0;
-        self.scroll_to = Some(Column::Albums);
-        self.reload_dependent()
+        self.order_albums_by(self.album_sort.other_year())
     }
 
     /// The filter as the database wants it: `None` unless something was typed.
@@ -1954,6 +2073,9 @@ impl GuiApp {
         if self.showing_compilations() {
             return self.reload_compilations();
         }
+        if self.showing_by_hearing() {
+            return self.reload_by_hearing(query);
+        }
 
         self.albums = match (self.album_sort, recent) {
             (_, true) => {
@@ -1973,6 +2095,9 @@ impl GuiApp {
                 (album.year.is_none(), if back { -year } else { year })
             });
         }
+        let mut albums = std::mem::take(&mut self.albums);
+        self.keep_genre_albums(&mut albums);
+        self.albums = albums;
         if self.album_index > self.albums.len() {
             self.album_index = 0;
         }
@@ -1992,8 +2117,9 @@ impl GuiApp {
                 .get_recent_tracks(query, self.recent_wanted())?,
             _ => {
                 let (sort, order) = self.track_order();
-                self.db
-                    .get_tracks(artist.as_deref(), album.as_deref(), sort, order, query)?
+                let mut tracks = self.db.get_tracks(artist.as_deref(), album.as_deref(), sort, order, query)?;
+                self.keep_genre_tracks(&mut tracks);
+                tracks
             }
         };
         self.compiled.clear();
@@ -2552,6 +2678,7 @@ impl eframe::App for GuiApp {
         self.poll_artist_export();
         self.poll_artist_hunt();
         self.poll_gaps();
+        self.settle_side_choice();
         self.lap("abholen");
         self.lap("tastatur");
         self.poll_tag_hunt();
@@ -2826,7 +2953,7 @@ pub fn run(config: Config) -> Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        viewport = viewport.with_decorations(config.ui.window_bar != "ohne");
+        viewport = viewport.with_decorations(!theme::barless(&config.ui.window_bar));
     }
     let icon = if crate::launched_from_a_bundle() {
         egui::IconData::default()
@@ -2964,15 +3091,12 @@ mod row_tests {
 
     #[test]
     fn the_names_start_after_the_pinned_rows() {
-        assert_eq!(ArtistRow::at(0), ArtistRow::All);
-        assert_eq!(ArtistRow::at(1), ArtistRow::Recent);
-        assert_eq!(ArtistRow::at(2), ArtistRow::Compilations);
-        assert_eq!(ArtistRow::Compilations.index(), 2);
-        assert_eq!(ArtistRow::at(3), ArtistRow::Named(0));
-        assert_eq!(ArtistRow::at(10), ArtistRow::Named(7));
-        for index in 0..12 {
-            assert_eq!(ArtistRow::at(index).index(), index);
+        for (index, row) in PINNED.into_iter().enumerate() {
+            assert_eq!(ArtistRow::at(index), row);
         }
+        let first = PINNED.len();
+        assert_eq!(ArtistRow::at(first), ArtistRow::Named(0));
+        assert_eq!(ArtistRow::at(first + 7), ArtistRow::Named(7));
     }
 
     /// The column's length and its layout are the same arithmetic.
@@ -2984,8 +3108,7 @@ mod row_tests {
     #[test]
     fn the_column_ends_where_its_last_row_is() {
         for names in 1..6 {
-            let rows = artist_rows(names);
-            assert_eq!(ArtistRow::at(rows - 1), ArtistRow::Named(names - 1));
+            assert_eq!(ArtistRow::at(artist_rows(names) - 1), ArtistRow::Named(names - 1));
         }
         assert_eq!(artist_rows(0), PINNED.len());
     }
@@ -3111,7 +3234,7 @@ mod row_tests {
 
     #[test]
     fn a_row_and_its_index_agree_both_ways() {
-        for index in 0..12 {
+        for index in 0..20 {
             assert_eq!(ArtistRow::at(index).index(), index, "index {index}");
         }
     }
@@ -3160,6 +3283,31 @@ mod tests {
             records_without_genre(&tracks),
             vec![("Aphex Twin".to_string(), "Drukqs".to_string())]
         );
+    }
+
+    /// One key goes through every order a column has and comes back to where it
+    /// began.
+    #[test]
+    fn the_orders_go_round() {
+        let mut albums = ListSort::Ascending;
+        let mut seen = vec![albums];
+        while albums.round() != ListSort::Ascending {
+            albums = albums.round();
+            seen.push(albums);
+        }
+        assert_eq!(seen.len(), 5);
+
+        use SortOrder::{Ascending as Down, Descending as Up};
+        let heads = [SortField::Artist, SortField::Year];
+        let mut tracks = (SortField::Artist, Down);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            tracks = track_order_after(&heads, tracks).unwrap();
+            seen.push(tracks);
+        }
+        assert_eq!(seen, [(SortField::Artist, Up), (SortField::Year, Down), (SortField::Year, Up), (SortField::Artist, Down)]);
+        assert_eq!(track_order_after(&heads, (SortField::Genre, Up)), Some((SortField::Artist, Down)));
+        assert_eq!(track_order_after(&[], tracks), None);
     }
 
     /// The three orders come back as they were written, and anything the
@@ -3321,10 +3469,12 @@ mod tests {
     #[test]
     fn focus_moves_between_columns_and_stops_at_the_edges() {
         assert_eq!(Column::Artists.left(), Column::Artists);
-        assert_eq!(Column::Artists.right(), Column::Albums);
+        assert_eq!(Column::Artists.right(), Column::Genres);
+        assert_eq!(Column::Genres.left(), Column::Artists);
+        assert_eq!(Column::Genres.right(), Column::Albums);
         assert_eq!(Column::Lists.left(), Column::Tracks);
         assert_eq!(Column::Lists.right(), Column::Lists);
-        assert_eq!(Column::Albums.left(), Column::Artists);
+        assert_eq!(Column::Albums.left(), Column::Genres);
         assert_eq!(Column::Albums.right(), Column::Tracks);
         assert_eq!(Column::Tracks.left(), Column::Albums);
         assert_eq!(Column::Tracks.right(), Column::Queue);

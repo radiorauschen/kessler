@@ -310,6 +310,26 @@ impl Columns {
     }
 }
 
+/// The row with `need` taken out of it for a column of the genres beside the
+/// names. The track list gives first, down to its floor, so nothing else moves
+/// where there is room; what is still wanting the others give, each by as much
+/// as it stands over the least a column has.
+pub fn give_way(row: Columns, need: f32) -> Columns {
+    let over = |width: f32| (width - MIN_NAME_COLUMN).max(0.0);
+    let from_tracks = need.min((row.tracks - MIN_TRACK_COLUMN).max(0.0)).max(0.0);
+    let short = need - from_tracks;
+    let spare = over(row.artists) + over(row.albums) + over(row.queue) + over(row.side);
+    let part = if spare > 0.0 { (short / spare).clamp(0.0, 1.0) } else { 0.0 };
+    let less = |width: f32| width - over(width) * part;
+    Columns {
+        artists: less(row.artists),
+        albums: less(row.albums),
+        tracks: (row.tracks - from_tracks - (short - spare * part)).max(0.0),
+        queue: less(row.queue),
+        side: less(row.side),
+    }
+}
+
 /// How long the fourth column takes to slide in or out, in seconds, eased
 /// out (see `library::slide`): most of the way is gone in the first third,
 /// and the rest is it settling.
@@ -586,6 +606,13 @@ pub fn button_marks() -> Option<([f32; 3], f32)> {
 
 pub fn set_button_marks(marks: Option<([f32; 3], f32)>) {
     *BUTTON_MARKS.lock().unwrap_or_else(|e| e.into_inner()) = marks;
+}
+
+/// Whether the window goes without the desktop's title bar, as `[ui]
+/// window_bar` asks on Linux: "ohne", or "kreise" with kessler's own buttons.
+/// Anything else is the desktop's own bar.
+pub fn barless(window_bar: &str) -> bool {
+    matches!(window_bar, "ohne" | "kreise")
 }
 
 /// The top of a line `height` tall set in the band beside the buttons, on their
@@ -1358,15 +1385,6 @@ impl Brightness {
         }
     }
 
-    /// Round the three, for the menu's row.
-    pub fn next(self) -> Self {
-        match self {
-            Self::System => Self::Hell,
-            Self::Hell => Self::Dunkel,
-            Self::Dunkel => Self::System,
-        }
-    }
-
     /// Read back from the config, with the scheme it was written beside.
     pub fn from_config(word: &str, scheme: &str) -> Self {
         match word.trim() {
@@ -1640,6 +1658,11 @@ impl Lab {
             a: 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
             b: 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
         }
+    }
+
+    /// How far it is to another colour.
+    fn far(self, other: Self) -> f32 {
+        ((self.l - other.l).powi(2) + (self.a - other.a).powi(2) + (self.b - other.b).powi(2)).sqrt()
     }
 
     /// In linear light, each channel as it comes out — outside 0 to 1 where
@@ -2890,6 +2913,13 @@ impl Palette {
         marked
     }
 
+    /// A switch that is off, a sign among the keys: the middle tone, as the
+    /// keys beside it. Where a scheme's accent, which says on, is nearly that
+    /// tone, the third one, or on and off would look the same.
+    pub fn off(&self) -> Color32 {
+        if Lab::of(self.accent).far(Lab::of(self.mid)) < TOLD_APART { self.faint } else { self.mid }
+    }
+
     /// `colour`, its hue and colourfulness kept, made light or dark enough
     /// to stand at least `least` against `behind`: moved away from the
     /// lightness of what is behind it, a step at a time, as far as it must.
@@ -2941,6 +2971,10 @@ const MARKER_QUIETER: f32 = 0.15;
 const HOVER_STRONGER: f32 = 1.4;
 pub const FAINT_LEAST: f32 = 2.2;
 pub const ON_PLATE_LEAST: f32 = 3.0;
+
+/// How far two colours stand apart in Oklab at the least to be told apart at
+/// a glance in something as small as a key.
+const TOLD_APART: f32 = 0.1;
 
 /// The contrast of two colours as WCAG reckons it: 1 for the same, 21 for
 /// black on white.
@@ -3704,11 +3738,17 @@ pub fn bundled_fallback() -> Option<(std::path::PathBuf, Option<std::path::PathB
 }
 
 /// The first of those this machine actually has.
+pub fn fallback_face() -> Option<std::path::PathBuf> {
+    font_file(FALLBACK_FILES)
+}
+
+/// The first of these files, named in small letters, among the machine's own
+/// fonts.
 ///
 /// The candidates are tried in their own order rather than in the order the
 /// folders happen to be walked, so the choice does not depend on which folder
 /// a machine keeps its fonts in.
-pub fn fallback_face() -> Option<std::path::PathBuf> {
+pub(super) fn font_file(wanted: &[&str]) -> Option<std::path::PathBuf> {
     use std::collections::HashMap;
     let mut found: HashMap<String, std::path::PathBuf> = HashMap::new();
     for dir in font_dirs() {
@@ -3727,9 +3767,7 @@ pub fn fallback_face() -> Option<std::path::PathBuf> {
             found.entry(name.to_lowercase()).or_insert_with(|| path.to_path_buf());
         }
     }
-    FALLBACK_FILES
-        .iter()
-        .find_map(|wanted| found.get(*wanted).cloned())
+    wanted.iter().find_map(|name| found.get(*name).cloned())
 }
 
 /// A readable name for a font file: its file name, without the extension.
@@ -3907,7 +3945,7 @@ const KANJI_OVERSHOOT: f32 = 0.012;
 /// asks for. Mapped, only the pages a glyph is read from come in, and the
 /// system can let them go again whenever it likes, as they are the file's.
 /// Should the mapping fail, the file is read as before.
-fn fallback_bytes(path: &std::path::Path) -> Option<&'static [u8]> {
+pub(super) fn fallback_bytes(path: &std::path::Path) -> Option<&'static [u8]> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static READ: OnceLock<Mutex<HashMap<std::path::PathBuf, &'static [u8]>>> = OnceLock::new();
@@ -4587,7 +4625,7 @@ pub fn install_fonts(
                 .filter(|r| r.contains("Screen") || one_cut)
                 .and_then(|r| cut_beside(std::path::Path::new(r), "Bold"))
                 .and_then(|b| std::fs::read(b).ok())
-                .map(&altered);
+                .map(altered);
             match (true_bold, bold) {
                 (Some(b_data), _) if at.is_empty() => (b_data, at),
                 (None, Some((_, b_data))) if at.is_empty() => (b_data.clone(), at),
@@ -4742,6 +4780,7 @@ pub fn install_fonts(
     let fallback_name = bundled_name.or(system_name);
 
     ctx.set_fonts(fonts);
+    super::emoji::install(ctx, ON_LIGHT.read().is_ok_and(|light| *light));
     ctx.request_repaint();
     (source, fallback_name)
 }
@@ -5254,6 +5293,18 @@ mod tests {
         }
     }
 
+    /// Shuffle and repeat say on and off by their colour alone, so the two
+    /// are told apart in every scheme.
+    #[test]
+    fn on_and_off_are_told_apart() {
+        for theme in Theme::all() {
+            let p = theme.palette().coloured();
+            let far = Lab::of(p.accent).far(Lab::of(p.off()));
+            println!("{:24} {far:.3} {}", theme.name(), if p.off() == p.mid { "" } else { "faint" });
+            assert!(far >= TOLD_APART, "{}: {far:.3}", theme.name());
+        }
+    }
+
     /// Every scheme as the window shows it: the marked plate is seen on the
     /// ground, the words on it can be read, and so can the third tone and what
     /// is small on the plate.
@@ -5590,6 +5641,23 @@ mod tests {
 
     /// An even split really is even: the three columns and the two gaps add up
     /// to the row, and nothing is left over.
+    #[test]
+    fn the_genres_take_their_room_out_of_the_track_list_first() {
+        let row = Columns { artists: 200.0, albums: 230.0, tracks: 700.0, queue: 260.0, side: 0.0 };
+        let sum = |c: Columns| c.artists + c.albums + c.tracks + c.queue + c.side;
+        let wide = give_way(row, 230.0);
+        assert_eq!(wide, Columns { tracks: 470.0, ..row });
+        let tight = give_way(Columns { tracks: 300.0, ..row }, 230.0);
+        assert!((tight.tracks - MIN_TRACK_COLUMN).abs() < 0.01, "{tight:?}");
+        assert!((sum(tight) - (990.0 - 230.0)).abs() < 0.01, "{tight:?}");
+        for (now, was) in [(tight.artists, row.artists), (tight.albums, row.albums), (tight.queue, row.queue)] {
+            assert!(now < was && now >= MIN_NAME_COLUMN, "{tight:?}");
+        }
+        let none = give_way(Columns { tracks: 250.0, ..row }, 400.0);
+        assert_eq!((none.artists, none.albums, none.queue, none.side), (MIN_NAME_COLUMN, MIN_NAME_COLUMN, MIN_NAME_COLUMN, 0.0));
+        assert_eq!(give_way(row, 0.0), row);
+    }
+
     #[test]
     fn an_even_split_spends_the_whole_row() {
         let gap = 48.0;

@@ -1,6 +1,8 @@
 //! The radio's column and the station on the air — see `crate::radio`.
 
+use super::radio_lists::Opens;
 use crate::gui::*;
+use crate::radio::lists::{Find, List};
 
 /// How long the search field has to stand still before the directory is
 /// asked: a search at every letter would be a search for every letter.
@@ -240,10 +242,17 @@ impl GuiApp {
         if let Err(e) = self.close_filter() {
             self.set_status(format!("{e}"));
         }
+        if let Some(radio) = self.radio.as_mut() {
+            radio.similar = None;
+            radio.list = None;
+        }
         let at = self.radio_listed().iter().position(|s| s.url == url);
+        self.stations_take_the_keys();
         let Some(radio) = self.radio.as_mut() else { return };
+        radio.door = None;
         if let Some(at) = at {
             radio.cursor = at;
+            self.radio_follow = true;
         }
         self.focus = crate::gui::Column::Artists;
     }
@@ -256,6 +265,21 @@ impl GuiApp {
             radio.found.clone()
         } else if let Some(similar) = &radio.similar {
             similar.stations.clone()
+        } else if let Some(list) = &radio.list {
+            let kept = |urls: Option<&Vec<String>>| {
+                let urls = urls.map_or(&[][..], Vec::as_slice);
+                self.kept_in_order(radio.kept.iter().filter(|s| urls.contains(&s.url)).cloned().collect())
+            };
+            match list {
+                List::Heard => radio.stood.iter().map(|t| t.station.clone()).collect(),
+                List::Land(code) => kept(radio.shelves.lands.iter().find(|(c, _)| c == code).map(|(_, urls)| urls)),
+                List::Genre(name) => kept(radio.shelves.genres.iter().find(|(n, _)| n == name).map(|(_, urls)| urls)),
+                List::FoundLand(_) | List::FoundGenre(_) => match radio.finds.of(list) {
+                    Some(Find::Here(brought)) => brought.stations.clone(),
+                    _ => Vec::new(),
+                },
+                List::Lands | List::Genres | List::Discover | List::FoundLands => Vec::new(),
+            }
         } else {
             self.kept_in_order(radio.kept.clone())
         }
@@ -288,6 +312,7 @@ impl GuiApp {
         .to_string();
         if let Some(radio) = self.radio.as_mut() {
             radio.cursor = 0;
+            self.radio_follow = true;
         }
         self.save_config();
     }
@@ -296,10 +321,15 @@ impl GuiApp {
     /// any column.
     pub(in crate::gui) fn move_radio_cursor(&mut self, delta: i32) {
         let len = self.radio_listed().len();
+        let (doors, door) = (self.radio_doors().len(), self.radio_door());
         let Some(radio) = self.radio.as_mut() else { return };
-        radio.resting = false;
-        let last = len.saturating_sub(1) as i64;
-        radio.cursor = (radio.cursor as i64 + i64::from(delta)).clamp(0, last) as usize;
+        let fresh = std::mem::take(&mut radio.resting) && radio.list.is_some() && radio.cursor == 0 && radio.door.is_none();
+        let delta = if fresh { 0 } else { delta };
+        let at = door.unwrap_or(doors + radio.cursor) as i64;
+        let to = (at + i64::from(delta)).clamp(0, (doors + len).saturating_sub(1) as i64) as usize;
+        radio.door = (to < doors).then_some(to);
+        radio.cursor = to.saturating_sub(doors);
+        self.radio_follow = true;
     }
 
     /// How many rows „gerade gehört" has for the keyboard: what was heard,
@@ -324,10 +354,37 @@ impl GuiApp {
         let rows = aired + songs;
         let right = taken(Key::ArrowRight) + taken(Key::L);
         let left = taken(Key::ArrowLeft) + taken(Key::H);
-        if right > left && rows > 0 {
-            self.radio_heard_keys.get_or_insert(0);
-        } else if left > right {
-            self.radio_heard_keys = None;
+        let on_a_filter = self.filters_at.is_some()
+            && self.radio_heard_keys.is_none()
+            && self.radio.as_ref().is_some_and(|radio| radio.list.is_none())
+            && self.radio_door().is_some();
+        if right > left && on_a_filter && !self.radio_listed().is_empty() {
+            self.off_the_filters();
+        } else if right > left {
+            if self.radio_heard_keys.is_none() && rows > 0 {
+                self.radio_heard_keys = Some(0);
+            } else if self.enter_the_side(false) {
+                return true;
+            }
+        } else if left > right && self.radio_heard_keys.take().is_none() {
+            if !self.step_back_in_radio() && self.filters_at.is_some() && !on_a_filter && !self.radio_doors().is_empty() {
+                if let Some(radio) = self.radio.as_mut() {
+                    radio.door = Some(0);
+                    radio.resting = false;
+                }
+            }
+        }
+        let tabs = super::keys::tabbed(ctx);
+        if tabs != 0 {
+            let back = tabs < 0;
+            match (self.radio_heard_keys, back) {
+                (None, false) if on_a_filter && !self.radio_listed().is_empty() => self.off_the_filters(),
+                (None, false) if rows > 0 => self.radio_heard_keys = Some(0),
+                (Some(_), true) => self.radio_heard_keys = None,
+                _ if self.enter_the_side(back) => return true,
+                (None, true) if rows > 0 => self.radio_heard_keys = Some(0),
+                _ => self.radio_heard_keys = None,
+            }
         }
         let Some(at) = self.radio_heard_keys else { return false };
         if rows == 0 {
@@ -337,7 +394,7 @@ impl GuiApp {
         let down = taken(Key::ArrowDown) + taken(Key::J);
         let up = taken(Key::ArrowUp) + taken(Key::K);
         let at = ((at as i64 + down as i64 - up as i64).clamp(0, rows as i64 - 1)) as usize;
-        if self.radio_heard_keys != Some(at) || right > left {
+        if self.radio_heard_keys != Some(at) || right > left || tabs != 0 {
             ctx.data_mut(|d| d.insert_temp(crate::gui::library::heard_follow_id(), true));
         }
         self.radio_heard_keys = Some(at);
@@ -365,7 +422,48 @@ impl GuiApp {
         true
     }
 
-    /// Enter in the radio's column: the station under the keyboard plays.
+    /// The keyboard out of the filters' column, to the stations beside it.
+    fn off_the_filters(&mut self) {
+        if let Some(radio) = self.radio.as_mut() {
+            radio.door = None;
+            radio.resting = false;
+            self.radio_follow = true;
+        }
+    }
+
+    /// The keyboard to what was heard, if anything was, else the stations.
+    pub(in crate::gui) fn heard_takes_the_keys(&mut self) {
+        self.side_in_hand = None;
+        let (aired, songs) = self.heard_len();
+        if aired + songs > 0 {
+            self.radio_heard_keys.get_or_insert(0);
+        }
+    }
+
+    /// The keyboard to the stations.
+    pub(in crate::gui) fn stations_take_the_keys(&mut self) {
+        self.side_in_hand = None;
+        self.radio_heard_keys = None;
+    }
+
+    /// Enter in the radio's column: the station under the keyboard plays, a
+    /// row over the stations opens.
+    pub(in crate::gui) fn enter_in_radio(&mut self) {
+        let door = self.radio_door().and_then(|at| self.radio_doors().into_iter().nth(at));
+        match door.map(|door| door.opens) {
+            Some(Opens::Songs) => {
+                self.toggle_radio_songs();
+                if self.radio_songs_open && self.radio.as_ref().is_some_and(|r| !r.songs.is_empty()) {
+                    self.radio_heard_keys = Some(self.aired.len());
+                }
+            }
+            Some(Opens::List(list)) => self.open_radio_list(list, true),
+            Some(Opens::All) => self.off_the_filters(),
+            None => self.play_radio_cursor(),
+        }
+    }
+
+    /// The station under the keyboard plays.
     pub(in crate::gui) fn play_radio_cursor(&mut self) {
         let listed = self.radio_listed();
         let Some(at) = self.radio.as_ref().map(|r| r.cursor) else { return };
@@ -630,12 +728,17 @@ impl GuiApp {
         if !radio.site_pictures.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        radio.shelves.gather(&radio.kept);
+        let (_, trouble) = radio.finds.take();
         match radio.take_answers() {
             Ok(_) => {}
             Err(why) => {
                 self.note(log::Kind::Radio, tr!("radio-suche: {}", why));
                 self.set_status(tr!("radio-suche: radio-browser.info ist gerade nicht zu erreichen"));
             }
+        }
+        for why in trouble {
+            self.note(log::Kind::Radio, tr!("radio-suche: {}", why));
         }
         if self.radio.as_ref().is_some_and(|r| r.busy()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
@@ -674,6 +777,7 @@ impl GuiApp {
             self.aired.clear();
             self.spins = None;
             self.programme = None;
+            self.station_tuned = None;
             return;
         }
         if self.on_air.as_ref().is_some_and(|s| s.named_by_address()) {
@@ -717,6 +821,13 @@ impl GuiApp {
         }
         self.scrobble_the_long_ones();
         if let (Some(station), Some(intro)) = (self.on_air.clone(), self.player.on_air_introduced()) {
+            if self.station_tuned.as_deref() != Some(station.url.as_str()) {
+                self.station_tuned = Some(station.url.clone());
+                let tuned = crate::radio::tuned::note(&station);
+                if let Some(radio) = self.radio.as_mut() {
+                    radio.tuned = tuned;
+                }
+            }
             if self.station_noted.as_deref() != Some(station.url.as_str()) {
                 self.station_noted = Some(station.url.clone());
                 let said = if intro.titles {

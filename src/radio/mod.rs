@@ -14,9 +14,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod cover;
 pub mod heard;
+pub mod lands;
+pub mod lists;
 pub mod platform;
 pub mod programme;
 pub mod spins;
+pub mod tuned;
 
 /// A station: what it is called, and where its stream is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,7 +334,7 @@ struct Kept {
 type Answer = mpsc::Receiver<Result<Vec<Station>, String>>;
 
 /// What the radio holds while it is open.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Radio {
     /// The stations kept — the column's list when nothing is searched for.
     pub kept: Vec<Station>,
@@ -367,6 +370,18 @@ pub struct Radio {
     /// „ähnliche sender", asked for by a right click: listed in place of those
     /// kept until put away.
     pub similar: Option<Similar>,
+    /// The list open in the stations' place, and the keyboard's row among the
+    /// rows over the stations — the lists to open —, while it is there.
+    pub list: Option<lists::List>,
+    pub door: Option<usize>,
+    /// The stations tuned in to, the last first, and as they stood when
+    /// „zuletzt gehört" was opened: one played from it would else go to its
+    /// top from under the hand.
+    pub tuned: Vec<tuned::Tuned>,
+    pub stood: Vec<tuned::Tuned>,
+    /// The kept ones by land and genre, and what the directory brought.
+    pub shelves: lists::Shelves,
+    pub finds: lists::Finds,
 }
 
 /// Stations like one, as the directory knows them: the station, and those
@@ -900,7 +915,8 @@ impl Radio {
     pub fn open() -> Self {
         let read = std::fs::read_to_string(path()).ok().and_then(|text| toml::from_str::<Kept>(&text).ok());
         let Kept { station: kept, offered, song: songs, examples } = read.unwrap_or_default();
-        let mut radio = Radio { kept, offered, examples, songs, found: Vec::new(), cursor: 0, resting: false, asked: String::new(), waiting: None, looking_up: Vec::new(), about: Vec::new(), asking_about: Vec::new(), site_pictures: Vec::new(), similar: None };
+        let mut radio = Radio { kept, offered, examples, songs, found: Vec::new(), cursor: 0, resting: false, asked: String::new(), waiting: None, looking_up: Vec::new(), about: Vec::new(), asking_about: Vec::new(), site_pictures: Vec::new(), similar: None, ..Radio::default() };
+        radio.tuned = tuned::read();
         let mut changed = false;
         for station in &mut radio.kept {
             if let Some((name, url)) = DEMO.iter().find(|(_, url)| *url == station.url) {
@@ -1142,7 +1158,7 @@ impl Radio {
 
     /// Whether an answer is still out.
     pub fn busy(&self) -> bool {
-        self.waiting.is_some() || !self.looking_up.is_empty() || self.similar.as_ref().is_some_and(Similar::waiting)
+        self.waiting.is_some() || self.finds.waiting() || !self.looking_up.is_empty() || self.similar.as_ref().is_some_and(Similar::waiting)
     }
 
     /// „ähnliche sender": the directory asked for stations like `station`,
@@ -1158,6 +1174,7 @@ impl Radio {
             .ok();
         self.similar = Some(Similar { to: station.name.clone(), stations: Vec::new(), waiting: Some(answer) });
         self.cursor = 0;
+        self.door = None;
     }
 
 }
@@ -1224,7 +1241,7 @@ fn ask_similar(station: &Station) -> Result<Vec<Station>, String> {
     let mut entries: Vec<(Station, Standing)> = Vec::new();
     let mut trouble = None;
     for ask in asks {
-        match ask_by(&ask) {
+        match ask_by(&ask, ASKED_FOR) {
             Ok(answer) => {
                 for (found, standing) in entries_in(&answer) {
                     if !entries.iter().any(|(s, _)| s.url == found.url) {
@@ -1312,7 +1329,7 @@ fn ask_directory(query: &str, reading: Reading) -> Result<Vec<Station>, String> 
     let mut entries: Vec<(Station, Standing)> = Vec::new();
     let mut trouble = None;
     for ask in asks {
-        match ask_by(&ask) {
+        match ask_by(&ask, ASKED_FOR) {
             Ok(answer) => {
                 for (station, standing) in entries_in(&answer) {
                     if !entries.iter().any(|(s, _)| s.url == station.url) {
@@ -1329,8 +1346,15 @@ fn ask_directory(query: &str, reading: Reading) -> Result<Vec<Station>, String> 
     }
 }
 
-/// One question to the directory, its answer as it came.
-fn ask_by(asked: &[(&str, String)]) -> Result<String, String> {
+/// The directory asked for at most `limit` stations, the most liked first,
+/// its answer as it came.
+fn ask_by(asked: &[(&str, String)], limit: usize) -> Result<String, String> {
+    let how = [("limit", limit.to_string()), ("hidebroken", "true".into()), ("reverse", "true".into()), ("order", "votes".into())];
+    ask_at("stations/search", &[asked, &how].concat())
+}
+
+/// One question to the directory, at `path`.
+fn ask_at(path: &str, asked: &[(&str, String)]) -> Result<String, String> {
     let mut command = crate::net::curl();
     command
         .args(["--silent", "--show-error", "--fail", "--max-time", "12", "--get"])
@@ -1339,10 +1363,7 @@ fn ask_by(asked: &[(&str, String)]) -> Result<String, String> {
         command.arg("--data-urlencode").arg(format!("{key}={value}"));
     }
     let output = command
-        .arg("--data")
-        .arg(format!("limit={ASKED_FOR}"))
-        .args(["--data", "hidebroken=true", "--data", "reverse=true", "--data", "order=votes"])
-        .arg(format!("{}/json/stations/search", directory()))
+        .arg(format!("{}/json/{path}", directory()))
         .output()
         .map_err(|e| format!("curl: {e}"))?;
     if !output.status.success() {
@@ -1497,12 +1518,14 @@ impl Rank {
     }
 }
 
-/// The directory's figures for one station.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// The directory's figures for one station, and the genres all its tags name —
+/// the station itself keeps only the first few.
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Standing {
     votes: f64,
     clicks: f64,
     trend: f64,
+    genres: Vec<&'static str>,
 }
 
 impl Standing {
@@ -1559,7 +1582,7 @@ fn entries_in(answer: &str) -> Vec<(Station, Standing)> {
             silent: entry.get("lastcheckok").and_then(|n| n.as_number()).is_some_and(|ok| ok == 0.0),
             hls: entry.get("hls").and_then(|h| h.as_number()).is_some_and(|h| h != 0.0),
         };
-        let standing = Standing { votes: figure("votes"), clicks: figure("clickcount"), trend: figure("clicktrend") };
+        let standing = Standing { votes: figure("votes"), clicks: figure("clickcount"), trend: figure("clicktrend"), genres: lists::genres_of(&said("tags")) };
         stations.push((station, standing));
     }
     stations
@@ -1607,7 +1630,7 @@ mod tests {
     fn a_station_offered_once_and_let_go_of_stays_gone() {
         let old: Kept = toml::from_str("[[station]]\nname = \"nts 1\"\nurl = \"https://a\"\n").unwrap();
         assert!(old.offered.is_empty());
-        let mut radio = Radio { kept: old.station, offered: old.offered, examples: old.examples, songs: old.song, found: Vec::new(), cursor: 0, resting: false, asked: String::new(), waiting: None, looking_up: Vec::new(), about: Vec::new(), asking_about: Vec::new(), site_pictures: Vec::new(), similar: None };
+        let mut radio = Radio { kept: old.station, offered: old.offered, examples: old.examples, songs: old.song, found: Vec::new(), cursor: 0, resting: false, asked: String::new(), waiting: None, looking_up: Vec::new(), about: Vec::new(), asking_about: Vec::new(), site_pictures: Vec::new(), similar: None, ..Radio::default() };
         let nts = Station { name: "nts 1".into(), url: "https://a".into(), ..Station::default() };
         radio.offer(nts.clone());
         assert_eq!(radio.kept.len(), 1, "kept already: not twice");
@@ -1706,7 +1729,7 @@ mod tests {
 
     #[test]
     fn the_search_field_takes_an_address_as_the_one_station() {
-        let mut radio = Radio { kept: Vec::new(), offered: Vec::new(), examples: false, songs: Vec::new(), found: Vec::new(), cursor: 0, resting: false, asked: String::new(), waiting: None, looking_up: Vec::new(), about: Vec::new(), asking_about: Vec::new(), site_pictures: Vec::new(), similar: None };
+        let mut radio = Radio { kept: Vec::new(), offered: Vec::new(), examples: false, songs: Vec::new(), found: Vec::new(), cursor: 0, resting: false, asked: String::new(), waiting: None, looking_up: Vec::new(), about: Vec::new(), asking_about: Vec::new(), site_pictures: Vec::new(), similar: None, ..Radio::default() };
         radio.ask("https://radio.example.net/stream");
         assert!(radio.waiting.is_none(), "nothing asked of the directory");
         assert_eq!(radio.found, [Station::by_address("https://radio.example.net/stream")]);
@@ -1763,7 +1786,7 @@ mod tests {
         let liked = Standing { votes: 50.0, ..Standing::default() };
         let names: Vec<String> = ranked(
             "jazz",
-            vec![(station("Somewhere FM", "pop"), liked), (station("Tokyo Night", "smooth jazz, lounge"), liked), (station("Jazz Sakura", ""), Standing::default())],
+            vec![(station("Somewhere FM", "pop"), liked.clone()), (station("Tokyo Night", "smooth jazz, lounge"), liked), (station("Jazz Sakura", ""), Standing::default())],
         )
         .into_iter()
         .map(|s| s.name)
@@ -1786,8 +1809,8 @@ mod tests {
         let found = similar_ranked(
             &jazz,
             vec![
-                (station("Jazz Sakura", "jazz", "japanese"), liked),
-                (station("Big Pop", "pop", "english"), liked),
+                (station("Jazz Sakura", "jazz", "japanese"), liked.clone()),
+                (station("Big Pop", "pop", "english"), liked.clone()),
                 (station("Tokyo Smooth", "smooth jazz, jazz", "japanese"), quiet),
                 (station("Jazz FM", "jazz", "english"), liked),
             ],

@@ -41,7 +41,7 @@ run from the project folder; all of it has to come back clean.
 what only the real machine can show.
 
 - first start with no config and no library: the folder is asked for, the
-  scan runs, the window opens on `zuletzt`.
+  scan runs, the window opens on `zuletzt hinzugefügt`.
 - play, pause, skip, scrub, volume; a record through, gapless; shuffle and
   repeat; the queue dragged about; the media keys and the menu bar.
 - the tag editor on a few files, and the files read back.

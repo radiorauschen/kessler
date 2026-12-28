@@ -43,6 +43,7 @@ pub const PART: &[(&str, &str)] = &[
     ("listen", "lists"),
     ("neue liste…", "new list…"),
     ("schliessen", "close"),
+    ("wechseln", "switch"),
     ("zum öffnen eine liste anklicken", "click a list to open it"),
     ("leer — titel hierher ziehen", "empty — drag tracks here"),
     ("die titel bleiben in der bibliothek", "the tracks stay in the library"),

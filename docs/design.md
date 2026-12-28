@@ -33,7 +33,7 @@ disagree — then fix this file.
 | `Content` | rows: names, titles |
 | `ContentBold` | the chosen row, a record's or episode's title |
 | `Label` | heads, facts, words at a row's end, the masthead |
-| `Figures` / `FiguresLabel` | numbers: track numbers, times, counts — in muto its tabular figures in the words' cut, as on the iphone; elsewhere the mono cut |
+| `Figures` / `FiguresLabel` | numbers: track numbers, times, counts — in muto its tabular figures in the words' cut, as on the iphone (unreleased); elsewhere the mono cut |
 
 - a row's facts under its title — a record's tracks · year · genre ·
   bitrate, an episode's podcast · day, a station's land · genre — in
@@ -51,6 +51,10 @@ disagree — then fix this file.
   size at `SMALL_LEADING`, 1.5 — a little more open than the reading size's
   prose at 1.32; small prose is set the same): a station's facts, an episode's lines, the narrow
   window's names.
+- emoji in titles, chapters, names and notes take the text's own color, as on
+  the iphone (unreleased): the machine's color picture turned into a mask,
+  its light parts in the ink on a dark ground, its dark parts on a light one
+  (`gui/emoji.rs`). never a color of their own.
 - figures stay regular whatever the row does; bold digits only make a column
   uneven.
 
@@ -77,9 +81,15 @@ scheme is on:
 - `accent` is not for decoration, nor for a view that is chosen.
 - `ground`, `rule`, `field`, `hover`, `marked()` — the surfaces.
 - the sharpest tone (ink, accent or mid, whichever stands out most from the
-  ground: `sharpest()` in controls.rs) for marks that have to be seen on the
-  timeline — the chapters' strokes and numbers. the timeline itself has two
-  tones only, heard and not heard, as with music — no tint per chapter.
+  ground: `sharpest()` in timeline.rs) for marks that have to be seen on the
+  timeline — the chapters' strokes. the timeline itself has two tones only,
+  heard and not heard, as with music — no tint per chapter. with the chapters
+  as discs (`kreise`) the one playing has a third: `heading`, or `ink` or
+  `mid` where that is too near the accent (`playing_disc()`). a disc's number
+  is the disc's own color taken towards the ink (heard: the ground) only until
+  it reads, 3.5 : 1 (`quiet_on()`); pointed at, disc and stretch have the same
+  quarter of the ink over them (`LIT`). their numbers
+  with `pfeil` are all `ink`; the arrow alone, in the accent, tells which.
 
 ## rows and states (`RowState`)
 
@@ -98,20 +108,28 @@ scheme is on:
   crosses over in the same time when it changes — to the ink as it is
   chosen, to the accent as it starts to play (`eased_colour`); a row first
   scrolled into sight stands in its color at once.
+- **pages** — the side's columns and an episode's — have the same darker
+  plate under the keyboard, on whatever there a click does something to: a
+  row, a word, a link in the text, a band's name (`page_keys::stop`). the
+  word on it is in the ink, as under the pointer; not in bold, which says
+  what is chosen. it comes with the keyboard only: a click leaves no plate
+  behind. everything new that can be clicked on a page calls `stop`, or the
+  keyboard passes it by. where a page scrolls, the mark of how far shows as
+  long as the keyboard is in it.
 - every scheme but rgb has its marker a little quieter and its hover a
   little stronger than drawn (`Palette::plates_retuned`), so the two plates
   sit nearer each other: where the hand is, and what it passes over.
 - **playing**: the arrow before the name (`lead_arrow`, sliding in over
   `ARROW_SECS` 0.16 s) and the accent — the track, the episode, the station,
   and the artist or podcast whose it is.
-- **views** over the names — `alle`, `zuletzt`, `kompilationen` over the
-  artists; `alle`, `offen`, `heruntergeladen`, `gemerkt` over the podcasts —
+- **views** over the names — `alle`, `zuletzt hinzugefügt`, `zuletzt gehört`, `lange nicht
+  gehört`, `kompilationen`, `genres` over the artists; `alle`, `offen`, `heruntergeladen`, `gemerkt` over the podcasts —
   are muted, in the second tone: they are not names. chosen, they have the
   arrow (and the darker plate where the column has the keys), never the
   accent. a chosen name is bold and on the plate, no arrow.
 - **chosen** is in the ink and the bold cut in every list — a played row of
   a queue, a station heard alike; only a row whose file is gone stays in
-  the second tone, and a view over the names (`alle`, `zuletzt`,
+  the second tone, and a view over the names (`alle`, `zuletzt hinzugefügt`,
   `kompilationen`, the podcasts' `alle` and the like) keeps its second tone,
   arrow and word alike, bold.
 - the darker plate goes where the last click went: on what is chosen in the
@@ -128,9 +146,17 @@ scheme is on:
   the masthead's switch, the menu's tabs along the top, the equalizer's
   `an`/`aus` and its settings — mark the chosen one with a line under it
   (`paint_underline`), the word in the ink and the rest in `mid`, no color
-  of its own; rows down a column — names, views, the menu's tabs down the
+  of its own. the underlined one wears no plate, line and plate together say
+  one thing too much; the others do under the pointer. where the keyboard
+  stands on it, its line is heavier (`paint_underline_heavier`). rows down a
+  column — names, views, the menu's tabs down the
   side — mark it with the arrow before it (`lead_arrow`). never the accent
   alone: the accent is for what plays.
+- **a setting shows its answers** (`menu/choices.rs`): side by side at the
+  row's right, on further lines flush right where they do not fit, never one
+  at a time to be clicked round. only on and off is a single word. what wants
+  to be seen before it is chosen has a page of its own with a preview at its
+  top (`menu/pages.rs`), and its row ends in `→`.
 - a long name scrolls under the pointer rather than ending in „…"
   (`cell_text`), fading at its ends (`EDGE_FADE` 22).
 - a queue row: the title, and the artist at its end — always, as wide as the
@@ -163,6 +189,27 @@ scheme is on:
   word there that offers something is `mid`. a count at rest at the end
   becomes the word under the pointer (`leeren`). air under a head
   `HEAD_AIR` 6; between blocks `BLOCK_AIR` 8.
+- **`wechseln`**: a column that takes turns with others offers it at the far
+  end of its head, under the pointer only (`side_heading`), before a `leeren`.
+  the choice stands in the column in place of its contents, as rows with the
+  arrow at the one there now and the key at the end (`side_choice_column`) —
+  nothing is laid over the window and nothing moves.
+- **filters** stand over the list they belong to: `mid`, one row each, the
+  arrow at the one chosen, `BLOCK_AIR` before the names. with `[ui]
+  filters_apart` the same rows are a column before every other, headed
+  `filter` (`filter_col.rs` draws both); the columns after it are dealt out
+  as in a window that much narrower. no room for it, and they are over the
+  list again. by the keyboard a filter holds while a row beside it is only
+  stood on: that row bold on the darker plate, the filter bold with its arrow.
+- **a row that holds more rows opens a column**, never a run of them under
+  itself: what stands below would be pushed out of sight. `genres` over the
+  artists opens theirs between the names and the records, right before what it
+  narrows (`genre_col.rs`), drawn as the names are, `alle` first. it takes its
+  room out of the track list down to its floor, and only then a little from
+  every other column (`theme::give_way`), so opening and closing it moves as
+  little as can be; where all columns are alike it is one of them.
+- **closing**: a column replaces the one in its place, and closed the place is
+  gone too (`close_beneath`) — nothing comes out from under it.
 - **section heads inside a list or a page** (`heute`, `diese woche`,
   `älter`, `kapitel`, `aus wikipedia`, `mitglieder`, `hören`) in `Label` and
   the heads' color (`heading()`), with a block's air before each but the
@@ -204,7 +251,7 @@ scheme is on:
 - **badge** (`badge`, `badge_centred`): ink plate, ground type, `BADGE_PAD`
   7 × 5, `BADGE_AWAY` 10 from what it belongs to, kept `BADGE_EDGE` 16 from
   the window's edges — the drag count, the volume's figure, the timeline's
-  second while scrubbing, a chapter's number (compact header).
+  second while scrubbing, a chapter's number and name (compact header).
 - **drop line**: a hair of 2 in the ink where something carried would land.
 - **corners**: `MARKER_RADIUS` 2 for every plate.
 - **pictures**: screened (dithered) as the covers are, `picture_at` for a
@@ -227,5 +274,9 @@ scheme is on:
   „zur playlist".
 - a setting's answer is a word, not a switch: `an` / `aus`, `ausgegraut` /
   `ausgeblendet`.
+- what a switched-off setting governs is not there while it is off, rather
+  than grayed out.
+- the parts of kessler always in one order: `musik`, `radio`, `podcasts`,
+  `ipod`.
 - a sentence that explains sits under the rows it is about, in `faint`
   (`explanation` in the menu).

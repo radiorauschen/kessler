@@ -72,20 +72,9 @@ impl FieldPicture {
         }
     }
 
-    /// The next one round, `None` after the last: the menu's row goes on to
-    /// „nichts" from there.
-    pub(in crate::gui) fn next(self) -> Option<Self> {
-        match self {
-            Self::Scope => Some(Self::Snake),
-            Self::Snake => Some(Self::Zoom),
-            Self::Zoom => Some(Self::Life),
-            Self::Life => Some(Self::Ball),
-            Self::Ball => Some(Self::Book),
-            Self::Book => Some(Self::Saga),
-            Self::Saga => Some(Self::Meter),
-            Self::Meter => None,
-        }
-    }
+    /// All of them, in the menu's order.
+    pub(in crate::gui) const ALL: [Self; 8] =
+        [Self::Scope, Self::Snake, Self::Zoom, Self::Life, Self::Ball, Self::Book, Self::Saga, Self::Meter];
 }
 
 /// How often the quiet pictures move, in seconds: on the ticks of the time
@@ -211,7 +200,10 @@ pub(in crate::gui) fn playing_key(app: &GuiApp) -> u64 {
 /// How loud the last moment was: the root of the mean square of both
 /// channels, nought to about one.
 fn loudness(heard: &crate::player::audio::Heard) -> f32 {
-    let pairs = heard.recent_pairs();
+    loudness_of(&heard.recent_pairs())
+}
+
+pub(super) fn loudness_of(pairs: &[[f32; 2]]) -> f32 {
     if pairs.is_empty() {
         return 0.0;
     }
@@ -399,6 +391,14 @@ pub(in crate::gui) struct Reading {
     entered: Option<i64>,
     /// Where each place that shows the book has read to — see [`Flow`].
     flows: Vec<Flow>,
+}
+
+impl Reading {
+    /// Past the saga's opening and the figure's walk in, for a preview: what
+    /// is looked at there is the picture as it goes on.
+    pub(in crate::gui) fn under_way() -> Self {
+        Self { opened: true, entered: Some(-1_000_000), ..Self::default() }
+    }
 }
 
 /// One place the book is shown in — the search field, the menu's head, the
@@ -1346,19 +1346,30 @@ const FIGURE_TALL: usize = 26;
 /// The row the scene's ground is on, from the top.
 const FLOOR: i64 = SAGA_ROWS as i64 - 1;
 
-/// One frame of the figure: its ink, and the ground inside it (the face),
+/// The little figure that comes by now and then, as drawn cell by cell: four
+/// steps, and last how it stands. It looks to the left.
+static LITTLE: &str = include_str!("little.txt");
+const LITTLE_WIDE: usize = 11;
+const LITTLE_TALL: usize = 17;
+const LITTLE_STEPS: i64 = 4;
+
+/// One frame of a figure: its ink, and the ground inside it (the face),
 /// which stays ground whatever goes by behind.
 struct Figure {
+    wide: usize,
     ink: Vec<bool>,
     hole: Vec<bool>,
 }
 
 impl Figure {
     fn at(&self, x: i64, y: i64) -> (bool, bool) {
-        if !(0..FIGURE_WIDE as i64).contains(&x) || !(0..FIGURE_TALL as i64).contains(&y) {
+        if x < 0 || y < 0 || x >= self.wide as i64 {
             return (false, false);
         }
-        let at = y as usize * FIGURE_WIDE + x as usize;
+        let at = y as usize * self.wide + x as usize;
+        if at >= self.ink.len() {
+            return (false, false);
+        }
         (self.ink[at], self.hole[at])
     }
 
@@ -1373,47 +1384,56 @@ impl Figure {
 /// The figure's frames, read once.
 fn figures() -> &'static [Figure] {
     static FRAMES: std::sync::OnceLock<Vec<Figure>> = std::sync::OnceLock::new();
-    FRAMES.get_or_init(|| {
-        let rows: Vec<&str> = SAGA
-            .lines()
-            .filter(|line| !line.is_empty() && line.chars().all(|c| c == '#' || c == '.'))
-            .collect();
-        rows.chunks(FIGURE_TALL)
-            .filter(|frame| frame.len() == FIGURE_TALL)
-            .map(|frame| {
-                let ink: Vec<bool> = frame
-                    .iter()
-                    .flat_map(|row| (0..FIGURE_WIDE).map(move |x| row.as_bytes().get(x) == Some(&b'#')))
-                    .collect();
-                let mut outside = vec![false; ink.len()];
-                let mut open: Vec<(usize, usize)> = (0..FIGURE_WIDE)
-                    .flat_map(|x| [(x, 0), (x, FIGURE_TALL - 1)])
-                    .chain((0..FIGURE_TALL).flat_map(|y| [(0, y), (FIGURE_WIDE - 1, y)]))
-                    .collect();
-                while let Some((x, y)) = open.pop() {
-                    let at = y * FIGURE_WIDE + x;
-                    if ink[at] || outside[at] {
-                        continue;
-                    }
-                    outside[at] = true;
-                    if x > 0 {
-                        open.push((x - 1, y));
-                    }
-                    if x + 1 < FIGURE_WIDE {
-                        open.push((x + 1, y));
-                    }
-                    if y > 0 {
-                        open.push((x, y - 1));
-                    }
-                    if y + 1 < FIGURE_TALL {
-                        open.push((x, y + 1));
-                    }
+    FRAMES.get_or_init(|| frames_in(SAGA, FIGURE_WIDE, FIGURE_TALL))
+}
+
+/// The little figure's, the same way.
+fn little_figures() -> &'static [Figure] {
+    static FRAMES: std::sync::OnceLock<Vec<Figure>> = std::sync::OnceLock::new();
+    FRAMES.get_or_init(|| frames_in(LITTLE, LITTLE_WIDE, LITTLE_TALL))
+}
+
+/// The frames in `text`, `wide` by `tall` cells each.
+fn frames_in(text: &str, wide: usize, tall: usize) -> Vec<Figure> {
+    let rows: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && line.chars().all(|c| c == '#' || c == '.'))
+        .collect();
+    rows.chunks(tall)
+        .filter(|frame| frame.len() == tall)
+        .map(|frame| {
+            let ink: Vec<bool> = frame
+                .iter()
+                .flat_map(|row| (0..wide).map(move |x| row.as_bytes().get(x) == Some(&b'#')))
+                .collect();
+            let mut outside = vec![false; ink.len()];
+            let mut open: Vec<(usize, usize)> = (0..wide)
+                .flat_map(|x| [(x, 0), (x, tall - 1)])
+                .chain((0..tall).flat_map(|y| [(0, y), (wide - 1, y)]))
+                .collect();
+            while let Some((x, y)) = open.pop() {
+                let at = y * wide + x;
+                if ink[at] || outside[at] {
+                    continue;
                 }
-                let hole = ink.iter().zip(&outside).map(|(&ink, &out)| !ink && !out).collect();
-                Figure { ink, hole }
-            })
-            .collect()
-    })
+                outside[at] = true;
+                if x > 0 {
+                    open.push((x - 1, y));
+                }
+                if x + 1 < wide {
+                    open.push((x + 1, y));
+                }
+                if y > 0 {
+                    open.push((x, y - 1));
+                }
+                if y + 1 < tall {
+                    open.push((x, y + 1));
+                }
+            }
+            let hole = ink.iter().zip(&outside).map(|(&ink, &out)| !ink && !out).collect();
+            Figure { wide, ink, hole }
+        })
+        .collect()
 }
 
 /// A number for `place` in a layer `salt`, the same every time.
@@ -1979,6 +1999,9 @@ enum Turn {
     /// A small dog-like creature trots in from behind, walks beside the
     /// figure for a while, and runs on ahead.
     Companion,
+    /// The little figure comes by: towards the figure, or from behind and
+    /// past it — see [`little`].
+    Little,
     /// Night falls: stars, and a thin moon.
     Night,
     Rain,
@@ -1997,6 +2020,7 @@ fn drawn_turn(era: i64) -> Turn {
         18..=21 => Turn::Rain,
         22..=24 => Turn::Snow,
         25..=28 => Turn::Still,
+        29..=34 => Turn::Little,
         _ => Turn::Plain,
     }
 }
@@ -2122,6 +2146,82 @@ fn companion(scene: &Scene, ahead: i64, x: i64, y: i64) -> bool {
     };
     let step = if (RUN..=ERA - RUN).contains(&into) { scene.tick.div_euclid(2) } else { scene.tick };
     creature(look, step, x - at, y)
+}
+
+/// Where the little figure is, which of its frames it is in, and whether it
+/// looks to the right, the other way round than drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Little {
+    left: i64,
+    frame: usize,
+    turned: bool,
+}
+
+impl Little {
+    /// Its frame, and where the scene's `(x, y)` is in it; its feet on the
+    /// row the big figure's are on.
+    fn at(&self, x: i64, y: i64) -> Option<(&'static Figure, i64, i64)> {
+        let x = x - self.left;
+        let x = if self.turned { LITTLE_WIDE as i64 - 1 - x } else { x };
+        little_figures().get(self.frame).map(|figure| (figure, x, y - (FLOOR - LITTLE_TALL as i64)))
+    }
+}
+
+/// How long into its turn the little figure waits, how many ticks it takes
+/// at most to come and to go, whatever the field's width, and how long it
+/// walks along: together less than a turn.
+const LITTLE_WAIT: i64 = 24;
+const LITTLE_MOST: i64 = 160;
+const LITTLE_ALONG: i64 = 60;
+
+/// In its turn: the little figure, with the big one's back at `figure`. One
+/// time it comes the other way, stops in front of it, lets it go by, looks
+/// after it and goes on. The next it comes from behind, passes, stops further
+/// on and looks round until the big one is nearly there, walks along beside
+/// it for a while and then on ahead. While it stands it goes back with the
+/// ground, a cell a tick.
+fn little(scene: &Scene, figure: i64) -> Option<Little> {
+    if scene.turn != Turn::Little {
+        return None;
+    }
+    let into = scene.into - LITTLE_WAIT;
+    let wide = LITTLE_WIDE as i64;
+    let walking = scene.tick.rem_euclid(LITTLE_STEPS) as usize;
+    let standing = LITTLE_STEPS as usize;
+    let pace = |way: i64, least: i64| (way + LITTLE_MOST - 1).div_euclid(LITTLE_MOST).max(least);
+    let ticks = |way: i64, pace: i64| (way + pace - 1).div_euclid(pace);
+    let here = |left: i64, frame: usize, turned: bool| (left > -wide && left < scene.columns).then_some(Little { left, frame, turned });
+    let front = figure + FIGURE_WIDE as i64;
+    if into < 0 {
+        return None;
+    }
+    if mix(scene.tick.div_euclid(ERA), 77).is_multiple_of(2) {
+        let (stops, goes_on) = (front + 5, figure - wide - 5);
+        let coming = pace(scene.columns - stops, 2);
+        let there = ticks(scene.columns - stops, coming);
+        if into < there {
+            return here(stops + (there - into) * coming, walking, false);
+        }
+        let stood = into - there;
+        if stood < stops - goes_on {
+            let left = stops - stood;
+            return here(left, standing, left + wide / 2 < figure + FIGURE_WIDE as i64 / 2);
+        }
+        let gone = stood - (stops - goes_on);
+        return here(goes_on - gone * pace(goes_on + wide, 2), walking, false);
+    }
+    let (waits, along) = (front + 24, front + 5);
+    let coming = pace(waits + wide, 1);
+    let there = ticks(waits + wide, coming);
+    if into < there {
+        return here(waits - (there - into) * coming, walking, true);
+    }
+    let stood = into - there;
+    if stood < waits - along {
+        return here(waits - stood, standing, false);
+    }
+    let gone = (stood - (waits - along) - LITTLE_ALONG).max(0);
+    here(along + gone * pace(scene.columns - along, 1), walking, true)
 }
 
 /// At night: stars, some of them going out and on again, thicker as the
@@ -2376,6 +2476,7 @@ fn saga(grid: &Grid, tick: i64, heard: &SagaHeard, entry: Option<Entry>) -> Vec<
     let zoom = scene.zoom();
     let centre = left as f32 + FIGURE_WIDE as f32 / 2.0;
     let ahead = left + FIGURE_WIDE as i64 + 2;
+    let little = little(&scene, left);
     let behind = |x: i64, y: i64| {
         ground(&scene, x, y)
             || creatures(&scene, x, y)
@@ -2429,6 +2530,14 @@ fn saga(grid: &Grid, tick: i64, heard: &SagaHeard, entry: Option<Entry>) -> Vec<
         }
         if figure.clears(fx, fy) {
             return false;
+        }
+        if let Some((little, lx, ly)) = little.and_then(|little| little.at(x, y)) {
+            if little.at(lx, ly).0 {
+                return true;
+            }
+            if little.clears(lx, ly) {
+                return false;
+            }
         }
         if companion(&scene, ahead, x, y) {
             return true;
@@ -2509,15 +2618,10 @@ mod tests {
     }
 
     #[test]
-    fn the_pictures_go_round_by_name() {
-        let mut picture = FieldPicture::Scope;
-        let mut seen = 0;
-        while let Some(next) = picture.next() {
+    fn the_pictures_are_known_by_name() {
+        for picture in FieldPicture::ALL {
             assert_eq!(FieldPicture::from_name(picture.name()), picture);
-            picture = next;
-            seen += 1;
         }
-        assert_eq!(seen, 7);
         assert_eq!(FieldPicture::from_name("lochstreifen"), FieldPicture::Life);
         assert_eq!(FieldPicture::from_name(""), FieldPicture::Scope);
     }
@@ -2713,7 +2817,7 @@ mod tests {
         }
         let share = |turn| f64::from(seen.get(&turn).copied().unwrap_or(0)) / 20_000.0;
         assert!(share(Turn::Plain) > 0.55, "{seen:?}");
-        for turn in [Turn::Wide, Turn::Companion, Turn::Night, Turn::Rain, Turn::Snow, Turn::Still] {
+        for turn in [Turn::Wide, Turn::Companion, Turn::Little, Turn::Night, Turn::Rain, Turn::Snow, Turn::Still] {
             assert!((0.015..0.15).contains(&share(turn)), "{turn:?}: {seen:?}");
         }
     }
@@ -2771,6 +2875,32 @@ mod tests {
         let beside = |into: i64| (ahead - 4..ahead + 20).any(|x| (0..SAGA_ROWS as i64).any(|y| companion(&scene(into), ahead, x, y)));
         assert!(!beside(0));
         assert!(beside(ERA / 2));
+    }
+
+    /// The little figure comes by either way: in at one edge, standing for a
+    /// while, out again before its turn is over, never leaping, and never
+    /// there where it is not its turn — in a narrow field and a wide one.
+    #[test]
+    fn the_little_figure_comes_by() {
+        assert_eq!(little_figures().len(), LITTLE_STEPS as usize + 1);
+        assert!(little_figures().iter().all(|figure| figure.hole.iter().filter(|&&hole| hole).count() > 40), "closed all round");
+        let heard = SagaHeard::default();
+        let eras: Vec<i64> = (1..400).filter(|&e| turn_of(e) == Turn::Little).collect();
+        let mut ways = std::collections::HashSet::new();
+        for (&era, columns) in eras.iter().zip([60, 120, 300, 900].into_iter().cycle()) {
+            let left = (columns - FIGURE_WIDE as i64) / 2;
+            let scene = |into: i64, turn: Turn| Scene { tick: era * ERA + into, columns, heard: &heard, since: None, turn, into, span: ERA };
+            let way: Vec<Option<Little>> = (0..ERA).map(|into| little(&scene(into, Turn::Little), left)).collect();
+            assert!(way[0].is_none() && way[ERA as usize - 1].is_none(), "{era}, {columns}: in and out within its turn");
+            let there: Vec<Little> = way.iter().copied().flatten().collect();
+            let most = 2 + columns / LITTLE_MOST;
+            assert!(there.windows(2).all(|two| (two[1].left - two[0].left).abs() <= most), "{era}, {columns}: a leap");
+            assert!(there.first().unwrap().left.abs_diff(there.last().unwrap().left) as i64 > columns / 2, "{era}, {columns}: all the way across");
+            assert!(there.iter().filter(|l| l.frame == LITTLE_STEPS as usize).count() > 10, "{era}, {columns}: stands a while");
+            ways.insert(there[0].turned);
+            assert_eq!(little(&scene(ERA / 2, Turn::Plain), left), None);
+        }
+        assert_eq!(ways.len(), 2, "now from the one side, now from the other");
     }
 
     /// Every make of creature has a body, a head and legs, and its legs

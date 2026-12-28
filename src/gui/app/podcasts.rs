@@ -119,14 +119,21 @@ pub struct PodcastPanel {
     pub only_open: bool,
     /// „informationen" open in the queue's place, `i`.
     pub info_open: bool,
-    /// The column clicked last — the podcasts 0, the episodes 1, the episode 2,
-    /// the queue 3 —, which wears the darker plate on what is chosen in it, as
-    /// the column with the keyboard does in the music.
+    /// The column with the keyboard, or clicked last — the podcasts 0, the
+    /// episodes 1, the episode 2, the queue or what is open in its place 3 —,
+    /// which wears the darker plate on what is chosen in it, as the column with
+    /// the keyboard does in the music.
     pub focus: usize,
+    /// The last of the first three it was, where a narrow window slides back to
+    /// as the fourth closes.
+    pub before_the_fourth: usize,
     /// Nothing pressed or clicked since the view opened: what it opens on is
     /// chosen (its arrow) but wears no plate, as over the artists when the
     /// window opens — nobody has put a hand anywhere yet.
     pub untouched: bool,
+    /// The keyboard on a podcast beside the view that holds, that podcast not
+    /// chosen.
+    pub(in crate::gui) doorstep: super::doorstep::Doorstep,
     /// The sleep timer, while it runs: when the episode stops, and the volume
     /// it began fading from.
     pub sleep: Option<Sleep>,
@@ -847,6 +854,10 @@ impl GuiApp {
             self.podcasts.feeds_version += 1;
             crate::podcast::give_back_memory();
         }
+        if let Some(show) = &show {
+            self.podcasts.doorstep.last = Some(show.feed.clone());
+        }
+        self.podcasts.doorstep.standing = false;
         self.podcasts.chosen = show;
         self.podcasts.only_fetched = false;
         self.podcasts.only_starred = false;
@@ -859,29 +870,22 @@ impl GuiApp {
     /// podcast playing, or put away again. It takes the log's place too, as the
     /// log takes its.
     pub fn podcast_info(&mut self) {
-        if self.podcasts.info_open {
+        if self.in_sight(Fourth::Artist) {
             self.close_podcast_info();
             return;
         }
+        self.put_sides(Sides::default());
         self.podcasts.info_open = true;
-        {
-            self.log_open = false;
-            self.eq_open = false;
-            let show = self.podcasts.playing_from.clone().filter(|(e, _)| self.playing_this_episode(&e.id)).map(|(_, s)| s).or_else(|| self.podcasts.chosen.clone());
-            if let Some(show) = show.filter(|s| !self.podcasts.feeds.contains_key(&s.feed)) {
-                self.read_feed(&show);
-            }
+        let show = self.podcasts.playing_from.clone().filter(|(e, _)| self.playing_this_episode(&e.id)).map(|(_, s)| s).or_else(|| self.podcasts.chosen.clone());
+        if let Some(show) = show.filter(|s| !self.podcasts.feeds.contains_key(&s.feed)) {
+            self.read_feed(&show);
         }
     }
 
-    /// „informationen" put away: the column goes, rather than the queue it
-    /// lay over coming out from under it — `w` brings the queue back.
+    /// „informationen" put away, and the place it had with it.
     pub fn close_podcast_info(&mut self) {
         self.podcasts.info_open = false;
-        if self.config.ui.podcast_queue {
-            self.config.ui.podcast_queue = false;
-            self.save_config();
-        }
+        self.close_beneath();
     }
 
     /// „heruntergeladen" chosen in the first column: the episodes fetched.
@@ -1024,30 +1028,88 @@ impl GuiApp {
         let archived = self.config.ui.podcast_show_archived;
         let (list, _) = self.podcasts.episodes(archived);
         let Some((episode, _)) = list.get(at) else { return Vec::new() };
-        if self.podcasts.picked.len() > 1 && self.podcasts.picked.iter().any(|(e, _)| e.id == episode.id) {
-            let all_archived = self.podcasts.picked.iter().all(|(e, _)| self.podcasts.kept.is_archived(&e.id));
-            let all_starred = self.podcasts.picked.iter().all(|(e, _)| self.podcasts.kept.is_starred(&e.id));
-            let all_heard = self.podcasts.picked.iter().all(|(e, _)| self.podcasts.kept.left(&e.id).is_some_and(|l| l.done));
-            return vec![
+        let kept = &self.podcasts.kept;
+        if self.among_the_picked(&episode.id) {
+            let all_archived = self.podcasts.picked.iter().all(|(e, _)| kept.is_archived(&e.id));
+            let mut entries = vec![
                 (tr!("markierte in die warteschlange"), true),
                 (if all_archived { tr!("markierte zurückholen") } else { tr!("markierte archivieren") }, true),
-                if self.picked_to_fetch().is_empty() {
-                    (tr!("dateien der markierten löschen"), self.podcasts.picked.iter().any(|(e, _)| crate::podcast::cached(&e.url).is_file()))
-                } else {
-                    (tr!("markierte herunterladen"), true)
-                },
-                (if all_starred { tr!("markierte nicht mehr merken") } else { tr!("markierte merken") }, true),
-                (if all_heard { tr!("markierte als ungehört") } else { tr!("markierte als gehört") }, true),
             ];
+            entries.extend(self.picked_marks_menu());
+            return entries;
         }
-        let kept = &self.podcasts.kept;
-        let fetched = crate::podcast::cached(&episode.url).is_file();
-        vec![
+        let mut entries = vec![
             (tr!("abspielen"), true),
             (if kept.is_queued(&episode.id) { tr!("aus der warteschlange") } else { tr!("in die warteschlange") }, true),
             (if kept.is_archived(&episode.id) { tr!("zurückholen") } else { tr!("archivieren") }, true),
             (tr!("ab hier archivieren"), true),
-            if fetched {
+        ];
+        entries.extend(self.marks_menu(episode));
+        entries
+    }
+
+    /// The same on a row of the podcasts' queue: played, taken out, all of it
+    /// emptied, and the episode's own as in the list. The one playing stays
+    /// where it is.
+    pub(in crate::gui) fn queued_episode_menu(&self, at: usize) -> Vec<(&'static str, bool)> {
+        let rows = self.podcast_queue_rows();
+        let Some((episode, _)) = rows.get(at) else { return Vec::new() };
+        let kept = &self.podcasts.kept;
+        let empty = (tr!("warteschlange leeren"), !kept.queue.is_empty() || !kept.spent.is_empty());
+        if self.among_the_picked(&episode.id) {
+            let mut entries = vec![(tr!("markierte entfernen"), true), empty];
+            entries.extend(self.picked_marks_menu());
+            return entries;
+        }
+        let waits = !self.playing_this_episode(&episode.id);
+        let mut entries = vec![(tr!("abspielen"), waits), (tr!("entfernen"), waits), empty];
+        entries.extend(self.marks_menu(episode));
+        entries
+    }
+
+    /// Whether a menu on this episode is about all those picked: several are,
+    /// and it is one of them.
+    fn among_the_picked(&self, id: &str) -> bool {
+        self.podcasts.picked.len() > 1 && self.podcasts.picked.iter().any(|(e, _)| e.id == id)
+    }
+
+    /// What both menus end with for the episodes picked: their files, the
+    /// bookmark, heard or not. [`Self::picked_marks_chosen`] does them.
+    fn picked_marks_menu(&self) -> [(&'static str, bool); 3] {
+        let (picked, kept) = (&self.podcasts.picked, &self.podcasts.kept);
+        let all_starred = picked.iter().all(|(e, _)| kept.is_starred(&e.id));
+        let all_heard = picked.iter().all(|(e, _)| kept.left(&e.id).is_some_and(|l| l.done));
+        [
+            if self.picked_to_fetch().is_empty() {
+                (tr!("dateien der markierten löschen"), picked.iter().any(|(e, _)| crate::podcast::cached(&e.url).is_file()))
+            } else {
+                (tr!("markierte herunterladen"), true)
+            },
+            (if all_starred { tr!("markierte nicht mehr merken") } else { tr!("markierte merken") }, true),
+            (if all_heard { tr!("markierte als ungehört") } else { tr!("markierte als gehört") }, true),
+        ]
+    }
+
+    fn picked_marks_chosen(&mut self, chosen: usize) {
+        match chosen {
+            0 => {
+                let to_fetch = self.picked_to_fetch();
+                if to_fetch.is_empty() {
+                    self.forget_picked();
+                } else {
+                    self.fetch_to_keep(to_fetch);
+                }
+            }
+            1 => self.star_picked(),
+            _ => self.mark_picked_heard(),
+        }
+    }
+
+    /// The same three for one episode. [`Self::marks_chosen`] does them.
+    fn marks_menu(&self, episode: &Episode) -> [(&'static str, bool); 3] {
+        let kept = &self.podcasts.kept;
+        [
+            if crate::podcast::cached(&episode.url).is_file() {
                 (tr!("datei löschen"), true)
             } else if self.keeping_said(&episode.id).is_some() {
                 (tr!("herunterladen abbrechen"), true)
@@ -1059,25 +1121,28 @@ impl GuiApp {
         ]
     }
 
+    fn marks_chosen(&mut self, episode: Episode, show: Show, chosen: usize) {
+        match chosen {
+            0 if crate::podcast::cached(&episode.url).is_file() || self.keeping_said(&episode.id).is_some() => self.delete_episode_file(&episode),
+            0 => self.fetch_to_keep(vec![(episode, show)]),
+            1 => self.star_episode(&episode, &show),
+            _ => {
+                let heard = self.podcasts.kept.left(&episode.id).is_some_and(|l| l.done);
+                self.mark_heard(&episode, !heard);
+            }
+        }
+    }
+
     /// What was chosen in that menu.
     pub(in crate::gui) fn episode_menu_chosen(&mut self, at: usize, chosen: usize) {
         let archived = self.config.ui.podcast_show_archived;
         let (list, _) = self.podcasts.episodes(archived);
         let Some((episode, show)) = list.get(at).cloned() else { return };
-        if self.podcasts.picked.len() > 1 && self.podcasts.picked.iter().any(|(e, _)| e.id == episode.id) {
+        if self.among_the_picked(&episode.id) {
             match chosen {
                 0 => self.queue_picked(),
                 1 => self.archive_picked(),
-                2 => {
-                    let to_fetch = self.picked_to_fetch();
-                    if to_fetch.is_empty() {
-                        self.forget_picked();
-                    } else {
-                        self.fetch_to_keep(to_fetch);
-                    }
-                }
-                3 => self.star_picked(),
-                _ => self.mark_picked_heard(),
+                n => self.picked_marks_chosen(n - 2),
             }
             return;
         }
@@ -1089,13 +1154,26 @@ impl GuiApp {
             1 => self.queue_episode(&episode, &show),
             2 => self.archive_episode(&episode),
             3 => self.archive_from(at),
-            4 if crate::podcast::cached(&episode.url).is_file() || self.keeping_said(&episode.id).is_some() => self.delete_episode_file(&episode),
-            4 => self.fetch_to_keep(vec![(episode, show)]),
-            5 => self.star_episode(&episode, &show),
-            _ => {
-                let heard = self.podcasts.kept.left(&episode.id).is_some_and(|l| l.done);
-                self.mark_heard(&episode, !heard);
+            n => self.marks_chosen(episode, show, n - 4),
+        }
+    }
+
+    /// What was chosen in the queue's.
+    pub(in crate::gui) fn queued_episode_menu_chosen(&mut self, at: usize, chosen: usize) {
+        let Some((episode, show)) = self.podcast_queue_rows().get(at).cloned() else { return };
+        if self.among_the_picked(&episode.id) {
+            match chosen {
+                0 => self.take_picked_out_of_episode_queue(),
+                1 => self.clear_episode_queue(),
+                n => self.picked_marks_chosen(n - 2),
             }
+            return;
+        }
+        match chosen {
+            0 => self.play_queued_episode(episode, show),
+            1 => self.take_out_of_episode_queue(&episode.id),
+            2 => self.clear_episode_queue(),
+            n => self.marks_chosen(episode, show, n - 3),
         }
     }
 
@@ -1128,14 +1206,33 @@ impl GuiApp {
         self.set_notice(tr!("{} folgen archiviert", newly.len()));
     }
 
-    /// The episode playing where it lives: the podcasts open, „alle" chosen,
-    /// and it looked at in the third column.
+    /// The episode playing where it lives: the podcasts open, it among the
+    /// newest or else among those of its podcast, and looked at in the third
+    /// column. The keyboard goes to its row, or to its page where neither list
+    /// has it.
     pub(in crate::gui) fn show_playing_episode(&mut self) {
         let Some((episode, show)) = self.podcasts.playing_from.clone() else { return };
         if !self.showing_podcasts() {
             self.show_podcasts();
+        } else if let Err(e) = self.close_filter() {
+            self.set_status(format!("{e}"));
         }
+        let archived = self.config.ui.podcast_show_archived;
+        let listed = |app: &Self| app.podcasts.episodes_seen(archived).0.iter().any(|(e, _)| e.id == episode.id);
         self.choose_podcast(None);
+        let mut found = listed(self);
+        if !found && self.podcasts.kept.follows(&show.feed) {
+            self.choose_podcast(Some(show.clone()));
+            found = listed(self);
+            if !found {
+                self.choose_podcast(None);
+            }
+        }
+        self.podcasts.untouched = false;
+        self.podcasts.focus = if found { 1 } else { 2 };
+        if found {
+            self.podcasts.follow.replace(Some(episode.id.clone()));
+        }
         self.choose_episode(episode, show);
     }
 
@@ -1225,6 +1322,23 @@ impl GuiApp {
         }
         .to_string();
         self.save_config();
+    }
+
+    /// Back to the newest where the view shown has been switched off (`[ui]
+    /// podcast_open` and the others): the columns would go on showing a view
+    /// nobody can see chosen.
+    pub(in crate::gui) fn leave_hidden_podcast_view(&mut self) {
+        let ui = &self.config.ui;
+        let panel = &self.podcasts;
+        if (panel.only_open && !ui.podcast_open) || (panel.only_fetched && !ui.podcast_fetched) || (panel.only_starred && !ui.podcast_starred) {
+            self.choose_podcast(None);
+        }
+    }
+
+    /// Whether „gemerkt" stands over the podcasts: asked for, and something is
+    /// kept or it is the one shown.
+    pub(in crate::gui) fn starred_row(&self) -> bool {
+        self.config.ui.podcast_starred && (!self.podcasts.kept.starred.is_empty() || self.podcasts.only_starred)
     }
 
     /// „offen" chosen in the first column.
@@ -1431,7 +1545,7 @@ impl GuiApp {
     }
 
     /// Let go of the files of every episode archived (the podcasts' tab,
-    /// as „archivierte dateien löschen" is switched on).
+    /// as „archivierte löschen" is switched on).
     pub(in crate::gui) fn forget_archived(&mut self) {
         let kept = Kept::read();
         let playing = self.podcasts.playing.as_ref().map(|(id, _)| id.clone());
@@ -1492,8 +1606,7 @@ impl GuiApp {
                     n => tr!("{} folgen eingereiht", n),
                 });
                 if added > 0 {
-                    self.log_open = false;
-                    self.eq_open = false;
+                    self.put_sides(Sides::default());
                     self.podcasts.info_open = false;
                     if !self.config.ui.podcast_queue {
                         self.config.ui.podcast_queue = true;
@@ -1934,6 +2047,12 @@ impl GuiApp {
             return Vec::new();
         }
         self.podcasts.playing_chapters.iter().map(|c| (c.start / length).clamp(0.0, 1.0) as f32).collect()
+    }
+
+    /// On to the beginning of a chapter of the episode playing; false where
+    /// its file cannot be sought in.
+    pub(in crate::gui) fn go_to_chapter(&mut self, chapter: usize) -> bool {
+        self.podcasts.playing_chapters.get(chapter).is_none_or(|chapter| self.player.seek_to(chapter.start))
     }
 
     /// Whether what plays is an episode.

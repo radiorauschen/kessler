@@ -103,13 +103,8 @@ impl CoverAt {
         }
     }
 
-    pub fn next(self) -> Self {
-        match self {
-            Self::Beside => Self::Above,
-            Self::Above => Self::Off,
-            Self::Off => Self::Beside,
-        }
-    }
+    /// All of them, in the menu's order.
+    pub const ALL: [Self; 3] = [Self::Beside, Self::Above, Self::Off];
 
     /// The number the other side knows it by.
     fn number(self) -> i32 {

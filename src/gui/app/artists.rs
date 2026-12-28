@@ -6,24 +6,7 @@ use crate::gui::*;
 impl GuiApp {
     /// `a`: the artist's column into the fourth, or out of it again.
     pub fn toggle_artist(&mut self) {
-        if self.artist_open {
-            self.artist_open = false;
-            self.artist_form = None;
-            self.gaps.came_from = false;
-            self.follow_the_playing();
-            return;
-        }
-        if !self.all_sides() {
-            if self.device_shown() {
-                self.close_device_panel();
-            }
-            self.log_open = false;
-            self.lyrics_open = false;
-            self.gaps.open = false;
-            self.eq_open = false;
-        }
-        self.artist_open = true;
-        self.leave_the_left();
+        self.toggle_side(Fourth::Artist);
     }
 
     /// Open the artist's column on `name`, whoever the cursor is on — what a
@@ -36,8 +19,10 @@ impl GuiApp {
         if name.is_empty() {
             return;
         }
-        if !self.artist_open {
-            self.toggle_artist();
+        if self.in_sight(Fourth::Artist) {
+            self.opened_beside = Some(Column::Queue);
+        } else {
+            self.bring_side(Fourth::Artist);
         }
         self.artist_pin = Some((name.to_string(), self.artist_anchor()));
     }
@@ -364,33 +349,19 @@ impl GuiApp {
     }
 
     /// `o`, for „others": the other artists into the fourth column, or
-    /// out of it again.
+    /// out of it again. Not in the podcasts, which have no place for them.
     pub fn toggle_gaps(&mut self) {
-        if self.gaps.open {
-            self.gaps.open = false;
-            self.follow_the_playing();
-        } else {
-            self.show_gaps();
+        if !self.showing_podcasts() {
+            self.toggle_side(Fourth::Others);
         }
     }
 
     /// The other artists into the fourth column, counted afresh: whatever
     /// was found about anyone since is in the count.
     pub fn show_gaps(&mut self) {
-        if !self.all_sides() {
-            if self.device_shown() {
-                self.close_device_panel();
-            }
-            self.log_open = false;
-            self.artist_open = false;
-            self.artist_form = None;
-            self.lyrics_open = false;
-            self.eq_open = false;
-        }
-        self.gaps.open = true;
+        self.bring_side(Fourth::Others);
         self.gaps.came_from = false;
         self.gaps.stale = true;
-        self.leave_the_left();
     }
 
     /// A recommendation clicked on: what is known about them, in the

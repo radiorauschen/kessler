@@ -42,7 +42,7 @@ fn register_letter(name: &str) -> String {
 
 /// The letter a podcast or a station stands under: the first of its name as
 /// written, which is what those columns sort by.
-pub(super) fn plain_letter(name: &str) -> String {
+pub(in crate::gui) fn plain_letter(name: &str) -> String {
     letter_of(&name.to_lowercase())
 }
 
@@ -460,13 +460,12 @@ const LETTER_BAR_CLEAR: f32 = 1.5;
 const LETTER_BAR_ARROW_GAP: f32 = 2.0;
 
 pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette) -> Rect {
-    let focused = app.focus == Column::Artists && !app.untouched;
-    let selected = app.artist_index;
+    let focused = app.focused(Column::Artists) && !app.untouched;
+    let selected = app.name_beside().map_or(app.artist_index, |at| ArtistRow::Named(at).index());
     let sounding = playing_artist(app);
     let follow = app.scroll_to == Some(Column::Artists) || app.reveal_all;
     let mark = app.artist_sort.mark();
     let counts = app.config.ui.artist_counts;
-    let show_all = app.config.ui.show_all_artists;
     let mut clicked: Option<usize> = None;
     let mut opened: Option<usize> = None;
     let mut lifted: Option<usize> = None;
@@ -496,44 +495,14 @@ pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette:
             ui.add_space(HEAD_AIR);
             list_top = ui.cursor().top();
             scrolled(ui, "artists", palette, |ui| {
-                for (index, row) in PINNED.iter().enumerate() {
-                    let (id, label) = match row {
-                        ArtistRow::All if !show_all => continue,
-                        ArtistRow::All => ("artist-all", tr!("alle")),
-                        ArtistRow::Recent if !app.drawn(Column::Artists, index) => continue,
-                        ArtistRow::Recent => ("artist-recent", tr!("zuletzt")),
-                        ArtistRow::Compilations if !app.drawn(Column::Artists, index) => continue,
-                        ArtistRow::Compilations => ("artist-compilations", tr!("kompilationen")),
-                        ArtistRow::Named(_) => continue,
-                    };
-                    let state = RowState {
-                        selected: selected == index,
-                        focused: focused && selected == index,
-                        arrow: selected == index,
-                        muted: true,
-                        ..Default::default()
-                    };
-                    let response = name_row(
-                        ui,
-                        egui::Id::unique(id),
-                        m.artists_width,
-                        label,
-                        "",
-                        Role::Figures,
-                        state,
-                        m,
-                        palette,
-                    );
-                    keep_visible(ui, response.rect, m, follow && state.selected);
-                    note_cursor_row(ui, "artists", response.rect, state.selected);
-                    if response.double_clicked() {
-                        opened = Some(index);
-                    } else if response.clicked() {
-                        clicked = Some(index);
+                if app.filters_at.is_none() {
+                    match filter_rows(ui, music_filters(app), m.artists_width, follow, m, palette) {
+                        Some((index, Taken::Once)) => clicked = Some(index),
+                        Some((index, Taken::Twice)) => opened = Some(index),
+                        None => {}
                     }
+                    ui.add_space(BLOCK_AIR);
                 }
-
-                ui.add_space(BLOCK_AIR);
 
                 let register = app.config.ui.artist_letters && alphabetical;
                 let mut jump: Option<String> = ui.data_mut(|d| d.remove_temp(letter_jump_id()));
@@ -621,41 +590,60 @@ pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette:
             Err(e) => app.set_status(format!("{e}")),
         }
     } else if let Some(index) = opened {
-        match app.artist_row(index) {
-            crate::gui::ArtistRow::Named(at) => {
-                if let Err(e) = app.play_artist(at) {
-                    app.set_status(format!("{e}"));
-                }
-                if let Err(e) = crate::gui::timed("die spalten daneben neu laden", || {
-                    app.select(Column::Artists, index)
-                }) {
-                    app.set_status(format!("{e}"));
-                }
-            }
-            _ => {
-                if let Err(e) = app
-                    .select(Column::Artists, index)
-                    .and_then(|()| app.select(Column::Tracks, 0))
-                    .and_then(|()| app.play_column())
-                {
-                    app.set_status(format!("{e}"));
-                }
-            }
-        }
-        app.focus = Column::Artists;
+        artist_row_opened(app, index);
     } else if let Some(index) = clicked {
-        if let Err(e) = app.select(Column::Artists, index) {
-            app.set_status(format!("{e}"));
-        }
-        if app.narrow {
-            app.focus = Column::Albums;
-        }
+        artist_row_clicked(app, index);
     }
     let column = taken.response.rect;
-    if app.focus == Column::Artists && ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|at| !column.contains(at))) {
+    let here = |at| column.contains(at) || app.filters_at.is_some_and(|filters| filters.contains(at));
+    if app.focus == Column::Artists && ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|at| !here(at))) {
         app.untouched = true;
     }
     column
+}
+
+/// A double click on a row of the first column: it plays.
+pub(super) fn artist_row_opened(app: &mut GuiApp, index: usize) {
+    match ArtistRow::at(index) {
+        ArtistRow::Named(at) => {
+            if let Err(e) = app.play_artist(at) {
+                app.set_status(format!("{e}"));
+            }
+            if let Err(e) = crate::gui::timed("die spalten daneben neu laden", || {
+                app.select(Column::Artists, index)
+            }) {
+                app.set_status(format!("{e}"));
+            }
+        }
+        _ => {
+            if let Err(e) = app
+                .select(Column::Artists, index)
+                .and_then(|()| app.select(Column::Tracks, 0))
+                .and_then(|()| app.play_column())
+            {
+                app.set_status(format!("{e}"));
+            }
+        }
+    }
+    app.focus = Column::Artists;
+}
+
+/// A click on a row of the first column: it is chosen, and the columns beside
+/// it show what it stands for.
+pub(super) fn artist_row_clicked(app: &mut GuiApp, index: usize) {
+    let genres = ArtistRow::at(index) == ArtistRow::Genres;
+    let close = genres && app.genres_open() && !app.narrow;
+    let done = if close { app.close_the_genres() } else { app.select(Column::Artists, index) };
+    if let Err(e) = done {
+        app.set_status(format!("{e}"));
+    }
+    if genres {
+        app.opened_beside = (!close).then_some(Column::Genres);
+        return;
+    }
+    if app.narrow {
+        app.focus = app.after_the_names();
+    }
 }
 
 /// What happened to the lists' names.
@@ -706,7 +694,7 @@ impl ListRows {
             });
         }
         if self.newest_clicked || self.newest_opened {
-            let recent = crate::gui::ArtistRow::Recent.index();
+            let recent = ArtistRow::Recent.index();
             let shown = app.use_device(false).and_then(|()| app.select(Column::Artists, recent));
             let played = if self.newest_opened {
                 shown
@@ -740,7 +728,7 @@ impl ListRows {
 /// The track list stays where it is.
 pub(super) fn list_rows(app: &GuiApp, ui: &mut Ui, width: f32, m: Metrics, palette: &Palette) -> ListRows {
     let mut out = ListRows::default();
-    let focused = app.focus == Column::Lists;
+    let focused = app.focused(Column::Lists);
     let cursor = app.lists_index;
     let open = app.editing.and_then(|id| app.lists.iter().position(|(list, _)| list.id == id));
     let follow = app.scroll_to == Some(Column::Lists) || app.reveal_all;
@@ -981,7 +969,7 @@ pub(super) fn lists_panel(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
             } else {
                 text::count(app.lists.len() as u64)
             };
-            if heading(ui, tr!("listen"), &trailing, None, Some(tr!("schliessen")), m, palette).clicked() {
+            if side_heading(app, ui, crate::gui::app::Beside::Side(crate::gui::Fourth::Lists), tr!("listen"), &trailing, None, 0.0, m, palette).clicked() {
                 close = true;
             }
             ui.add_space(HEAD_AIR);
@@ -1021,7 +1009,7 @@ pub(super) fn lists_panel(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
     });
 
     if close {
-        app.close_lists();
+        app.put_lists_away();
     }
     Rect::from_min_size(top, Vec2::new(width, height))
 }
@@ -1044,11 +1032,12 @@ pub(super) fn albums_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
             .inner;
     }
     let sounding = playing_album(app);
-    let focused = app.focus == Column::Albums;
+    let focused = app.focused(Column::Albums);
     let selected = app.album_index;
     let follow = app.scroll_to == Some(Column::Albums) || app.reveal_all;
-    let mark = app.album_sort.mark();
-    let by_date = app.album_sort == crate::gui::ListSort::Added;
+    let by_hearing = app.showing_by_hearing() && !app.showing_ipod();
+    let mark = (!by_hearing).then(|| app.album_sort.mark());
+    let by_date = by_hearing || app.album_sort == crate::gui::ListSort::Added;
     let today = chrono::Local::now().date_naive();
     let mut clicked: Option<usize> = None;
     let mut opened: Option<usize> = None;
@@ -1060,14 +1049,15 @@ pub(super) fn albums_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
     let taken = ui.allocate_ui(Vec2::new(m.albums_width, ui.available_height()), |ui| {
         ui.vertical(|ui| {
             let trailing = match (by_date, app.album_sort) {
+                _ if by_hearing => tr!("gehört").to_string(),
                 (true, _) => tr!("hinzugefügt").to_string(),
                 (false, crate::gui::ListSort::Year) => format!("{} ↓", tr!("jahr")),
                 (false, crate::gui::ListSort::YearBack) => format!("{} ↑", tr!("jahr")),
                 _ => tr!("jahr").to_string(),
             };
             let albums_head = app.albums_head();
-            let head = heading(ui, &albums_head, &trailing, Some(mark), None, m, palette);
-            if head.clicked() {
+            let head = heading(ui, &albums_head, &trailing, mark, None, m, palette);
+            if head.clicked() && !by_hearing {
                 turn = true;
             }
             if head.beside_clicked() && !by_date {
@@ -1108,7 +1098,9 @@ pub(super) fn albums_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                         playing: sounding == Some(i),
                         ..Default::default()
                     };
-                    let (figure, figure_role) = if by_date {
+                    let (figure, figure_role) = if by_hearing && album.added.is_empty() {
+                        (tr!("nie|gehört").to_string(), Role::Content)
+                    } else if by_date {
                         (text::day(&album.added, today), Role::Content)
                     } else {
                         (

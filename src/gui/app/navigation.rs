@@ -123,6 +123,53 @@ impl GuiApp {
         Ok(())
     }
 
+    /// The column the keyboard is in, in its next order, as clicks on its head
+    /// would put it; where a column has several heads, through all of them.
+    /// `beside` for a page of the side, which has no order.
+    pub(in crate::gui) fn turn_order_here(&mut self, beside: bool) -> Result<()> {
+        let turned = if beside {
+            false
+        } else if self.showing_radio() {
+            let kept = self.query().is_none() && self.radio.as_ref().is_some_and(|r| r.similar.is_none() && r.list.is_none());
+            let stations = kept && self.stations_in_hand();
+            if stations {
+                self.turn_radio_order();
+            }
+            stations
+        } else if self.showing_podcasts() {
+            let shows = self.podcasts.focus == 0 && self.podcasts_found().is_none();
+            if shows {
+                self.turn_podcast_order();
+                let stood_on = self.podcast_beside().or(self.podcasts.chosen.clone());
+                self.podcasts.follow.replace(stood_on.map(|show| show.feed));
+            }
+            shows
+        } else {
+            match self.focus {
+                Column::Artists => {
+                    self.cycle_artist_order()?;
+                    true
+                }
+                Column::Albums if self.showing_ipod() || !self.showing_by_hearing() => {
+                    self.order_albums_by(self.album_sort.round())?;
+                    true
+                }
+                Column::Tracks => match crate::gui::track_order_after(&self.track_heads, (self.sort, self.order)) {
+                    Some((field, order)) => {
+                        self.order_tracks_by(field, order)?;
+                        true
+                    }
+                    None => false,
+                },
+                _ => false,
+            }
+        };
+        if !turned {
+            self.set_status(tr!("hier gibt es nichts zu sortieren"));
+        }
+        Ok(())
+    }
+
     /// Reload everything a changed filter touches.
     ///
     /// The selections are reset because they almost certainly point at rows
@@ -164,6 +211,12 @@ impl GuiApp {
         }
     }
 
+    /// The column that shows what is chosen among the names or the genres:
+    /// where a click there goes on to in a narrow window.
+    pub(in crate::gui) fn after_the_names(&self) -> Column {
+        if self.merged() { Column::Tracks } else { Column::Albums }
+    }
+
     /// Put the albums into the track list, or give them their column back.
     ///
     /// Into the list, the track list shows every record of the chosen artist
@@ -187,15 +240,10 @@ impl GuiApp {
 
     /// `None` means the "all" row at the top of the column.
     pub fn selected_artist(&self) -> Option<String> {
-        match self.artist_row(self.artist_index) {
+        match ArtistRow::at(self.artist_index) {
             ArtistRow::Named(at) => self.artists.get(at).map(|a| a.name.clone()),
             _ => None,
         }
-    }
-
-    /// What the row at this index of the first column stands for.
-    pub fn artist_row(&self, index: usize) -> ArtistRow {
-        ArtistRow::at(index)
     }
 
     /// Where the first column comes back to when a choice has to start over:
@@ -213,10 +261,13 @@ impl GuiApp {
     /// the phone names it: „alben (alle)", „alben (zuletzt)", „alben
     /// (kompilationen)"; under an artist plain „alben".
     pub(in crate::gui) fn albums_head(&self) -> String {
-        let list = match self.artist_row(self.artist_index) {
+        let list = match ArtistRow::at(self.artist_index) {
             ArtistRow::All => tr!("alle"),
-            ArtistRow::Recent => tr!("zuletzt"),
+            ArtistRow::Recent => tr!("zuletzt hinzugefügt"),
+            ArtistRow::Heard => tr!("zuletzt gehört"),
+            ArtistRow::Unheard => tr!("lange nicht gehört"),
             ArtistRow::Compilations => tr!("kompilationen"),
+            ArtistRow::Genres => self.chosen_genre().map_or(tr!("alle"), |genre| genre.name.as_str()),
             ArtistRow::Named(_) => return tr!("alben").to_string(),
         };
         tr!("alben ({})", list)
@@ -224,11 +275,11 @@ impl GuiApp {
 
     /// Whether the "zuletzt" row is the one selected.
     pub fn showing_compilations(&self) -> bool {
-        self.artist_row(self.artist_index) == ArtistRow::Compilations
+        ArtistRow::at(self.artist_index) == ArtistRow::Compilations
     }
 
     pub fn showing_recent(&self) -> bool {
-        self.artist_row(self.artist_index) == ArtistRow::Recent
+        ArtistRow::at(self.artist_index) == ArtistRow::Recent
     }
 
     pub fn selected_album(&self) -> Option<String> {
@@ -270,17 +321,11 @@ impl GuiApp {
     /// row of it.
     pub fn focus_column(&mut self, column: Column) -> Result<()> {
         self.unmarked = false;
+        self.doorstep.standing = false;
         if self.showing_radio() && column != Column::Artists {
             return Ok(());
         }
-        let column = if column == Column::Albums && self.merged() {
-            match self.focus {
-                Column::Tracks | Column::Queue | Column::Lists => Column::Artists,
-                _ => Column::Tracks,
-            }
-        } else {
-            column
-        };
+        let column = over_the_away(self.focus, column, self.genres_open(), !self.merged());
         let column = if column == Column::Queue && self.lists_open() {
             Column::Lists
         } else {
@@ -295,6 +340,9 @@ impl GuiApp {
         let first = self.first_index(column);
         if self.index(column) < first && self.column_len(column) > first {
             self.select(column, first)?;
+        }
+        if matches!(column, Column::Queue | Column::Lists) {
+            self.enter_the_fourth(column);
         }
         self.focus = column;
         self.scroll_to = Some(column);
@@ -327,10 +375,13 @@ impl GuiApp {
         if column != Column::Artists {
             return true;
         }
-        match self.artist_row(index) {
+        match ArtistRow::at(index) {
             ArtistRow::All => self.config.ui.show_all_artists,
             ArtistRow::Recent => self.config.ui.show_recent && !self.showing_ipod(),
+            ArtistRow::Heard => self.config.ui.show_heard && !self.showing_ipod(),
+            ArtistRow::Unheard => self.config.ui.show_unheard && !self.showing_ipod(),
             ArtistRow::Compilations => self.config.ui.show_compilations && !self.showing_ipod(),
+            ArtistRow::Genres => !self.genres.is_empty(),
             ArtistRow::Named(_) => true,
         }
     }
@@ -339,6 +390,7 @@ impl GuiApp {
         match column {
             Column::Lists => self.lists.len() + 1,
             Column::Artists => artist_rows(self.artists.len()),
+            Column::Genres => self.genres.len() + 1,
             Column::Albums => self.albums.len() + 1,
             Column::Tracks => self.tracks.len(),
             Column::Queue => match self.editing {
@@ -352,6 +404,7 @@ impl GuiApp {
         match column {
             Column::Lists => &mut self.lists_index,
             Column::Artists => &mut self.artist_index,
+            Column::Genres => &mut self.genre_index,
             Column::Albums => &mut self.album_index,
             Column::Tracks => &mut self.track_index,
             Column::Queue => &mut self.queue_index,
@@ -362,6 +415,7 @@ impl GuiApp {
         match column {
             Column::Lists => self.lists_index.min(self.lists.len()),
             Column::Artists => self.artist_index,
+            Column::Genres => self.genre_index,
             Column::Albums => self.album_index,
             Column::Tracks => self.track_index,
             Column::Queue => self.queue_index,
@@ -393,6 +447,16 @@ impl GuiApp {
 
         match column {
             Column::Artists => {
+                self.forget_hearing();
+                self.doorstep.standing = false;
+                if let Some(name) = self.selected_artist() {
+                    self.doorstep.last = Some(name);
+                }
+                self.genre_index = 0;
+                self.album_index = 0;
+                self.track_index = 0;
+            }
+            Column::Genres => {
                 self.album_index = 0;
                 self.track_index = 0;
             }
@@ -408,6 +472,9 @@ impl GuiApp {
         let column = self.focus;
         if column == Column::Artists && self.showing_radio() {
             self.move_radio_cursor(delta);
+            return Ok(());
+        }
+        if self.choose_the_name_beside(delta)? {
             return Ok(());
         }
         if column == Column::Lists
@@ -456,5 +523,40 @@ impl GuiApp {
             self.scroll_to = Some(column);
         }
         Ok(())
+    }
+}
+
+/// Where a step from one column to the next ends: one that is away — the
+/// `genres` until their row is chosen, the `albums` in the track list — is
+/// stepped over, whichever way the step was going.
+fn over_the_away(from: Column, to: Column, genres: bool, albums: bool) -> Column {
+    match to {
+        Column::Genres if genres => Column::Genres,
+        Column::Genres if from == Column::Artists => over_the_away(from, Column::Albums, genres, albums),
+        Column::Genres => Column::Artists,
+        Column::Albums if albums => Column::Albums,
+        Column::Albums if matches!(from, Column::Artists | Column::Genres) => Column::Tracks,
+        Column::Albums => over_the_away(from, Column::Genres, genres, albums),
+        to => to,
+    }
+}
+
+#[cfg(test)]
+mod away_tests {
+    use super::*;
+
+    #[test]
+    fn the_row_is_walked_on_and_back_over_what_is_away() {
+        for which in 0..4 {
+            let (genres, albums) = (which & 1 != 0, which & 2 != 0);
+            let there: Vec<Column> = [(Column::Artists, true), (Column::Genres, genres), (Column::Albums, albums), (Column::Tracks, true)]
+                .into_iter()
+                .filter_map(|(column, there)| there.then_some(column))
+                .collect();
+            for pair in there.windows(2) {
+                assert_eq!(over_the_away(pair[0], pair[0].right(), genres, albums), pair[1], "{genres} {albums}");
+                assert_eq!(over_the_away(pair[1], pair[1].left(), genres, albums), pair[0], "{genres} {albums}");
+            }
+        }
     }
 }

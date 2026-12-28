@@ -16,14 +16,7 @@ impl GuiApp {
     /// Whether there is a fourth column at all: the queue's, when it is shown,
     /// or the device's, which borrows it even when the queue is put away.
     pub fn fourth_open(&self) -> bool {
-        self.queue_open()
-            || self.device_shown()
-            || self.lists_open()
-            || self.log_open
-            || self.artist_open
-            || self.lyrics_open
-            || self.gaps.open
-            || self.eq_open
+        self.left_side().is_some() || self.right_side().is_some()
     }
 
     /// Whether the iPod, the information and the log have a column of their
@@ -68,6 +61,57 @@ impl GuiApp {
         }
     }
 
+    /// Whether what is asked into the side takes the place of what is there:
+    /// everywhere but with a column for each, and always in the podcasts, whose
+    /// row has one place for it.
+    fn one_place(&self) -> bool {
+        self.showing_podcasts() || !self.all_sides()
+    }
+
+    /// Whether the side shows `side` in this view. Asked for and shown are two
+    /// things: with several open side by side and the window made narrower, one
+    /// has the place and the rest wait under it.
+    pub(in crate::gui) fn in_sight(&self, side: Fourth) -> bool {
+        if !self.one_place() {
+            return self.side_is_open(side);
+        }
+        match self.view_shown() {
+            View::Podcasts => self.beside_the_episode() == Some(app::Beside::Side(side)),
+            View::Radio => self.beside_the_programme() == Some(app::Beside::Side(side)),
+            View::Music | View::Ipod => self.right_side() == Some(side),
+        }
+    }
+
+    /// What a key of the side does: `side` put away where it is in sight,
+    /// brought out where it is not.
+    pub(in crate::gui) fn toggle_side(&mut self, side: Fourth) {
+        if self.in_sight(side) {
+            let mut sides = self.sides_now();
+            sides.set(side, false);
+            self.put_sides(sides);
+            self.close_beneath();
+        } else {
+            self.bring_side(side);
+        }
+    }
+
+    /// `side` into the side, in the place of what is there, or beside it with a
+    /// column for each. The iPod's column stays under it, and a transfer in it.
+    pub(in crate::gui) fn bring_side(&mut self, side: Fourth) {
+        let mut sides = self.sides_now();
+        if self.one_place() {
+            sides = Sides::default();
+            match self.view_shown() {
+                View::Radio => self.put_the_songs_away(),
+                View::Podcasts => self.podcasts.info_open = false,
+                View::Music | View::Ipod => {}
+            }
+        }
+        sides.set(side, true);
+        self.put_sides(sides);
+        self.a_side_opened();
+    }
+
     /// Going from one view to another: the side as `from` leaves it is kept for
     /// it, and `to`'s comes back as it was left there — the first time, as `to`
     /// starts out: the radio with „informationen" as it was last left (`[ui]
@@ -89,7 +133,8 @@ impl GuiApp {
         self.put_sides(wanted);
     }
 
-    fn put_sides(&mut self, sides: Sides) {
+    /// The side to hold `sides`, and nothing else.
+    pub(in crate::gui) fn put_sides(&mut self, sides: Sides) {
         if sides == self.sides_now() {
             return;
         }
@@ -101,14 +146,12 @@ impl GuiApp {
             self.gaps.came_from = false;
             self.gaps.stale = true;
         }
+        self.log_from_newest |= sides.log && !self.log_open;
         self.artist_open = sides.artist;
         self.log_open = sides.log;
         self.lyrics_open = sides.lyrics;
         self.gaps.open = sides.others;
         self.eq_open = sides.eq;
-        if sides.log {
-            self.log_from_newest = true;
-        }
         if sides.artist || sides.log || sides.lyrics || sides.others || sides.eq {
             self.leave_the_left();
         } else {
@@ -116,24 +159,38 @@ impl GuiApp {
         }
     }
 
-    /// What the right-hand side holds: the log over the device over the
-    /// information, the same order the shared column keeps.
-    pub fn right_side(&self) -> Option<Fourth> {
-        if self.log_open {
-            Some(Fourth::Log)
-        } else if self.device_shown() {
-            Some(Fourth::Device)
-        } else if self.artist_open {
-            Some(Fourth::Artist)
-        } else if self.lyrics_open {
-            Some(Fourth::Lyrics)
-        } else if self.gaps.open {
-            Some(Fourth::Others)
-        } else if self.eq_open {
-            Some(Fourth::Equalizer)
+    /// Whether the songs kept from the radio stand in the side's place; with a column for each thing they have their
+    /// own.
+    pub(in crate::gui) fn songs_over_the_side(&self) -> bool {
+        self.radio_songs_open && !self.all_sides()
+    }
+
+    /// The songs kept into the side, or out of it again. As every side does,
+    /// they take the place of the one open there, and closed leave it empty.
+    pub(in crate::gui) fn toggle_radio_songs(&mut self) {
+        if self.radio_songs_open {
+            self.put_the_songs_away();
         } else {
-            None
+            self.radio_songs_open = true;
         }
+        if !self.all_sides() {
+            self.put_sides(Sides::default());
+        }
+    }
+
+    /// The songs kept out of the side, and the keyboard off them.
+    fn put_the_songs_away(&mut self) {
+        self.radio_songs_open = false;
+        if self.radio_heard_keys.is_some_and(|at| at >= self.aired.len()) {
+            self.radio_heard_keys = None;
+        }
+    }
+
+    /// What the right-hand side holds: what was asked into it over the iPod's
+    /// column, which belongs to its view and to a transfer and is there again
+    /// when that is closed.
+    pub fn right_side(&self) -> Option<Fourth> {
+        [Fourth::Log, Fourth::Artist, Fourth::Lyrics, Fourth::Others, Fourth::Equalizer, Fourth::Device].into_iter().find(|side| self.side_is_open(*side))
     }
 
     /// What the left-hand side holds, with the side split off: the lists or
@@ -153,6 +210,64 @@ impl GuiApp {
     pub(in crate::gui) fn leave_the_left(&mut self) {
         if !self.split() && matches!(self.focus, Column::Queue | Column::Lists) {
             self.focus = if self.narrow { Column::Queue } else { Column::Tracks };
+        }
+    }
+
+    /// Something opened on the right because it was asked for, to be looked at:
+    /// as [`GuiApp::leave_the_left`], and a narrow window goes to it.
+    pub(in crate::gui) fn a_side_opened(&mut self) {
+        self.leave_the_left();
+        self.opened_beside = Some(Column::Queue);
+    }
+
+    /// The keyboard to the fourth column, the queue's or the lists', from
+    /// wherever it is: a narrow window comes back there.
+    pub(in crate::gui) fn enter_the_fourth(&mut self, column: Column) {
+        if !matches!(self.focus, Column::Queue | Column::Lists) {
+            self.before_the_fourth = self.focus;
+        }
+        self.focus = column;
+    }
+
+    /// Where the keyboard goes as the fourth column closes under it: the
+    /// tracks, beside it; in a narrow window the column it was opened from.
+    pub(in crate::gui) fn before_it_closed(&self) -> Column {
+        match self.before_the_fourth {
+            _ if !self.narrow => Column::Tracks,
+            Column::Albums if self.merged() => Column::Tracks,
+            Column::Genres if !self.genres_open() => Column::Artists,
+            column => column,
+        }
+    }
+
+    /// Once a frame, as soon as it is known whether the window is narrow. The
+    /// keyboard leaves the fourth column where that is not there any more, or
+    /// lies under the side since the window was made smaller. And a narrow one
+    /// goes to a column just opened, which would stand out of sight beside the
+    /// one it shows. Asked for here and not where the column opens, because
+    /// with a fourth column a wider window counts as narrow too.
+    pub(in crate::gui) fn slide_to_opened(&mut self) {
+        let opened = std::mem::take(&mut self.opened_beside);
+        if self.showing_radio() || self.showing_podcasts() {
+            return;
+        }
+        if self.focus == Column::Genres && !self.genres_open() {
+            self.focus = Column::Artists;
+        }
+        let strip = self.narrow && self.fourth_open();
+        let (in_fourth, there) = match self.focus {
+            Column::Queue => (true, strip || self.left_side().is_some()),
+            Column::Lists => (true, strip || self.lists_open()),
+            _ => (false, true),
+        };
+        if !there {
+            self.focus = self.before_it_closed();
+        } else if opened == Some(Column::Genres) && self.narrow && self.genres_open() {
+            self.focus = Column::Genres;
+        } else if opened == Some(Column::Queue) && strip && !in_fourth {
+            if let Err(e) = self.focus_column(Column::Queue) {
+                self.set_status(format!("{e}"));
+            }
         }
     }
 
@@ -181,44 +296,46 @@ impl GuiApp {
     }
 
     /// `t`, or a click on the status line: the log into the fourth column,
-    /// or out of it again — back to whatever the column held before.
+    /// or out of it again.
     pub fn toggle_log(&mut self) {
-        if self.log_open {
-            self.log_open = false;
-            self.follow_the_playing();
-            return;
-        }
-        if !self.all_sides() {
-            self.artist_open = false;
-            self.lyrics_open = false;
-            self.gaps.open = false;
-            self.eq_open = false;
-        }
-        self.log_open = true;
-        self.log_from_newest = true;
-        self.podcasts.info_open = false;
-        self.leave_the_left();
+        self.toggle_side(Fourth::Log);
     }
 
-    /// What the fourth column holds right now.
-    pub fn fourth(&self) -> Fourth {
-        if self.log_open {
-            Fourth::Log
-        } else if self.device_shown() {
-            Fourth::Device
-        } else if self.artist_open {
-            Fourth::Artist
-        } else if self.lyrics_open {
-            Fourth::Lyrics
-        } else if self.gaps.open {
-            Fourth::Others
-        } else if self.eq_open {
-            Fourth::Equalizer
-        } else if self.lists_open() {
-            Fourth::Lists
-        } else {
-            Fourth::Queue
+    /// A column of the side was closed: the place closes with it, rather than
+    /// what it had taken the place of coming out from under it — closed is
+    /// closed, and `w` and `u` bring the queue and the lists back. What has a
+    /// column of its own stays, and so does the iPod's, where a transfer may be
+    /// under way; on the radio the queue waits as the music left it.
+    pub(in crate::gui) fn close_beneath(&mut self) {
+        self.follow_the_playing();
+        if !self.one_place() {
+            return;
         }
+        self.put_sides(Sides::default());
+        match self.view_shown() {
+            View::Podcasts => {
+                self.podcasts.info_open = false;
+                if self.config.ui.podcast_queue {
+                    self.config.ui.podcast_queue = false;
+                    self.save_config();
+                }
+            }
+            View::Music if !self.split() && !self.device_shown() => self.put_lists_away(),
+            _ => {}
+        }
+    }
+
+    /// The lists closed, and the queue they had taken the place of with them.
+    pub(in crate::gui) fn put_lists_away(&mut self) {
+        self.close_lists();
+        self.close_queue();
+    }
+
+    /// What the fourth column holds right now: the side first, which is only
+    /// ever open because it was asked for — but for a question about a list.
+    pub fn fourth(&self) -> Fourth {
+        let side = self.right_side().filter(|_| self.split() || !self.lists_open());
+        side.or_else(|| self.left_side()).unwrap_or(Fourth::Queue)
     }
 
     /// Whether the lists have the fourth column, in place of the queue.
@@ -228,11 +345,12 @@ impl GuiApp {
     /// panel has borrowed the column.
     ///
     /// With the side split off, the device and the rest stand beside the
-    /// lists instead, and do not take them away.
+    /// lists instead, and do not take them away. Nor do they while something
+    /// is asked about a list, which is answered there — over a transfer too.
     pub fn lists_open(&self) -> bool {
         self.config.ui.show_lists
             && !self.showing_ipod()
-            && (self.split() || (!self.device_shown() && !self.log_open && !self.artist_open && !self.lyrics_open && !self.gaps.open && !self.eq_open))
+            && (self.split() || self.right_side().is_none() || self.prompt.is_some())
     }
 
     /// Give the fourth column to the lists, opening under them the one that
@@ -242,11 +360,7 @@ impl GuiApp {
             if self.device_shown() {
                 self.close_device_panel();
             }
-            self.log_open = false;
-            self.artist_open = false;
-            self.lyrics_open = false;
-            self.gaps.open = false;
-            self.eq_open = false;
+            self.put_sides(Sides::default());
         }
         if !self.config.ui.show_lists {
             self.config.ui.show_lists = true;
@@ -281,11 +395,7 @@ impl GuiApp {
             self.save_config();
         }
         if matches!(self.focus, Column::Lists | Column::Queue) {
-            self.focus = if self.queue_open() {
-                Column::Queue
-            } else {
-                Column::Tracks
-            };
+            self.focus = if self.queue_open() { Column::Queue } else { self.before_it_closed() };
         }
         self.follow_the_playing();
     }
@@ -303,29 +413,30 @@ impl GuiApp {
         }
     }
 
-    /// `u`: the lists in the fourth column, or back to what it held before.
+    /// `u`: the lists in the fourth column, or out of it again.
     ///
     /// From the device's shelf it goes back to the library first: the lists
     /// are the library's, and a key that has plenty to show should not
     /// answer „nothing happened".
     pub fn toggle_lists(&mut self) -> Result<()> {
         if self.lists_open() {
-            self.close_lists();
+            self.put_lists_away();
             return Ok(());
         }
         self.use_device(false)?;
         self.open_lists();
-        self.focus = Column::Lists;
+        self.enter_the_fourth(Column::Lists);
         self.scroll_to = Some(Column::Lists);
         Ok(())
     }
 
     /// The queue into the fourth column, in place of the lists if they have
-    /// it — for everything that puts music there and wants it seen.
+    /// it — for everything that puts music there and wants it seen. What
+    /// would lie over it there goes; what has a column of its own beside it
+    /// stays open.
     pub fn show_the_queue(&mut self) {
-        if !self.all_sides() {
-            self.log_open = false;
-            self.artist_open = false;
+        if !self.split() {
+            self.put_sides(Sides::default());
         }
         if self.config.ui.show_lists {
             self.close_lists();

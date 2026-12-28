@@ -74,8 +74,14 @@ const UNDERLINE_LOWER_MEDIUM: f32 = 1.5;
 const UNDERLINE_SECS: f32 = 0.26;
 
 pub(in crate::gui) fn paint_underline(ui: &Ui, left: f32, width: f32, baseline: f32, ink: f32, tone: Color32) {
+    paint_underline_heavier(ui, left, width, baseline, ink, 0.0, tone);
+}
+
+/// [`paint_underline`], `more` times its weight heavier downwards: under the
+/// word in use where the keyboard stands on it, which wears no plate.
+pub(in crate::gui) fn paint_underline_heavier(ui: &Ui, left: f32, width: f32, baseline: f32, ink: f32, more: f32, tone: Color32) {
     let medium = crate::gui::theme::square_ends();
-    let weight = (ink * if medium { UNDERLINE_WEIGHT_MEDIUM } else { UNDERLINE_WEIGHT }).max(1.0);
+    let weight = (ink * if medium { UNDERLINE_WEIGHT_MEDIUM } else { UNDERLINE_WEIGHT }).max(1.0) * (1.0 + more);
     let y = baseline + ink * UNDERLINE_DROP + if medium { UNDERLINE_LOWER_MEDIUM } else { 0.0 };
     let line = Rect::from_min_size(egui::pos2(left, y), egui::vec2(width, weight));
     ui.painter().rect_filled(line, if medium { 0.0 } else { weight * UNDERLINE_ROUND }, tone);

@@ -1,6 +1,7 @@
 //! The lyrics column — see [`crate::gui::lyrics`] for its state.
 
 use super::*;
+use crate::gui::app::Beside;
 
 /// How long a blank line between verses is, as a share of a row.
 const VERSE_AIR: f32 = 0.6;
@@ -39,7 +40,7 @@ pub(super) fn lyrics_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
         ui.set_width(width);
         ui.vertical(|ui| {
             let song = app.lyrics.of.clone();
-            if heading(ui, tr!("liedtext"), "", None, Some(tr!("schliessen")), m, palette).clicked() {
+            if side_heading(app, ui, Beside::Side(crate::gui::Fourth::Lyrics), tr!("liedtext"), "", None, 0.0, m, palette).clicked() {
                 close = true;
             }
             ui.add_space(HEAD_AIR);

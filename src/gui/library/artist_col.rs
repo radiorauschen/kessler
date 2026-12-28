@@ -1,6 +1,7 @@
 //! The artist's column — see [`crate::gui::artist`] for its state.
 
 use super::*;
+use crate::gui::app::Beside;
 
 /// What is known about the artist being looked at — see [`crate::gui::artist`].
 ///
@@ -27,7 +28,7 @@ pub(super) fn artist_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
         ui.set_width(width);
         ui.vertical(|ui| {
             let name = app.artist.name.clone();
-            if heading(ui, tr!("informationen"), "", None, Some(tr!("schliessen")), m, palette).clicked() {
+            if side_heading(app, ui, Beside::Side(crate::gui::Fourth::Artist), tr!("informationen"), "", None, 0.0, m, palette).clicked() {
                 close = true;
             }
             ui.add_space(HEAD_AIR);
@@ -748,8 +749,9 @@ enum Other {
 /// instead, for a search elsewhere. Set as it was, not in the accent: the
 /// accent says „in your library".
 fn other_row(ui: &mut Ui, width: f32, name: &str, colour: Color32, m: Metrics, palette: &Palette) -> Option<Other> {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(width, m.row), Sense::click());
     paint_hover(ui, rect, &response, RowState::default(), m, palette);
+    let on = stop(ui, marker_rect(rect, m), &mut response, palette);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -763,7 +765,7 @@ fn other_row(ui: &mut Ui, width: f32, name: &str, colour: Color32, m: Metrics, p
     );
     let over_hint = response.hover_pos().is_some_and(|p| hint_rect.contains(p));
     let room = content.width() - if response.hovered() { hint.size().x + 12.0 } else { 0.0 };
-    let colour = if response.hovered() && !over_hint { palette.ink } else { colour };
+    let colour = if on || (response.hovered() && !over_hint) { palette.ink } else { colour };
     let g = text::line_within(ui, name, Role::Content, colour, room.max(20.0));
     ui.painter()
         .galley(egui::pos2(content.left(), text::on_line(&g, rect.top(), line)), g, colour);

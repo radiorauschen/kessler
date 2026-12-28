@@ -6,6 +6,30 @@ the topmost version is the one being built.
 a line starting with `## ` is a version; one starting with `- ` is a change.
 everything else is skipped.
 
+## 1.5.582
+
+<p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.582.png" width="280" alt="a drawing by felix h-w: a tall frame of four round bars, its foot held in a block, a cloth tied between its corners, a fist pushing into it from the side so that it bulges"></p>
+
+<p align="center">new new new</p>
+
+- **filters**: the rows over the names can each be switched on or off, as on the iphone (unreleased). new in the music: "last heard", "not heard for long" and "genres", which open in a column beside the artists. new in the radio: "last heard", "countries", "genres", "kept songs" and "discover", for browsing stations by country and genre
+- **filters in a column of their own (beta)**: for wide windows, the filters stand at the far left, under appearance → motion. off until you switch it on
+- **timeline**: two new ways to show a podcast's chapters, "circles" and "arrow", as on the iphone (unreleased). click a number to go to its chapter. "strokes" stays the default, and all three name the chapter you point at
+- **settings**: the choices stand side by side, one click each, and colors, pictures, search field, typeface, top bar, icon and screen saver have pages of their own with a preview
+- **top bar**: beside the words, the arrows, repeat and shuffle are smaller again, as fine as the words themselves. "top bar" has a section of its own under appearance
+- **side columns**: "switch" at the top of a column (or `shift` + `w`) shows what else can stand there. closing one closes it for good, instead of bringing back the one before
+- **keyboard**: it now goes into the side columns and an episode's page too — log, lyrics, info, equalizer, ipod. `shift` + `tab` goes back, `shift` + `p` jumps to what is playing, `shift` + `s` sorts the column
+- **podcasts**: a right-click menu in the queue, for several episodes at once too
+- **emoji**: titles, chapters, names and notes show them in the color of the text, instead of empty boxes
+- **linux**: "title bar" has a new choice, "circles": no title bar, but kessler's own buttons to minimize, maximize and close, on the right or the left (#20)
+- **icon**: choose between "letter", "drawing 1" and "name", as on the iphone (unreleased)
+- **narrow window**: a column you open slides into view, and closing it takes you back to where you were
+- **fixed**: columns open and close as they should in every order, a new list no longer hides a running ipod transfer, and right-click menus are as wide as their longest entry
+- **kessler saga**: now and then a small figure walks through the picture
+- **screen saver**: "release note drawings" has this new drawing too
+
+thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helped test. ♥
+
 ## 1.5.548
 
 <p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.548.png" width="280" alt="a drawing by felix h-w: three animals in a row on a big block, the last one reared up with a paw against a tall pillar beside it, a small sun above them"></p>
@@ -19,9 +43,9 @@ everything else is skipped.
 - **track list**: "long titles" can run over several lines, and tracks without a number can show a stand-in one — only on screen, never written to the file
 - **small heads**: letters, days and albums stay at the top while you scroll, until the next one pushes them away. "scroll along" brings back the old way
 - **muto**: a new cut of the typeface, with its own signs for the player's keys. choose its weights, one or two of them, or "automatic", which follows light and dark. your choice carries over
-- **keys**: new "triangles" (◀◀ ▶▶), and an order "like ios": repeat, back, play, next, shuffle. all signs in the header are one size
+- **keys**: new "triangles" (◀◀ ▶▶), and an order "like ios", after the iphone app (unreleased): repeat, back, play, next, shuffle. all signs in the header are one size
 - **settings**: sorted anew, with clear sections, and "reset" at the very end of general
-- **sync**: a paused episode moves to where you left it on the iphone instead of overwriting it, and changes made while a sync runs are no longer lost. on request, the iphone gets texts and pictures about your artists too
+- **sync**: a paused episode moves to where you left it on the iphone (unreleased) instead of overwriting it, and changes made while a sync runs are no longer lost. on request, the iphone gets texts and pictures about your artists too
 - **sync, safer**: kessler no longer follows links left in the sync folder
 - **english**: american spelling throughout
 - **screen saver**: "release note drawings" has this new drawing too
@@ -37,11 +61,11 @@ thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helpe
 - **artists**: an album with guests or many singers ("feat." on one track, a soundtrack) keeps its running order — in the list, when playing an artist and on the ipod. thanks to @nussbi0 for this fix ♥
 - **letter bar (beta)**: the letters come and go one by one, each at its own pace, and go out and back in when the order flips between a–z and z–a
 - **pictures**: two new screens — "tinted", the picture in the scheme's one colour without any dots, and "zhou-fang", a more even dither
-- **keys**: under "header", the keys at the top as "words" or "signs" (▶, pause, ◀◀ ▶▶), as on the iphone
+- **keys**: under "header", the keys at the top as "words" or "signs" (▶, pause, ◀◀ ▶▶), as on the iphone (unreleased)
 - **podcasts**: the queue reads like the music's — the episode on the left, the podcast on the right, "2 to go" above
 - **figures**: the zero in the mono figures has no slash, chapter start times are in the mono figures too, and times in the log and the sync say "9:02", not "09:02"
 - **colour schemes**: some are named after what they show rather than after other brands — "altes lcd", "hu karte", "fx", "towns", "pc 98", "68000", "カレー屋", "adwaita", "yaru". your choice carries over
-- **settings**: clearer names, as on the iphone, and "pictures" right under the colours
+- **settings**: clearer names, as on the iphone (unreleased), and "pictures" right under the colours
 - **build**: builds with the newest rust again
 - **screen saver**: "release note drawings" has this new drawing too
 
@@ -57,13 +81,13 @@ thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helpe
 - **new colour scheme**: "kleines rotes schülerbuch", named after *das kleine rote schülerbuch* ("the little red schoolbook", 1969), a handbook that encouraged pupils to question school — its german edition is written all in lower case, as kessler is. cream like its pages, words in a black just short of black, and every picture in the red of its cover. dark, the same in cream on black
 - **colours**: beside each scheme in the menu, three small dots in its colours, so you can tell it before you try it
 - **icon**: the k stands at the same size in its tile everywhere — on gnome, kde and the other linux desktops it was a little too large. new logo animation in this readme
-- **to the iphone over wi-fi (beta)**: the connection is encrypted, and an iphone can be paired once by comparing a number — no sync folder needed
+- **to the iphone over wi-fi (beta)**: the connection to the iphone app (unreleased) is encrypted, and an iphone can be paired once by comparing a number — no sync folder needed
 - **sync, safer**: a sync file can no longer make kessler fetch pictures or pages from devices in your home network, very large or overfull files are refused, and nothing is written through links someone left in the folder
 - **links**: a click on a link in podcast notes, artist info or a station page only ever opens a web page or a new mail — never a file or another program on your computer
-- **podcasts**: an episode marked "heard" is archived too, and "not heard" brings it back, as on the iphone. on an episode's page, "sleep" and "download" share a line. "checking for new episodes" at start shows only when you start on the podcasts
+- **podcasts**: an episode marked "heard" is archived too, and "not heard" brings it back, as on the iphone (unreleased). on an episode's page, "sleep" and "download" share a line. "checking for new episodes" at start shows only when you start on the podcasts
 - **library**: renaming files no longer leaves doubles, files kept in icloud only stay in the library and are fetched when played, hidden files are skipped, and a missing file can be taken out with "remove from library"
 - **footer**: bottom right says what plays "next", fading in and out softly; last.fm speaks only briefly
-- **settings**: "to the iphone" moved under music, and the explanations in the menu are simpler — first what a thing does, then only what you need
+- **settings**: "to the iphone" (app unreleased) moved under music, and the explanations in the menu are simpler — first what a thing does, then only what you need
 - **lighter**: right-click menus and marked rows cost less work, so kessler idles more quietly
 - **screen saver**: "release note drawings" has this new drawing too
 
@@ -75,11 +99,11 @@ thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helpe
 
 <p align="center">new new new</p>
 
-- **sync**: kessler keeps the stations, the podcasts you follow, where you are in each episode and the songs you kept in step with kessler on the iphone (not out yet), through a file `kessler-sync.json` in a folder of your choice (icloud drive, syncthing …). no account, nothing goes anywhere else. off until you switch it on
-- **to the iphone**: right-click a track, an album or an artist → "to the iphone". the files go through the sync folder, or straight over the home network ("wi-fi (beta)") while kessler on the iphone is open. a track goes only once, unless its tags change. off until you switch it on
+- **sync**: kessler keeps the stations, the podcasts you follow, where you are in each episode and the songs you kept in step with kessler on the iphone (unreleased), through a file `kessler-sync.json` in a folder of your choice (icloud drive, syncthing …). no account, nothing goes anywhere else. off until you switch it on
+- **to the iphone**: right-click a track, an album or an artist → "to the iphone". the files go through the sync folder, or straight over the home network ("wi-fi (beta)") while kessler on the iphone (unreleased) is open. a track goes only once, unless its tags change. off until you switch it on
 - **podcasts**: "all" is now called "newest", and opening the podcasts no longer marks it before you click or press a key
 - **radio**: in your own order the heading just says "stations"; a click sorts a–z, then z–a
-- **icon**: drawn like the one on the iphone, with a finer k, and as large as the other apps in the dock. with dark icons, only the k is in the accent on a dark ground as dark as apple's
+- **icon**: drawn like the one on the iphone (unreleased), with a finer k, and as large as the other apps in the dock. with dark icons, only the k is in the accent on a dark ground as dark as apple's
 - **marking**: marked rows are quieter, and the mark in the artists goes when you click elsewhere
 - **linux**: without a folder dialog (no zenity or kdialog), the folder is typed in the menu, with tab to complete
 - **mac disk image**: the notarized `.dmg` has its picture again — the finder is given time to see the new image and up to three tries to set the window up. `KESSLER_REQUIRE_DMG_BACKGROUND=1` makes `notarize.sh` stop rather than ship one without it

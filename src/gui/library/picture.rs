@@ -37,15 +37,6 @@ use super::*;
 /// stops dead whenever you click elsewhere says the music stopped.
 pub(super) const PICTURE_STEP: u64 = 50;
 
-/// The step in front for a rate from the menu: twenty, twelve or eight a
-/// second, anything else the twenty it was.
-pub(in crate::gui) fn scope_step(rate: u32) -> u64 {
-    match rate {
-        SECOND_RATE | EXPOSED_RATE | 8 | 12 => 1000 / u64::from(rate),
-        _ => PICTURE_STEP,
-    }
-}
-
 /// The rate that stands for the long-exposed scope: four pictures a second,
 /// each a quarter of a second laid down at once — see [`look_in`].
 pub(in crate::gui) const EXPOSED_RATE: u32 = 4;
@@ -194,6 +185,58 @@ pub(super) fn picture_has_the_field(drawing: bool, hovered: bool, typing: bool, 
     drawing && !hovered && !typing && !worded
 }
 
+/// Where in `field` a picture is drawn: all of it, or for the scope in from
+/// the corners and a pixel from the top and foot — see [`spectrum_strip`].
+pub(super) fn picture_room(field: Rect, whole: bool) -> Rect {
+    if whole {
+        return field;
+    }
+    let inset = MARKER_RADIUS as f32;
+    Rect::from_min_max(
+        egui::pos2(field.left() + inset, field.top() + 1.0),
+        egui::pos2(field.right() - inset, field.bottom() - 1.0),
+    )
+}
+
+/// `grey` screened into dots, in the texture `slot` keeps — made once and
+/// filled again each time, as long as the size stays.
+pub(super) fn put_dots(
+    ui: &Ui,
+    slot: &mut Option<egui::TextureHandle>,
+    name: &str,
+    grey: &[u8],
+    (width, height): (usize, usize),
+    method: crate::gui::dither::Screen,
+) -> egui::TextureId {
+    let image = egui::ColorImage {
+        size: [width, height],
+        pixels: crate::gui::dither::screen(grey, width as u32, height as u32, method)
+            .into_iter()
+            .map(|ink| if ink { Color32::WHITE } else { Color32::TRANSPARENT })
+            .collect(),
+        source_size: Vec2::new(width as f32, height as f32),
+    };
+    match slot {
+        Some(handle) if handle.size() == [width, height] => {
+            handle.set(image, egui::TextureOptions::NEAREST);
+            handle.id()
+        }
+        slot => slot.insert(ui.ctx().load_texture(name, image, egui::TextureOptions::NEAREST)).id(),
+    }
+}
+
+/// Those dots in `room`, inside `field`: with its rounded corners cut off a
+/// picture that has the whole of it.
+pub(super) fn paint_dots(ui: &Ui, picture: egui::TextureId, field: Rect, room: Rect, whole: bool, ink: Color32) {
+    let all = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    let painter = ui.painter().with_clip_rect(field.intersect(ui.clip_rect()));
+    if whole {
+        painter.add(egui::epaint::RectShape::filled(room, MARKER_RADIUS, ink).with_texture(picture, all));
+    } else {
+        painter.image(picture, room, all, ink);
+    }
+}
+
 /// `showing` is how much of the field the picture has, nought to one — see
 /// [`picture_has_the_field`], which decides it, and the crossfade in
 /// [`search_field`], which is the other half of it.
@@ -208,15 +251,7 @@ pub(super) fn spectrum_strip(app: &mut GuiApp, ui: &Ui, field: Rect, palette: &P
         return;
     }
     let whole = chosen != super::FieldPicture::Scope;
-    let inset = MARKER_RADIUS as f32;
-    let room = if whole {
-        field
-    } else {
-        Rect::from_min_max(
-            egui::pos2(field.left() + inset, field.top() + 1.0),
-            egui::pos2(field.right() - inset, field.bottom() - 1.0),
-        )
-    };
+    let room = picture_room(field, whole);
     let ppp = ui.ctx().pixels_per_point();
     let width = (room.width() * ppp).round().max(0.0) as usize;
     let height = (room.height() * ppp).round().max(0.0) as usize;
@@ -243,31 +278,8 @@ pub(super) fn spectrum_strip(app: &mut GuiApp, ui: &Ui, field: Rect, palette: &P
         }
     };
     let method = crate::gui::dither::Screen::from_name(&app.config.ui.dither_method);
-    let dots = crate::gui::dither::screen(&grey, width as u32, height as u32, method);
-    let image = egui::ColorImage {
-        size: [width, height],
-        pixels: dots
-            .into_iter()
-            .map(|ink| if ink { Color32::WHITE } else { Color32::TRANSPARENT })
-            .collect(),
-        source_size: Vec2::new(width as f32, height as f32),
-    };
-    let picture = match &mut app.scope_picture {
-        Some(handle) if handle.size() == [width, height] => {
-            handle.set(image, egui::TextureOptions::NEAREST);
-            handle
-        }
-        slot => slot.insert(ui.ctx().load_texture("scope", image, egui::TextureOptions::NEAREST)),
-    };
-
-    let all = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    if whole {
-        ui.painter()
-            .with_clip_rect(field)
-            .add(egui::epaint::RectShape::filled(room, MARKER_RADIUS, ink).with_texture(picture.id(), all));
-    } else {
-        ui.painter().with_clip_rect(field).image(picture.id(), room, all, ink);
-    }
+    let picture = put_dots(ui, &mut app.scope_picture, "scope", &grey, (width, height), method);
+    paint_dots(ui, picture, field, room, whole, ink);
 
     if chosen == super::FieldPicture::Scope {
         ui.ctx().request_repaint_after(picture_step(ui.ctx(), app.config.ui.scope_rate));

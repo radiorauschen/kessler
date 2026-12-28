@@ -41,24 +41,7 @@ impl GuiApp {
 
     /// `z`: the equalizer into the side, or out of it again.
     pub fn toggle_eq(&mut self) {
-        if self.eq_open {
-            self.eq_open = false;
-            self.follow_the_playing();
-            return;
-        }
-        if !self.all_sides() {
-            if self.device_shown() {
-                self.close_device_panel();
-            }
-            self.log_open = false;
-            self.artist_open = false;
-            self.artist_form = None;
-            self.lyrics_open = false;
-            self.gaps.open = false;
-        }
-        self.eq_open = true;
-        self.podcasts.info_open = false;
-        self.leave_the_left();
+        self.toggle_side(Fourth::Equalizer);
     }
 
     /// On or off, heard at once and kept.
@@ -75,7 +58,6 @@ impl GuiApp {
         if let Some(slot) = (self.config.ui.eq_slot as usize).checked_sub(1).filter(|s| *s < 2) {
             self.write_eq_own(slot, &gains);
         }
-        self.config.ui.eq_on = true;
         self.apply_eq();
         if keep {
             self.save_config();

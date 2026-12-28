@@ -1,6 +1,6 @@
 [package]
 name = "kessler"
-version = "1.5.548"
+version = "1.5.582"
 edition = "2021"
 description = "a music player and library manager for local files, with ipod sync"
 license = "GPL-3.0-or-later"
@@ -53,6 +53,7 @@ chrono = { version = "0.4", features = ["serde"] }
 rand = "0.8"
 memmap2 = { version = "0.9", optional = true }
 skrifa = { version = "0.44", optional = true }
+epaint = { version = "0.37", default-features = false, features = ["color_fonts"], optional = true }
 write-fonts = { version = "0.50", optional = true }
 unicode-normalization = "0.1.25"
 
@@ -76,7 +77,7 @@ winit = { version = "0.30", default-features = false, features = ["wayland-csd-a
 [features]
 default = ["ipod", "gui"]
 ipod = []
-gui = ["dep:eframe", "dep:skrifa", "dep:memmap2", "dep:zbus", "dep:write-fonts", "dep:winit"]
+gui = ["dep:eframe", "dep:epaint", "dep:skrifa", "dep:memmap2", "dep:zbus", "dep:write-fonts", "dep:winit"]
 
 [profile.release]
 opt-level = 3
