@@ -14,7 +14,10 @@ disagree — then fix this file.
 
 - **like a telephone book.** order comes from the cut of the type, its tone,
   its spacing and its indent — not from lines, frames or buttons. the one line
-  is the timeline. no boxes around groups, no dividers between rows.
+  is the timeline — and its small likeness under a begun episode's picture,
+  how far it was heard (`heard_line`: `RULE_THIN`, `rule` with `mid` over it,
+  the picture giving up `HEARD_ROOM` at its foot), as the iphone app (unreleased) has it. no
+  boxes around groups, no dividers between rows.
 - **one view, made as good as it can be.** no second arrangement to switch to.
 - **quiet until touched.** an action word shows under the pointer, not all
   day (`archivieren`, `entfernen`, `leeren`, `aktualisieren`); a head that
@@ -108,7 +111,7 @@ scheme is on:
   crosses over in the same time when it changes — to the ink as it is
   chosen, to the accent as it starts to play (`eased_colour`); a row first
   scrolled into sight stands in its color at once.
-- **pages** — the side's columns and an episode's — have the same darker
+- **pages** — the side's columns, an episode's and a station's — have the same darker
   plate under the keyboard, on whatever there a click does something to: a
   row, a word, a link in the text, a band's name (`page_keys::stop`). the
   word on it is in the ink, as under the pointer; not in bold, which says
@@ -126,7 +129,12 @@ scheme is on:
   gehört`, `kompilationen`, `genres` over the artists; `alle`, `offen`, `heruntergeladen`, `gemerkt` over the podcasts —
   are muted, in the second tone: they are not names. chosen, they have the
   arrow (and the darker plate where the column has the keys), never the
-  accent. a chosen name is bold and on the plate, no arrow.
+  accent. a chosen name is bold and on the plate, no arrow. under the
+  views in a column of their own (`navigation`) stand more blocks with only
+  air above them, no head: `listen` and `warteschlange`, then the side's
+  columns, without their keys. they are set
+  like the views, but are switches: the arrow while the column stands there,
+  whatever view is chosen, and never the plate.
 - **chosen** is in the ink and the bold cut in every list — a played row of
   a queue, a station heard alike; only a row whose file is gone stays in
   the second tone, and a view over the names (`alle`, `zuletzt hinzugefügt`,
@@ -154,7 +162,9 @@ scheme is on:
   alone: the accent is for what plays.
 - **a setting shows its answers** (`menu/choices.rs`): side by side at the
   row's right, on further lines flush right where they do not fit, never one
-  at a time to be clicked round. only on and off is a single word. what wants
+  at a time to be clicked round. the answers to a heading of their own, with no
+  label at the left, begin at the left edge under it
+  (`choices_under_heading`). only on and off is a single word. what wants
   to be seen before it is chosen has a page of its own with a preview at its
   top (`menu/pages.rs`), and its row ends in `→`.
 - a long name scrolls under the pointer rather than ending in „…"
@@ -162,6 +172,10 @@ scheme is on:
 - a queue row: the title, and the artist at its end — always, as wide as the
   name up to 0.4 of the row, cut only where the name itself is longer; the
   title takes the rest and fades out (`queue_row`).
+- a song heard on the radio: the artist in `Label`, `faint`, `MARK_GAP` after
+  the title, as on a compilation's track; where the two do not fit whole on one
+  line it stands under the title (`fits_beside`). asked of the row at rest, so
+  a word coming up under the pointer moves no row.
 - numbers before titles in the number column (`TrackColumn::Number`, 26 wide,
   `number_gap`) — tracks of a record, chapters of an episode.
 - the word at a row's end (`row_ahead`, `point_at_word`, `on_the_word`):
@@ -194,13 +208,22 @@ scheme is on:
   the choice stands in the column in place of its contents, as rows with the
   arrow at the one there now and the key at the end (`side_choice_column`) —
   nothing is laid over the window and nothing moves.
-- **filters** stand over the list they belong to: `mid`, one row each, the
+- **navigation items** (`navigationselemente` in the menu) stand over the list they belong to: `mid`, one row each, the
   arrow at the one chosen, `BLOCK_AIR` before the names. with `[ui]
+  filters_over_head` they stand over the column's head instead, the small
+  letters of their first row as high at their tops as those of the heads
+  beside it, twice `BLOCK_AIR` and a line of `Label` before the head (both
+  `over_head_air`), so it goes with the names; they scroll away,
+  the head docks on the heads' line and the names fade out under it
+  (`head_in_list`), a register's letter held right below. the letter bar keeps
+  under the head as it stands at rest. with `[ui]
   filters_apart` the same rows are a column before every other, headed
-  `filter` (`filter_col.rs` draws both); the columns after it are dealt out
+  `navigation` (`filter_col.rs` draws both); the columns after it are dealt out
   as in a window that much narrower. no room for it, and they are over the
-  list again. by the keyboard a filter holds while a row beside it is only
-  stood on: that row bold on the darker plate, the filter bold with its arrow.
+  list again. by the keyboard an item holds while a row beside it is only
+  stood on: that row bold on the darker plate, the item bold with its arrow.
+  in the column itself the keyboard's mark moves without setting anything:
+  the row marked has the darker plate, the item set its arrow.
 - **a row that holds more rows opens a column**, never a run of them under
   itself: what stands below would be pushed out of sight. `genres` over the
   artists opens theirs between the names and the records, right before what it
@@ -231,7 +254,20 @@ scheme is on:
 - a column coming or going **slides**: `slide` / `slide_for`, `FOURTH_SLIDE`
   0.22 s, eased out (`cubic_out`) — the others give it room as it comes, and
   it is drawn at its whole width, seen through the room it has so far (the
-  library's fourth column, the radio's side, the podcasts' queue).
+  library's fourth column, the radio's side, the podcasts' queue). the same
+  for a column that comes because something was chosen in a list: the
+  records beside a genre or a name, the stations beside a land or genre, the
+  episodes beside a podcast under `alle abos`, an episode's page beside the
+  episodes. where nothing is chosen the column is not there: no empty one
+  with a sentence saying what to click. one exception: with the navigation
+  items over the podcasts (`über den künstler:innen`) all three of the
+  podcasts' columns always stand, the page saying in one sentence what a
+  click does until an episode is chosen.
+- a column that only **stands in another's place** — a navigation item opening where
+  the one before stood, a search typed, the genres opened where the records
+  were — changes at once, without sliding. an item chosen that leaves a
+  column fewer (after a genre, a name, a land or a podcast was chosen)
+  slides it out.
 - a narrow window's strip of columns slides by its offset over 0.22 s.
 - a record's head whose words go from beside its cover to under it (or
   back) as the column narrows or widens does it over the same 0.22 s: the

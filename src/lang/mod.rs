@@ -143,7 +143,7 @@ fn shown(de: &str) -> &str {
     de.split('|').next().unwrap_or(de)
 }
 
-fn english(de: &str) -> Option<&'static str> {
+pub(crate) fn english(de: &str) -> Option<&'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     TABLE
         .get_or_init(|| en::ALL.iter().flat_map(|part| part.iter().copied()).collect())
@@ -151,7 +151,7 @@ fn english(de: &str) -> Option<&'static str> {
         .copied()
 }
 
-fn japanese(de: &str) -> Option<&'static str> {
+pub(crate) fn japanese(de: &str) -> Option<&'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     TABLE
         .get_or_init(|| ja::ALL.iter().flat_map(|part| part.iter().copied()).collect())

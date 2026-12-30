@@ -6,6 +6,33 @@ the topmost version is the one being built.
 a line starting with `## ` is a version; one starting with `- ` is a change.
 everything else is skipped.
 
+## 1.5.645
+
+<p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.645.png" width="280" alt="a drawing by felix h-w: a large round shape with an uneven edge, like a rock, held by three tall frames of thin bars that stand around it, their rungs bending around it"></p>
+
+<p align="center">new new new</p>
+
+wish you all a happy new year. i added the ability to separate the navigation. this is mostly for people who like to have all the controls visible, but i also added one where the controls sit outside of the column itself. i'm also working on decluttering the menu and refining the structure overall. if someone has ideas, let me know.
+
+- **navigation**: under appearance, "navigation layout" has three small pictures to choose from. "above the artists" is how it was. "above the heading" puts the rows over the column's heading: they scroll away, and the heading stays at the top. "as its own column" (beta) puts them at the far left of a wide window, and lists, the queue and the side columns open from there too. if you had "filters in a column of their own" on, it stays on
+- **navigation items**: that is what the menu now calls the filters. "all" is called "all albums". as a column of their own, albums, artists, compilations and genres say how many there are. "genres" opens in the place of the albums, which come beside it once you choose one
+- **show on opening**: the music can open on any row you have switched on, compilations or genres too
+- **radio**: a click on a station now opens its page, with "play", "keep" and its program where there is one. to play it right away, double-click it or press enter. "other artists" is about your own library, so it no longer stands beside the radio
+- **podcasts**: in the lists, a thin line under an episode's picture shows how far you heard it (podcasts → "progress" turns it off). on the episode's page, "resume" says where it goes on, "download" how large the file is, and wide pictures are as tall as square ones
+- **search**: forgives a typo, and signs no longer matter: "acdc" finds ac/dc, "dont" finds don't
+- **artists**: says what someone does ("pianist, singer, born 1990 in danzig"), and picture and text are mostly there within seconds. texts no longer go missing when a service is busy
+- **next**: while the queue is closed, what plays next stays at the bottom right, and draws in to the title after 20 seconds. from the radio or the podcasts, a click on it goes to the queue
+- **letter bar**: no longer beta. on in a new installation, and as you left it if you already have kessler
+- **columns**: one that opens or closes because you chose something in a list now slides too, as "info" does. one that only changes what it shows does so at once
+- **sync**: you only choose the place, kessler finds or makes the folder there, and the menu says in a few points what is synced. two devices now agree on a podcast's name
+- **ipod**: "report" and "tidy up" are in the menu too, for linux desktops that keep alt + click for themselves. the report is always in english
+- **log**: also says what the sync did, when an ipod came and went, and what failed. something that is offline is mentioned once, not at every try
+- **network**: kessler asks musicbrainz, apple, last.fm and lrclib more slowly, waits when they are busy and says why. a feed or a station out on the internet can no longer make it fetch something from your home network
+- **fixed**: "typeface" and "weights" show your choice at once, not one click later. "reset" in the settings shows at once too. podcast names show a plain "&" again
+- **screen saver**: "release note drawings" has this new drawing too
+
+thank you to everyone who tried kessler, wrote, sent ideas, found bugs and helped test. ♥
+
 ## 1.5.582
 
 <p align="center"><img src="https://raw.githubusercontent.com/radiorauschen/kessler/main/docs/screenshots/release-1.5.582.png" width="280" alt="a drawing by felix h-w: a tall frame of four round bars, its foot held in a block, a cloth tied between its corners, a fist pushing into it from the side so that it bulges"></p>

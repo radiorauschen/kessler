@@ -516,7 +516,22 @@ pub(super) fn paint_screened(
     under: &[Color32],
     ink: Color32,
 ) {
-    let uv = |from: f32, to: f32| Rect::from_min_max(egui::pos2(from, 0.0), egui::pos2(to, 1.0));
+    paint_screened_top(ui, rect, 1.0, corner, texture, under, ink);
+}
+
+/// As [`paint_screened`], of the picture only its top: `rect` holds that
+/// much of it — `shown` of its height, the rest cut away below —, the
+/// picture as wide as `rect` and as tall as it is wide.
+pub(super) fn paint_screened_top(
+    ui: &Ui,
+    rect: Rect,
+    shown: f32,
+    corner: u8,
+    texture: egui::TextureId,
+    under: &[Color32],
+    ink: Color32,
+) {
+    let uv = |from: f32, to: f32| Rect::from_min_max(egui::pos2(from, 0.0), egui::pos2(to, shown.clamp(0.0, 1.0)));
     let layer = |colour: Color32, uv: Rect| {
         ui.painter()
             .add(egui::epaint::RectShape::filled(rect, corner, colour).with_texture(texture, uv));

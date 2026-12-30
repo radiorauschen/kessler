@@ -12,6 +12,7 @@
 //! anything back through here; this is a reading, and only a reading.
 
 use crate::db::models::{Album, Artist, SortField, SortOrder, Track};
+use crate::db::sought::Sought;
 use crate::db::{grouping_artist, shelf_key, sort_key};
 
 /// Every artist on the shelf, in the order the artist column wants them:
@@ -190,21 +191,13 @@ fn artist_rank(track: &Track) -> ((u8, String), String) {
 
 /// The tracks a typed query leaves standing.
 ///
-/// The same rule as the library's filter: every word has to appear
-/// somewhere in title, artist or album, accents and case ignored on both
-/// sides.
+/// The same rule as the library's filter ([`Sought`]): every word has to
+/// appear somewhere in title, artist or album.
 pub fn left_after<'a>(shelf: &'a [Track], query: Option<&'a str>) -> impl Iterator<Item = &'a Track> + 'a {
-    let words: Vec<String> = query
-        .map(|q| q.split_whitespace().map(sort_key).collect())
-        .unwrap_or_default();
-
-    shelf.iter().filter(move |track| {
-        if words.is_empty() {
-            return true;
-        }
-        let haystack = sort_key(&format!("{} {} {}", track.title, track.artist, track.album));
-        words.iter().all(|word| haystack.contains(word.as_str()))
-    })
+    let sought = Sought::new(query.unwrap_or_default());
+    shelf
+        .iter()
+        .filter(move |track| sought.is_in(&[&track.title, &track.artist, &track.album_artist, &track.album]))
 }
 
 #[cfg(test)]

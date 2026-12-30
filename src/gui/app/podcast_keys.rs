@@ -26,9 +26,11 @@ use crate::gui::*;
 use crate::podcast::{Episode, Show};
 
 /// A row of the podcasts' first column, as the keyboard steps through it.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::gui) enum ShowRow {
     All,
+    /// „alle abos": the podcasts followed, in the column beside the filters'.
+    Shows,
     Open,
     Fetched,
     Starred,
@@ -50,9 +52,105 @@ impl GuiApp {
             rows.extend(directory.into_iter().map(ShowRow::Podcast));
             return rows;
         }
+        if self.filters_at.is_some() {
+            return match self.podcasts.chosen {
+                Some(_) => self.shows_in_order().into_iter().map(ShowRow::Podcast).collect(),
+                None => self.podcast_column_views(),
+            };
+        }
         let mut rows = self.podcast_views();
         rows.extend(self.shows_in_order().into_iter().map(ShowRow::Podcast));
         rows
+    }
+
+    /// The views in the filters' own column: those switched on, and „alle
+    /// abos" after „neueste", the way to the podcasts followed.
+    pub(in crate::gui) fn podcast_column_views(&self) -> Vec<ShowRow> {
+        let mut views = self.podcast_views();
+        let at = usize::from(views.first() == Some(&ShowRow::All));
+        views.insert(at, ShowRow::Shows);
+        views
+    }
+
+    /// Whether „alle abos" is the view: chosen, or a podcast chosen beside
+    /// it — or nothing else chosen where „neueste" is switched off, which
+    /// leaves the podcasts as what the view opens on.
+    pub(in crate::gui) fn on_all_shows(&self) -> bool {
+        let panel = &self.podcasts;
+        let nothing_else = !panel.only_open && !panel.only_fetched && !panel.only_starred;
+        panel.chosen.is_some() || (nothing_else && (panel.all_shows || !self.config.ui.podcast_newest))
+    }
+
+    /// Whether the podcasts followed stand in a column of their own: always,
+    /// but beside the filters' own column, where „alle abos" opens them and
+    /// every other filter opens its episodes in their place. Under a search
+    /// what it found stands there.
+    pub(in crate::gui) fn shows_shown(&self) -> bool {
+        self.shows_shown_beside(self.filters_at.is_some())
+    }
+
+    /// [`Self::shows_shown`], with the filters' column there or not.
+    pub(in crate::gui) fn shows_shown_beside(&self, filters_apart: bool) -> bool {
+        !filters_apart || self.podcasts_found().is_some() || self.on_all_shows()
+    }
+
+    /// Whether the episodes and the episode's page are away: beside the
+    /// filters' own column with „alle abos" and no podcast chosen yet, the
+    /// podcasts stand in their place, as the names stand in the records'
+    /// beside „alle künstler:innen".
+    pub(in crate::gui) fn episodes_away(&self) -> bool {
+        self.filters_at.is_some() && self.podcasts.chosen.is_none() && self.podcasts_found().is_none() && self.on_all_shows()
+    }
+
+    /// „alle abos": the podcasts followed beside the filters, none chosen, and
+    /// no episode.
+    pub(in crate::gui) fn choose_all_shows(&mut self) {
+        self.choose_podcast(None);
+        self.podcasts.all_shows = true;
+        self.let_the_episode_go();
+    }
+
+    /// Whether the episode's page keeps its column with no episode chosen:
+    /// where the views stand over the podcasts, whose row then has the same
+    /// three columns with every view. With the views in a column of their own
+    /// the page comes with an episode and goes with it — asked of the setting,
+    /// not of the room that column has just now.
+    pub(in crate::gui) fn episode_page_stays(&self) -> bool {
+        !self.config.ui.filters_apart
+    }
+
+    /// Whether the episode's page has its column.
+    pub(in crate::gui) fn episode_page_shown(&self) -> bool {
+        self.podcasts.episode.is_some() || self.episode_page_stays()
+    }
+
+    /// Whether there is anything on that page for the keyboard: an episode, or
+    /// what can be done to those picked. The narrow window, one column at a
+    /// time, goes to it only then too.
+    pub(in crate::gui) fn episode_page_in_reach(&self) -> bool {
+        self.podcasts.episode.is_some() || (self.episode_page_stays() && self.podcasts.picked.len() > 1)
+    }
+
+    /// No episode chosen any more: its page goes, what it held drawn until it
+    /// is out of sight, or stands without one, and the keyboard goes back to
+    /// the episodes.
+    pub(in crate::gui) fn let_the_episode_go(&mut self) {
+        if let Some(left) = self.podcasts.episode.take() {
+            self.podcasts.page_left = Some(left);
+        }
+        if self.podcasts.focus == 2 {
+            self.podcasts.focus = usize::from(!self.episodes_away());
+        }
+    }
+
+    /// Another list beside the filters or the podcasts: the episode chosen
+    /// stays where the list has it, as its row stays marked there.
+    pub(in crate::gui) fn keep_the_episode_listed(&mut self) {
+        let Some((episode, show)) = &self.podcasts.episode else { return };
+        let of_it = self.podcasts.chosen.as_ref().is_some_and(|chosen| chosen.feed == show.feed);
+        if !of_it && !self.podcasts.listed(self.config.ui.podcast_show_archived).iter().any(|(e, _)| e.id == episode.id) {
+            self.let_the_episode_go();
+        }
     }
 
     /// The views over the podcasts that are switched on.
@@ -77,6 +175,8 @@ impl GuiApp {
             Some(ShowRow::Fetched)
         } else if panel.only_starred {
             Some(ShowRow::Starred)
+        } else if panel.chosen.is_none() && self.filters_at.is_some() && self.on_all_shows() {
+            Some(ShowRow::Shows)
         } else {
             Some(panel.chosen.clone().map_or(ShowRow::All, ShowRow::Podcast))
         };
@@ -87,6 +187,7 @@ impl GuiApp {
         self.podcasts.doorstep.standing = false;
         match row {
             ShowRow::All => self.choose_podcast(None),
+            ShowRow::Shows => self.choose_all_shows(),
             ShowRow::Open => self.choose_open(),
             ShowRow::Fetched => self.choose_fetched(),
             ShowRow::Starred => self.choose_starred(),
@@ -291,15 +392,17 @@ impl GuiApp {
         self.podcast_reach(to, list.len());
     }
 
-    /// How many columns the keyboard goes along: the podcasts, the episodes,
-    /// the episode's page, and what stands beside it — the queue, the log —
-    /// while something does that answers it.
-    fn podcast_columns(&self) -> usize {
+    /// The columns the keyboard goes along, by their places: the podcasts, the
+    /// episodes while they are there, the episode's page while something is on
+    /// it, and what stands beside them — the queue, the log — while something
+    /// does that answers it.
+    fn podcast_places(&self) -> Vec<usize> {
         let beside = self.beside_the_episode().is_some_and(|of| match of {
             super::Beside::Side(side) => self.answers_the_keys(side.key()),
             super::Beside::Songs => false,
         });
-        3 + usize::from(beside)
+        let there = [true, !self.episodes_away(), self.episode_page_in_reach(), beside];
+        there.into_iter().enumerate().filter_map(|(place, there)| there.then_some(place)).collect()
     }
 
     /// So many columns on; `round`, from the last to the first again.
@@ -307,13 +410,18 @@ impl GuiApp {
         if by != 0 && self.stand_beside_the_view(by > 0) {
             return;
         }
-        let (columns, was) = (self.podcast_columns() as i32, self.podcasts.focus);
-        let to = was as i32 + by;
-        let to = if round { to.rem_euclid(columns) } else { to.clamp(0, columns - 1) } as usize;
-        if was == 0 && by < 0 && !round && self.filters_at.is_some() && self.podcasts.chosen.is_some() && self.podcasts_found().is_none() {
-            if let Some(view) = self.podcast_views().into_iter().next() {
-                self.choose_podcast_row(view);
+        if by > 0 && self.episodes_away() {
+            if let Some(show) = self.podcast_beside() {
+                self.podcasts.follow.replace(Some(show.feed.clone()));
+                self.choose_podcast(Some(show));
+                return;
             }
+        }
+        let (places, was) = (self.podcast_places(), self.podcasts.focus);
+        let columns = places.len() as i32;
+        let to = places.iter().rposition(|place| *place <= was).unwrap_or(0) as i32 + by;
+        let to = places[if round { to.rem_euclid(columns) } else { to.clamp(0, columns - 1) } as usize];
+        if ((was == 0 && by < 0) || (round && by > 0 && to < was)) && self.enter_the_navigation() {
             return;
         }
         self.podcast_focus_to(to);
@@ -322,10 +430,16 @@ impl GuiApp {
         }
     }
 
+    /// The keyboard to the last column.
+    pub(in crate::gui) fn podcast_focus_to_the_last(&mut self) {
+        self.podcast_focus_to(self.podcast_places().last().copied().unwrap_or(0));
+    }
+
     /// The keyboard to the column `to`.
     fn podcast_focus_to(&mut self, to: usize) {
         let was = self.podcasts.focus;
         self.podcasts.doorstep.standing = false;
+        self.nav_hand = None;
         if to != was && !matches!((was, to), (1, 2) | (2, 1)) {
             self.podcasts.picked.clear();
         }
@@ -359,9 +473,16 @@ impl GuiApp {
         if self.podcasts.focus > 2 && self.beside_the_episode().is_none() {
             self.podcasts.focus = if self.narrow { self.podcasts.before_the_fourth } else { 1 };
         }
+        if self.podcasts.focus == 2 && !self.episode_page_in_reach() {
+            self.podcasts.focus = usize::from(!self.episodes_away());
+        }
 
         if !self.podcasts.picked.is_empty() && pressed(NONE, Key::Escape) {
             self.podcasts.picked.clear();
+            return;
+        }
+        if self.podcasts.focus == 1 && self.podcasts.episode.is_some() && pressed(NONE, Key::Escape) {
+            self.let_the_episode_go();
             return;
         }
 

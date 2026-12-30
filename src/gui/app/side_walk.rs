@@ -234,7 +234,7 @@ fn opened_by(view: View, key: Key) -> Option<Beside> {
         (_, Key::T) => Log,
         (View::Podcasts, _) => return None,
         (_, Key::Y) => Lyrics,
-        (_, Key::O) => Others,
+        (View::Music | View::Ipod, Key::O) => Others,
         _ => return None,
     };
     Some(Beside::Side(side))

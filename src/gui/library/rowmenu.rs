@@ -342,9 +342,7 @@ pub(super) fn row_menu(app: &mut GuiApp, ui: &Ui, window: Rect) {
         if let Some(scrobbler) = &app.scrobbler {
             scrobbler.love(artist, title);
         }
-        let said = tr!("{} – {} bei last.fm geliebt", artist, title);
-        app.note(crate::gui::log::Kind::Lastfm, said.clone());
-        app.set_notice(said);
+        app.set_notice(tr!("{} – {} bei last.fm geliebt", artist, title));
         return;
     }
 

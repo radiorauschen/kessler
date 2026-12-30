@@ -42,6 +42,12 @@ impl GuiApp {
             return Vec::new();
         }
         let Some(list) = &radio.list else { return self.radio_filters() };
+        self.doors_of(list)
+    }
+
+    /// The rows `list` holds: lands, genres, or what the directory brought.
+    pub(in crate::gui) fn doors_of(&self, list: &List) -> Vec<Door> {
+        let Some(radio) = self.radio.as_ref() else { return Vec::new() };
         match list {
             List::Lands => radio.shelves.lands.iter().map(|(code, urls)| Door::to(List::Land(code.clone()), Some(urls.len()))).collect(),
             List::Genres => radio.shelves.genres.iter().map(|(name, urls)| Door::to(List::Genre(name), Some(urls.len()))).collect(),
@@ -104,15 +110,18 @@ impl GuiApp {
     }
 
     /// A row of the filters' column clicked: its list in the stations' place,
-    /// or the stations again.
+    /// the songs kept there too, or the stations again.
     pub(in crate::gui) fn open_radio_filter(&mut self, opens: Opens) {
-        if let Some(radio) = self.radio.as_mut().filter(|_| opens != Opens::Songs) {
+        if let Some(radio) = self.radio.as_mut().filter(|_| opens != Opens::Songs || self.filters_at.is_some()) {
             radio.similar = None;
         }
         match opens {
+            Opens::Songs if self.filters_at.is_some() => self.songs_in_the_stations_place(false),
             Opens::Songs => self.toggle_radio_songs(),
             Opens::List(list) => self.open_radio_list(list, false),
             Opens::All => {
+                self.radio_songs_here = false;
+                self.radio_on_the_list = false;
                 if let Some(radio) = self.radio.as_mut() {
                     if radio.list.take().is_some() {
                         radio.cursor = 0;
@@ -129,7 +138,89 @@ impl GuiApp {
     pub(in crate::gui) fn radio_door(&self) -> Option<usize> {
         let doors = self.radio_doors().len();
         let door = self.radio.as_ref()?.door.filter(|at| *at < doors);
-        door.or_else(|| (doors > 0 && self.radio_listed().is_empty()).then_some(0))
+        door.or_else(|| (doors > 0 && self.radio_rows() == 0).then_some(0))
+    }
+
+    /// Beside the filters' own column, the lands or the genres of the stations
+    /// kept, where one of them is chosen: they stand in a column before its
+    /// stations, the one chosen marked, as the music's genres stand before the
+    /// records of the genre chosen.
+    pub(in crate::gui) fn radio_list_before(&self) -> Option<List> {
+        if self.filters_at.is_none() || self.query().is_some() || self.songs_in_place() {
+            return None;
+        }
+        let radio = self.radio.as_ref().filter(|r| r.similar.is_none())?;
+        radio.list.as_ref()?.behind().filter(|behind| matches!(behind, List::Lands | List::Genres))
+    }
+
+    /// A land or genre chosen in the column before the stations, the keyboard
+    /// staying there.
+    pub(in crate::gui) fn choose_on_the_list(&mut self, list: List) {
+        self.open_radio_list(list, false);
+        self.radio_on_the_list = true;
+        self.radio_follow = true;
+    }
+
+    /// `↑` `↓` in that column: the land or genre before or after the one
+    /// chosen.
+    pub(in crate::gui) fn step_on_the_list(&mut self, before: &List, by: i32) {
+        let doors = self.doors_of(before);
+        let now = self.radio.as_ref().and_then(|r| r.list.clone());
+        let at = doors.iter().position(|door| Some(&door.opens) == now.as_ref().map(|l| Opens::List(l.clone())).as_ref()).unwrap_or(0);
+        let to = super::doorstep::stepped(at, by, doors.len());
+        if let Some(Opens::List(list)) = doors.into_iter().nth(to).map(|door| door.opens) {
+            self.choose_on_the_list(list);
+        }
+    }
+
+    /// „zurück" over that column: out of it, the keyboard on its filter.
+    pub(in crate::gui) fn leave_the_list_before(&mut self, before: List) {
+        self.radio_on_the_list = false;
+        if let Some(radio) = self.radio.as_mut() {
+            radio.list = Some(before);
+        }
+        self.step_back_in_radio();
+    }
+
+    /// Whether the songs kept stand in the stations' place: their filter
+    /// chosen in the filters' own column, and something kept. A search and
+    /// the like stations take the place over, as they do from a list.
+    pub(in crate::gui) fn songs_in_place(&self) -> bool {
+        self.radio_songs_here
+            && self.filters_at.is_some()
+            && self.query().is_none()
+            && self.radio.as_ref().is_some_and(|radio| radio.similar.is_none() && !radio.songs.is_empty())
+    }
+
+    /// How many rows the stations' column has for the keyboard: the songs
+    /// kept where they stand there, else the stations.
+    pub(in crate::gui) fn radio_rows(&self) -> usize {
+        if self.songs_in_place() {
+            self.radio.as_ref().map_or(0, |radio| radio.songs.len())
+        } else {
+            self.radio_listed().len()
+        }
+    }
+
+    /// The songs kept in the stations' place, as every other filter opens in
+    /// the column beside the filters'; the songs out of the side, which would
+    /// show them twice. `by_key`: the keyboard goes along to the first.
+    pub(in crate::gui) fn songs_in_the_stations_place(&mut self, by_key: bool) {
+        if self.radio_songs_open {
+            self.toggle_radio_songs();
+        }
+        self.radio_songs_here = true;
+        self.radio_heard_keys = None;
+        self.radio_page_keys = false;
+        self.nav_hand = None;
+        self.naming_station = None;
+        self.focus = Column::Artists;
+        if let Some(radio) = self.radio.as_mut() {
+            radio.list = None;
+            radio.cursor = 0;
+            radio.door = None;
+            radio.resting = !by_key;
+        }
     }
 
     /// Open `list` in the stations' place, the keyboard's row marked only
@@ -145,11 +236,15 @@ impl GuiApp {
         }
         radio.finds.ask(&list);
         radio.list = Some(list);
+        self.radio_songs_here = false;
+        self.radio_on_the_list = false;
         radio.cursor = 0;
         radio.door = None;
         radio.resting = !by_key;
         self.naming_station = None;
         self.radio_heard_keys = None;
+        self.radio_page_keys = false;
+        self.nav_hand = None;
         self.focus = Column::Artists;
     }
 
@@ -157,10 +252,19 @@ impl GuiApp {
     /// a list to where it was opened, the keyboard on its row there. Whether
     /// there was one to take.
     pub(in crate::gui) fn step_back_in_radio(&mut self) -> bool {
+        let songs = self.songs_in_place();
         let Some(radio) = self.radio.as_mut() else { return false };
-        radio.cursor = if radio.similar.is_some() || radio.list.is_some() { 0 } else { radio.cursor };
+        radio.cursor = if radio.similar.is_some() || radio.list.is_some() || songs { 0 } else { radio.cursor };
         if radio.similar.take().is_some() {
             radio.door = None;
+            return true;
+        }
+        if songs {
+            self.radio_songs_here = false;
+            let door = self.radio_doors().iter().position(|door| door.opens == Opens::Songs);
+            if let Some(radio) = self.radio.as_mut() {
+                radio.door = door;
+            }
             return true;
         }
         let Some(left) = radio.list.take() else { return false };
@@ -186,5 +290,8 @@ impl GuiApp {
             radio.list = None;
         }
         radio.door = None;
+        if !ui.radio_songs {
+            self.radio_songs_here = false;
+        }
     }
 }

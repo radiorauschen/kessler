@@ -718,10 +718,6 @@ pub fn family_figures_label() -> FontFamily {
     FontFamily::Name("figures-label".into())
 }
 
-/// Which of Muto's pairs of cuts sets the window — `[ui] muto_cuts`, as on the
-/// iPhone: [`CUTS_REGULAR`], [`CUTS_SCREEN`] or [`CUTS_BY_GROUND`].
-static MUTO_CUTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(CUTS_REGULAR);
-
 /// Regular for the words, Bold for what stands out.
 const CUTS_REGULAR: u8 = 0;
 /// Screen, drawn for screens, for the words, Medium for what stands out.
@@ -739,19 +735,15 @@ fn cuts_named(name: &str) -> u8 {
     }
 }
 
-/// Whether Muto is set in its Screen cut with Medium now, by the pair chosen
-/// and, for the automatic one, how light the ground is.
-fn muto_screen() -> bool {
-    match MUTO_CUTS.load(std::sync::atomic::Ordering::Relaxed) {
+/// Whether Muto is set in its Screen cut with Medium now, by the pair `ui`
+/// names and, for the automatic one, how light the ground is.
+fn muto_screen(ui: &crate::config::UiConfig) -> bool {
+    match cuts_named(&ui.muto_cuts) {
         CUTS_REGULAR => false,
         CUTS_SCREEN => true,
         _ => !ON_LIGHT.read().is_ok_and(|held| *held),
     }
 }
-
-/// Whether one cut sets everything under Muto, what stands out too — `[ui]
-/// one_cut`, as on the iPhone. What stands out then does so by its tone.
-static ONE_CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Another cut of the same family beside `path`, by its file name: the
 /// regular's (or Screen's) name with `cut` in that word's place. `None`
@@ -764,12 +756,13 @@ pub fn cut_beside(path: &std::path::Path, cut: &str) -> Option<std::path::PathBu
 }
 
 /// The Muto files the keys' signs are read from, best first: the cut the
-/// labels beside them are set in — the Regular or Screen the window takes —
-/// and Regular as the last resort. Every cut draws the signs, so they stand as
-/// heavy as the words on the keys.
-pub fn sign_cuts() -> Vec<&'static str> {
+/// labels beside them are set in — the Regular or Screen the window takes,
+/// told by the file `regular` the window is set in — and Regular as the last
+/// resort. Every cut draws the signs, so they stand as heavy as the words on
+/// the keys.
+pub fn sign_cuts(regular: Option<&str>) -> Vec<&'static str> {
     let mut cuts = Vec::new();
-    if muto_screen() {
+    if regular.is_some_and(|r| r.ends_with("MutoScreen.otf")) {
         cuts.push("MutoScreen.otf");
     }
     cuts.push("MutoRegular.otf");
@@ -3589,9 +3582,12 @@ pub const PREFERRED: &str = "muto";
 /// like everything else, as they did before there was a mono cut to reach for.
 ///
 /// `wanted` is the key the config names; empty, or naming a family that is
-/// not in the folder, means [`TYPEFACE`].
-pub fn the_typeface(families: &[Family], wanted: &str) -> Option<Chosen> {
-    typeface_in(families, wanted, muto_screen(), ONE_CUT.load(std::sync::atomic::Ordering::Relaxed))
+/// not in the folder, means [`TYPEFACE`]. Muto's pair of cuts and whether one
+/// cut sets all are read from `ui` as it stands, never from what the faces
+/// were last installed with: a choice in the menu then shows at once rather
+/// than one choice late.
+pub fn the_typeface(families: &[Family], wanted: &str, ui: &crate::config::UiConfig) -> Option<Chosen> {
+    typeface_in(families, wanted, muto_screen(ui), ui.one_cut)
 }
 
 /// [`the_typeface`], with Muto's pair of cuts and whether one cut sets all
@@ -4037,8 +4033,6 @@ pub fn set_face(ui: &crate::config::UiConfig) {
     let hinted = Hinting::from_name(&ui.font_hinting);
     HINTING.store(Hinting::ALL.iter().position(|h| *h == hinted).unwrap_or(0) as u8, std::sync::atomic::Ordering::Relaxed);
     SQUARE_ENDS.store(square_ends_for(face_key(&ui.typeface)), std::sync::atomic::Ordering::Relaxed);
-    MUTO_CUTS.store(cuts_named(&ui.muto_cuts), std::sync::atomic::Ordering::Relaxed);
-    ONE_CUT.store(ui.one_cut, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut held) = LABEL_SETS.write() {
         *held = label_sets_for(face_key(&ui.typeface));
     }
@@ -4606,7 +4600,7 @@ pub fn install_fonts(
     super::glyphs::use_face(ctx, chosen.as_ref().map(|(_, data, _)| data.clone()), scale);
     let muto = font_folder(None).and_then(|dir| {
         let dir = dir.join("Muto");
-        sign_cuts().iter().find_map(|cut| std::fs::read(dir.join(cut)).ok())
+        sign_cuts(regular).iter().find_map(|cut| std::fs::read(dir.join(cut)).ok())
     });
     super::glyphs::use_sign_face(ctx, muto, face_scale(PREFERRED));
     let one_cut = bold.is_some() && bold == regular;
@@ -5864,7 +5858,7 @@ mod tests {
         let families = families_in(&dir);
         assert_eq!(families.len(), 1, "one folder, one family: {families:?}");
         assert_eq!(families[0].key, "lumen", "keyed by the folder");
-        let chosen = the_typeface(&families, "").expect("a typeface");
+        let chosen = the_typeface(&families, "", &regular_bold()).expect("a typeface");
         assert!(
             chosen.regular.ends_with("XY-Lumen-Standard-Regular.otf"),
             "{chosen:?}"
@@ -6049,6 +6043,42 @@ mod tests {
         assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
     }
 
+    /// Muto's cuts as a file from before the automatic choice says them:
+    /// Regular and Bold, two cuts.
+    fn regular_bold() -> crate::config::UiConfig {
+        crate::config::UiConfig { muto_cuts: "regular".into(), one_cut: false, ..Default::default() }
+    }
+
+    /// The menu's „schnitte“ and „schrift“, in any order, give the faces
+    /// the setting as it now stands: „einer“ sets what stands out in the
+    /// words' own cut and „zwei“ in the second, from the first click on. The
+    /// faces were once chosen before the new setting was handed over, so each
+    /// click showed the one before it, and „einer“ looked like „zwei“.
+    #[test]
+    fn each_choice_of_cuts_shows_at_once() {
+        let families = families_in(std::path::Path::new("fonts"));
+        if !families.iter().any(|f| f.key == PREFERRED) || !muto_has_screen(&families) {
+            return;
+        }
+        let mut ui = crate::config::UiConfig { muto_cuts: "screen".into(), one_cut: true, ..Default::default() };
+        let steps: [(&str, bool, &str, &str); 5] = [
+            ("screen", true, "MutoScreen.otf", "MutoScreen.otf"),
+            ("screen", false, "MutoScreen.otf", "MutoMedium.otf"),
+            ("regular", false, "MutoRegular.otf", "MutoBold.otf"),
+            ("regular", true, "MutoRegular.otf", "MutoRegular.otf"),
+            ("screen", true, "MutoScreen.otf", "MutoScreen.otf"),
+        ];
+        for (cuts, one, regular, bold) in steps {
+            ui.muto_cuts = cuts.into();
+            ui.one_cut = one;
+            let chosen = the_typeface(&families, PREFERRED, &ui).unwrap();
+            assert!(chosen.regular.ends_with(regular), "{cuts} {one}: {chosen:?}");
+            assert!(chosen.bold.as_deref().unwrap().ends_with(bold), "{cuts} {one}: {chosen:?}");
+            let signs = sign_cuts(Some(chosen.regular.as_str()));
+            assert_eq!(signs[0], regular, "the keys' signs in the words' cut");
+        }
+    }
+
     /// The automatic pair is Screen on a dark ground and Regular on a light
     /// one; the others stay what they are.
     #[test]
@@ -6181,7 +6211,7 @@ mod tests {
             mono: None,
         };
 
-        let chosen = the_typeface(&[kanto.clone(), lumen.clone()], "").unwrap();
+        let chosen = the_typeface(&[kanto.clone(), lumen.clone()], "", &regular_bold()).unwrap();
         assert_eq!(chosen.name, "asap");
         assert!(chosen.regular.ends_with("XY Lumen Regular.otf"));
         assert!(chosen.bold.unwrap().ends_with("XY Lumen Bold.ttf"));
@@ -6190,17 +6220,17 @@ mod tests {
             "the figures are set in the mono cut"
         );
 
-        let chosen = the_typeface(std::slice::from_ref(&kanto), "").unwrap();
+        let chosen = the_typeface(std::slice::from_ref(&kanto), "", &regular_bold()).unwrap();
         assert_eq!(chosen.name, "kanto");
         assert!(
             chosen.figures.unwrap().ends_with("KantoRegular.otf"),
             "with no mono cut the figures are set like everything else"
         );
 
-        assert!(the_typeface(&[], "").is_none());
+        assert!(the_typeface(&[], "", &regular_bold()).is_none());
         let both = [kanto.clone(), lumen.clone()];
-        assert_eq!(the_typeface(&both, "kanto").unwrap().name, "kanto");
-        assert_eq!(the_typeface(&both, TYPEFACE).unwrap().name, "asap");
-        assert_eq!(the_typeface(&both, "helvetica").unwrap().name, "asap");
+        assert_eq!(the_typeface(&both, "kanto", &regular_bold()).unwrap().name, "kanto");
+        assert_eq!(the_typeface(&both, TYPEFACE, &regular_bold()).unwrap().name, "asap");
+        assert_eq!(the_typeface(&both, "helvetica", &regular_bold()).unwrap().name, "asap");
     }
 }

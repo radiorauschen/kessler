@@ -77,6 +77,7 @@ impl GuiApp {
                     &self.config.lastfm,
                     self.config.scrobble_queue_path(),
                 );
+                self.lastfm_said = None;
                 self.note(log::Kind::Lastfm, tr!("verbunden als {}", user));
                 self.set_status(tr!("last.fm: verbunden als {}", user));
             }
@@ -127,23 +128,35 @@ impl GuiApp {
         for report in reports {
             use crate::lastfm::Report;
             match report {
-                Report::Scrobbled(title) => {
-                    self.note(log::Kind::Scrobble, title.clone());
+                Report::Scrobbled { artist, title } => {
+                    self.lastfm_said = None;
+                    self.note(log::Kind::Scrobble, format!("{artist} — {title}"));
                     self.set_notice(format!("last.fm: {title}"));
                 }
-                Report::Loved(title) => {
-                    self.note(log::Kind::Lastfm, tr!("geliebt: {}", title));
+                Report::Loved { artist, title } => {
+                    self.lastfm_said = None;
+                    self.note(log::Kind::Lastfm, tr!("geliebt: {}", format!("{artist} — {title}")));
                     self.set_notice(tr!("last.fm: geliebt: {}", title));
                 }
                 Report::Trouble(why) => {
-                    self.note(log::Kind::Lastfm, why.clone());
+                    self.note_lastfm_trouble(why.clone());
                     self.set_notice(format!("last.fm: {why}"));
                 }
                 Report::Disconnected => {
-                    self.note(log::Kind::Lastfm, tr!("sitzung abgelaufen"));
+                    self.note_lastfm_trouble(tr!("sitzung abgelaufen").to_string());
                     self.set_notice(tr!("last.fm: sitzung abgelaufen — kessler lastfm login"))
                 }
             }
+        }
+    }
+
+    /// What keeps last.fm from answering, once until something gets through
+    /// again: away from the network it is the same line with every track, and
+    /// twice.
+    fn note_lastfm_trouble(&mut self, why: String) {
+        if self.lastfm_said.as_ref() != Some(&why) {
+            self.note(log::Kind::Lastfm, why.clone());
+            self.lastfm_said = Some(why);
         }
     }
 }

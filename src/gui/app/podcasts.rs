@@ -6,7 +6,7 @@
 use crate::db::models::Track;
 use crate::gui::*;
 use crate::podcast::{Chapter, Episode, Feed, Fetching, Kept, Show};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
@@ -117,6 +117,10 @@ pub struct PodcastPanel {
     /// „offen" chosen: what is begun and not finished, and what is out since
     /// the podcast was followed and not begun.
     pub only_open: bool,
+    /// „alle abos" chosen in the filters' own column, no podcast yet: the
+    /// podcasts followed stand beside it, as the names do beside „alle
+    /// künstler:innen".
+    pub all_shows: bool,
     /// „informationen" open in the queue's place, `i`.
     pub info_open: bool,
     /// The column with the keyboard, or clicked last — the podcasts 0, the
@@ -134,6 +138,10 @@ pub struct PodcastPanel {
     /// The keyboard on a podcast beside the view that holds, that podcast not
     /// chosen.
     pub(in crate::gui) doorstep: super::doorstep::Doorstep,
+    /// The episode the third column held last, drawn while it slides out.
+    pub(in crate::gui) page_left: Option<(Episode, Show)>,
+    /// The click that just brought a column in, for the second of a double one.
+    pub(in crate::gui) opening_click: Option<crate::gui::library::OpeningClick>,
     /// The sleep timer, while it runs: when the episode stops, and the volume
     /// it began fading from.
     pub sleep: Option<Sleep>,
@@ -167,6 +175,8 @@ pub struct PodcastPanel {
     /// The podcasts whose feeds would not answer in the round being read, said
     /// together at the foot once it is done.
     pub unreached: Vec<String>,
+    /// The feeds the log has as not answering, until they answer again.
+    silent: HashSet<String>,
     /// The episode being fetched, of which podcast, and how far.
     pub fetching: Option<Underway>,
     /// Episodes asked to be fetched without playing („herunterladen"), each in
@@ -489,6 +499,16 @@ impl PodcastPanel {
         self.new_by_show = counts;
     }
 
+    /// How many episodes `fresh` brings that were not in the feed held of `url`,
+    /// and are new; none where nothing was held of it. Not told from the count
+    /// of new ones: that grows as well when the program starts and reads what
+    /// the disk kept, and when an episode is taken out of the archive.
+    fn come_in(&self, url: &str, fresh: &Feed) -> usize {
+        let Some(held) = self.feeds.get(url) else { return 0 };
+        let known: HashSet<&str> = held.episodes.iter().map(|e| e.id.as_str()).collect();
+        fresh.episodes.iter().filter(|e| !known.contains(e.id.as_str()) && self.is_new(e)).count()
+    }
+
     /// Whether the feed at `url` is being read.
     pub fn reading_feed(&self, url: &str) -> bool {
         self.reading.iter().any(|(u, _)| u == url)
@@ -689,7 +709,8 @@ impl GuiApp {
         self.podcasts.feeds = HashMap::new();
         self.podcasts.reading = Vec::new();
         self.podcasts.found = None;
-        self.podcasts.episode = None;
+        self.let_the_episode_go();
+        self.podcasts.page_left = None;
         self.podcasts.picked = Vec::new();
         self.podcasts.chapters = None;
         self.podcasts.chapters_reading = None;
@@ -756,6 +777,28 @@ impl GuiApp {
         let search = self.query().and_then(|q| crate::podcast::query::Query::parse(&q));
         self.podcasts.set_search(search);
         self.podcasts.typed_at = Some(Instant::now());
+    }
+
+    /// Nothing found, neither among the podcasts followed nor in the
+    /// directory: perhaps a slip, and those followed are looked through for
+    /// what was probably meant.
+    fn forgive_a_slip(&mut self) {
+        let archived = self.config.ui.podcast_show_archived;
+        let Some(search) = self.podcasts.search.clone().filter(|q| q.at_home()) else { return };
+        let found = self.podcasts_found();
+        if found.is_none_or(|(followed, directory)| !followed.is_empty() || !directory.is_empty()) {
+            return;
+        }
+        let mut lines = Vec::new();
+        for show in &self.podcasts.kept.show {
+            lines.push(crate::db::sought::line(&[&show.title, &show.author]));
+            let Some(feed) = self.podcasts.feeds.get(&show.feed) else { continue };
+            let shown = feed.episodes.iter().filter(|e| archived || !self.podcasts.kept.is_archived(&e.id));
+            lines.extend(shown.map(|e| crate::db::sought::line(&[&e.title, &show.title])));
+        }
+        if let Some(meant) = crate::db::sought::meant(&search.term, &lines) {
+            self.podcasts.set_search(Some(search.meaning(&meant)));
+        }
     }
 
     /// Every feed followed read again, quietly, for new episodes: at the start,
@@ -858,12 +901,15 @@ impl GuiApp {
             self.podcasts.doorstep.last = Some(show.feed.clone());
         }
         self.podcasts.doorstep.standing = false;
+        self.nav_hand = None;
         self.podcasts.chosen = show;
+        self.podcasts.all_shows = false;
         self.podcasts.only_fetched = false;
         self.podcasts.only_starred = false;
         self.podcasts.only_open = false;
         self.podcasts.more = 0;
         self.podcasts.picked.clear();
+        self.keep_the_episode_listed();
     }
 
     /// `i` in the podcasts: „informationen" in the queue's place, about the
@@ -891,11 +937,13 @@ impl GuiApp {
     /// „heruntergeladen" chosen in the first column: the episodes fetched.
     pub fn choose_fetched(&mut self) {
         self.podcasts.chosen = None;
+        self.podcasts.all_shows = false;
         self.podcasts.only_fetched = true;
         self.podcasts.only_starred = false;
         self.podcasts.only_open = false;
         self.podcasts.more = 0;
         self.podcasts.picked.clear();
+        self.keep_the_episode_listed();
     }
 
     /// Let go of an episode's file, to have the room back; not of the one
@@ -1344,11 +1392,13 @@ impl GuiApp {
     /// „offen" chosen in the first column.
     pub fn choose_open(&mut self) {
         self.podcasts.chosen = None;
+        self.podcasts.all_shows = false;
         self.podcasts.only_fetched = false;
         self.podcasts.only_starred = false;
         self.podcasts.only_open = true;
         self.podcasts.more = 0;
         self.podcasts.picked.clear();
+        self.keep_the_episode_listed();
     }
 
     /// Put `episode` of `show` on the clipboard to be passed on: its title and
@@ -1371,11 +1421,13 @@ impl GuiApp {
     /// „gemerkt" chosen in the first column.
     pub fn choose_starred(&mut self) {
         self.podcasts.chosen = None;
+        self.podcasts.all_shows = false;
         self.podcasts.only_fetched = false;
         self.podcasts.only_starred = true;
         self.podcasts.only_open = false;
         self.podcasts.more = 0;
         self.podcasts.picked.clear();
+        self.keep_the_episode_listed();
     }
 
     /// Keep `episode` on purpose, or not any more.
@@ -1732,7 +1784,7 @@ impl GuiApp {
             let known = self.podcasts.chapters.as_ref().is_some_and(|(id, _)| *id == episode.id);
             if !known {
                 self.podcasts.chapters = None;
-                self.podcasts.chapters_reading = Some((episode.id.clone(), crate::podcast::chapters_later(&episode.chapters_url)));
+                self.podcasts.chapters_reading = Some((episode.id.clone(), crate::podcast::chapters_later(&episode.chapters_url, &show.feed)));
             }
         } else {
             let file = crate::podcast::cached(&episode.url);
@@ -1794,7 +1846,7 @@ impl GuiApp {
                 if crate::podcast::cached(&episode.url).is_file() || self.podcasts.fetching.as_ref().is_some_and(|(e, ..)| e.id == episode.id) {
                     continue;
                 }
-                let rx = crate::podcast::fetch_episode(&episode.url, episode.bytes);
+                let rx = crate::podcast::fetch_episode(&episode.url, episode.bytes, &show.feed);
                 self.podcasts.keeping = Some((episode, show, rx, (0, 0)));
                 break;
             }
@@ -1844,7 +1896,7 @@ impl GuiApp {
         self.podcasts.to_fetch.retain(|(e, _)| e.id != episode.id);
         let rx = match self.podcasts.keeping.take_if(|(e, ..)| e.id == episode.id) {
             Some((_, _, rx, _)) => rx,
-            None => crate::podcast::fetch_episode(&episode.url, episode.bytes),
+            None => crate::podcast::fetch_episode(&episode.url, episode.bytes, &show.feed),
         };
         let there = crate::podcast::cached(&episode.url).is_file();
         crate::player::watch::note(format!(
@@ -1929,7 +1981,7 @@ impl GuiApp {
             id: EPISODE_ID,
             path: path.clone(),
             title: episode.title.clone(),
-            artist: if show.author.is_empty() { show.title.clone() } else { show.author.clone() },
+            artist: if show.author.is_empty() { show.title.clone() } else { crate::podcast::feed::unescape(&show.author) },
             album_artist: String::new(),
             album: show.title.clone(),
             genre: "podcast".into(),
@@ -1988,7 +2040,7 @@ impl GuiApp {
         self.podcasts.kept_at = Some(Instant::now());
         self.podcasts.kept_place = None;
         self.podcasts.sounding_since = None;
-        crate::podcast::fetch_episode_art(&episode.artwork);
+        crate::podcast::fetch_episode_art(&episode.artwork, &show.feed);
         let mut kept = Kept::read();
         let was = (kept.queue.clone(), kept.spent.clone());
         let before = played_before.filter(|(e, _)| e.id != episode.id);
@@ -2067,7 +2119,7 @@ impl GuiApp {
         self.take_podcast_import();
         self.tend_sleep(ctx);
         if self.podcasts.open && self.looked_at_is_gone() {
-            self.podcasts.episode = None;
+            self.let_the_episode_go();
             self.podcasts.chapters = None;
         }
         if let (true, Some(every)) = (self.config.ui.podcasts, self.check_every()) {
@@ -2082,22 +2134,7 @@ impl GuiApp {
             }
         }
         if self.podcasts.recount {
-            let before = self.podcasts.new_by_show.clone();
             self.podcasts.count_new();
-            let grown: Vec<String> = self
-                .podcasts
-                .new_by_show
-                .iter()
-                .filter(|(feed, n)| before.get(*feed).is_none_or(|was| *n > was))
-                .filter_map(|(feed, n)| {
-                    let was = before.get(feed).copied().unwrap_or(0);
-                    let title = self.podcasts.kept.show.iter().find(|s| s.feed == *feed)?.title.clone();
-                    Some(format!("{title} ({})", n - was))
-                })
-                .collect();
-            if !grown.is_empty() {
-                self.note(crate::gui::log::Kind::Podcast, tr!("neue folgen: {}", grown.join(", ")));
-            }
         }
         self.tend_fetches_to_keep();
         if !self.podcasts.open && self.podcasts.playing.is_none() && self.podcasts.fetching.is_none() && self.podcasts.reading.is_empty() {
@@ -2124,10 +2161,12 @@ impl GuiApp {
                 Ok(Ok(found)) => {
                     self.podcasts.found = Some(found);
                     self.podcasts.searching = None;
+                    self.forgive_a_slip();
                 }
                 Ok(Err(e)) => {
                     self.set_notice(e);
                     self.podcasts.searching = None;
+                    self.forgive_a_slip();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.podcasts.searching = None,
@@ -2146,7 +2185,11 @@ impl GuiApp {
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         });
+        let mut grown = Vec::new();
         for (url, answer) in read {
+            if matches!(answer, Ok(crate::podcast::Reading::Unchanged | crate::podcast::Reading::Fresh { .. })) {
+                self.podcasts.silent.remove(&url);
+            }
             match answer {
                 Ok(crate::podcast::Reading::Unchanged) => {}
                 Ok(crate::podcast::Reading::Cached { feed, validators }) => {
@@ -2177,6 +2220,10 @@ impl GuiApp {
                         on_disk = feed.clone();
                     }
                     if self.podcasts.kept.follows(&url) {
+                        let n = self.podcasts.come_in(&url, &on_disk);
+                        if let Some(show) = self.podcasts.kept.show.iter().find(|s| n > 0 && s.feed == url) {
+                            grown.push(format!("{} ({n})", show.title));
+                        }
                         crate::podcast::write_cached_feed(&url, on_disk, validators.clone());
                     }
                     self.podcasts.validators.insert(url.clone(), validators);
@@ -2188,12 +2235,17 @@ impl GuiApp {
                     tracing::warn!("podcast feed {url}: {e}");
                     let name = self.podcasts.kept.show.iter().chain(self.podcasts.chosen.iter()).find(|s| s.feed == url).map_or(url.clone(), |s| s.title.clone());
                     let said = tr!("{} ist gerade nicht zu erreichen", name);
-                    self.note(crate::gui::log::Kind::Podcast, format!("{said} ({e})"));
+                    if self.podcasts.silent.insert(url) {
+                        self.note(crate::gui::log::Kind::Podcast, format!("{said} ({e})"));
+                    }
                     if self.podcasts.open {
                         self.podcasts.unreached.push(name);
                     }
                 }
             }
+        }
+        if !grown.is_empty() {
+            self.note(crate::gui::log::Kind::Podcast, tr!("neue folgen: {}", grown.join(", ")));
         }
         if self.podcasts.reading.is_empty() {
             self.podcasts.quiet_round = false;
@@ -2399,6 +2451,26 @@ impl GuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only what a feed brings that was not in it before has come in: not what
+    /// the disk kept of it as the program starts, nor an episode heard already
+    /// or from before anything counted as new.
+    #[test]
+    fn only_what_was_not_there_before_has_come_in() {
+        let episode = |id: &str, at: i64| Episode { id: id.into(), at, ..Default::default() };
+        let of = |episodes: Vec<Episode>| Feed { episodes, ..Default::default() };
+        let mut panel = PodcastPanel::default();
+        panel.kept.seen_at = 1;
+        let (old, new, heard) = (episode("1", 10), episode("2", 20), episode("3", 30));
+        assert!(panel.is_new(&old));
+        panel.kept.leave("3", 10.0, 100.0);
+        let fresh = of(vec![heard, new, old.clone()]);
+        assert_eq!(panel.come_in("https://x/a", &fresh), 0, "nothing held of it");
+        panel.feeds.insert("https://x/a".into(), of(vec![old]));
+        assert_eq!(panel.come_in("https://x/a", &fresh), 1);
+        panel.feeds.insert("https://x/a".into(), fresh.clone());
+        assert_eq!(panel.come_in("https://x/a", &fresh), 0);
+    }
 
     /// An episode written down — fetched, or here bookmarked, which goes the
     /// same way without needing its file — is listed as its feed has it,

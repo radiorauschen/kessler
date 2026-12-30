@@ -34,9 +34,10 @@ a pull request should pass all three: no failing tests, no clippy warnings.
   the key is held, because few people need them:
   - in the menu: about → `measure`, `system fonts`, radio →
     `example stations`, and the group with `my own` color scheme
-  - in the ipod column: `save report` (everything kessler sees on the device,
+  - in the ipod column: `save report` (also without the key: menu → ipod →
+    `report`; everything kessler sees on the device,
     as a text file to attach to an issue) and `tidy up` (files on the ipod
-    its database does not list)
+    its database does not list; also menu → ipod → `tidy up`)
   - on the green window circle (mac): zoom instead of full screen
 - **measure.** about → `measure` (with ⌥) writes one line every five seconds
   to `kessler-messung.log` beside the library: frames drawn and how long they

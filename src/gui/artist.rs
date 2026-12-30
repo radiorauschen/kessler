@@ -16,22 +16,15 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 use crate::error::Result;
-use crate::library::artistinfo::{self, ArtistInfo, Own};
+use crate::library::artistinfo::{self, ArtistInfo, Own, Taken};
 
 use super::tagedit::Entry;
 
-/// What a search sends back: what was found, whether the name was
-/// recognised at all, and a picture if one turned up.
-pub type Answer = Result<Taken>;
-
-/// A search's answer once it is on disk: what is there now about the artist,
-/// whether the picture changed, whether the sources knew them, and what was
-/// found in a few words for the log.
-pub struct Taken {
-    pub info: ArtistInfo,
-    pub pictured: bool,
-    pub recognised: bool,
-    pub summary: String,
+/// What a search sends back.
+pub enum Answer {
+    /// What is known so far, and whether the picture changed; more follows.
+    SoFar(Box<ArtistInfo>, bool),
+    Done(Result<Box<Taken>>),
 }
 
 /// The other artists: the gaps in the library, in the fourth column — see
@@ -69,8 +62,10 @@ pub struct ArtistPanel {
     /// the sources know nothing about is not asked about again every time
     /// they come round.
     pub asked: HashSet<u64>,
-    /// What the last search said went wrong, for whom.
-    pub trouble: Option<(u64, String)>,
+    /// What the last search said went wrong, for whom, and when: it stands
+    /// under the facts for [`TROUBLE_SECS`] and then goes, as the rest of what
+    /// was found is shown anyway and a search is made again later.
+    pub trouble: Option<(u64, String, std::time::Instant)>,
     /// The picture as shown: key, grain, the stamp it was made at, whether
     /// it was screened from the negative, whether screened at all and how,
     /// texture.
@@ -84,6 +79,9 @@ pub struct ArtistPanel {
     /// first shown — see [`Mine`].
     pub mine: Option<Mine>,
 }
+
+/// How long a line about what went wrong in a search stays, in seconds.
+pub const TROUBLE_SECS: u64 = 6;
 
 /// The artist in the library's own figures: how much of them there is, how
 /// much of it has been listened to, since when.
@@ -231,20 +229,18 @@ impl Hunt {
                     return;
                 }
                 let key = artistinfo::key(&crate::db::sort_key(&name));
-                let news = match artistinfo::look_up(&name, lang, lastfm_key.as_deref()) {
-                    Ok((found, recognised, picture)) => {
+                let news = match artistinfo::look_into(&dir, key, &name, lang, lastfm_key.as_deref(), again, None) {
+                    Ok(Taken { recognised, missing: None, .. }) => {
                         failures = 0;
-                        match artistinfo::take_in(&dir, key, &name, found, recognised, picture) {
-                            Ok(_) => HuntNews::Done(key, recognised),
-                            Err(e) => HuntNews::Failed(e.to_string()),
-                        }
+                        HuntNews::Done(key, recognised)
                     }
-                    Err(e) => {
+                    missed => {
                         failures += 1;
-                        if failures >= 3 {
-                            HuntNews::Failed(e.to_string())
-                        } else {
-                            HuntNews::Done(key, false)
+                        match missed {
+                            Err(e) if failures >= 3 => HuntNews::Failed(e.to_string()),
+                            Ok(Taken { missing: Some(why), .. }) if failures >= 3 => HuntNews::Failed(why),
+                            Ok(taken) => HuntNews::Done(key, taken.recognised),
+                            Err(_) => HuntNews::Done(key, false),
                         }
                     }
                 };
@@ -252,28 +248,26 @@ impl Hunt {
                 if tx.send(news).is_err() || failed {
                     return;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1100));
             }
         });
         Hunt { news: rx, stop, total, asked: 0, found: 0, again }
     }
 }
 
-/// Look `name` up on a thread of its own; the answer arrives on the
-/// receiver.
-/// Ask the sources about an artist on a thread of its own, and put what they
-/// say on disk there too: the picture is decoded, cut square and written as
-/// a JPEG, which took the window most of a tenth of a second when it was done
-/// on its own thread.
-pub fn start_looking(name: String, lang: &'static str, lastfm_key: Option<String>, dir: std::path::PathBuf, key: u64) -> mpsc::Receiver<Answer> {
+/// Ask the sources about an artist on a thread of its own — everything
+/// (`whole`), or what was never asked for — and put what they say on disk
+/// there too: the picture is decoded, cut square and written as a JPEG, which
+/// took the window most of a tenth of a second when it was done on its own
+/// thread. What is known arrives on the receiver as it comes in.
+pub fn start_looking(name: String, lang: &'static str, lastfm_key: Option<String>, dir: std::path::PathBuf, key: u64, whole: bool) -> mpsc::Receiver<Answer> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let answer = artistinfo::look_up(&name, lang, lastfm_key.as_deref()).and_then(|(found, recognised, picture)| {
-            let summary = artistinfo::summary(&found, picture.is_some());
-            let (info, pictured) = artistinfo::take_in(&dir, key, &name, found, recognised, picture)?;
-            Ok(Taken { info, pictured, recognised, summary })
-        });
-        let _ = tx.send(answer);
+        let so_far = std::sync::Mutex::new(tx.clone());
+        let shown = |info: ArtistInfo, pictured: bool| {
+            let _ = so_far.lock().unwrap_or_else(|e| e.into_inner()).send(Answer::SoFar(Box::new(info), pictured));
+        };
+        let answer = artistinfo::look_into(&dir, key, &name, lang, lastfm_key.as_deref(), whole, Some(&shown));
+        let _ = tx.send(Answer::Done(answer.map(Box::new)));
     });
     rx
 }

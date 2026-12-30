@@ -181,6 +181,7 @@ impl Kept {
         match toml::from_str::<Kept>(&text) {
             Ok(mut kept) => {
                 kept.once_each();
+                kept.plain_names();
                 if !kept.heard_archived {
                     let heard: Vec<String> = kept.left.iter().filter(|l| l.done).map(|l| l.id.clone()).collect();
                     for id in heard {
@@ -265,6 +266,40 @@ impl Kept {
     pub fn follow(&mut self, show: &Show) {
         self.show.push(show.clone());
         self.followed_at.insert(show.feed.clone(), chrono::Utc::now().timestamp());
+    }
+
+    /// Call the podcast at `show`'s feed what `show` says, wherever it is
+    /// written down: among those followed, and at every episode of it.
+    pub fn call(&mut self, show: &Show) {
+        for held in self.shows_mut().filter(|held| held.feed == show.feed) {
+            if held != show {
+                held.clone_from(show);
+            }
+        }
+    }
+
+    /// Every podcast written down: those followed, and the one beside each
+    /// episode.
+    fn shows_mut(&mut self) -> impl Iterator<Item = &mut Show> {
+        let episodes = [&mut self.fetched, &mut self.queue, &mut self.spent, &mut self.starred];
+        self.show.iter_mut().chain(episodes.into_iter().flatten().map(|f| &mut f.show))
+    }
+
+    /// The names written down as the feeds' are read now
+    /// ([`feed::name_of`]): „a &amp; b" is called „a & b".
+    fn plain_names(&mut self) {
+        let plain = |name: &mut String| {
+            if name.contains('&') {
+                *name = feed::name_of(name);
+            }
+        };
+        for show in self.shows_mut() {
+            plain(&mut show.title);
+            plain(&mut show.author);
+        }
+        for episode in [&mut self.fetched, &mut self.queue, &mut self.spent, &mut self.starred].into_iter().flatten() {
+            plain(&mut episode.title);
+        }
     }
 
     /// Since when „offen" counts a podcast's episodes not begun.
@@ -709,13 +744,14 @@ pub fn cached(url: &str) -> PathBuf {
     cache_dir().join(format!("{:016x}.{ext}", hasher.finish()))
 }
 
+/// Apple's directory, where podcasts are searched for.
+const DIRECTORY: &str = "https://itunes.apple.com/search?media=podcast&entity=podcast&limit=40";
+
 /// The podcasts Apple's directory finds for `term`, the likeliest first.
-pub fn search(term: &str) -> Result<Vec<Show>, String> {
-    let url = format!(
-        "https://itunes.apple.com/search?media=podcast&entity=podcast&limit=40&term={}",
-        crate::library::coverart::encode(term.trim())
-    );
-    let text = crate::library::coverart::fetch_text(&url).map_err(|e| e.to_string())?;
+/// The directory's turn is waited for by who asks.
+fn search_in_turn(term: &str) -> Result<Vec<Show>, String> {
+    let url = format!("{DIRECTORY}&term={}", crate::library::coverart::encode(term.trim()));
+    let text = crate::library::coverart::fetch_text_in_turn(&url).map_err(|e| e.to_string())?;
     Ok(shows_in(&text))
 }
 
@@ -800,6 +836,10 @@ pub enum Reading {
 const FEED_CONNECT: &str = "15";
 const FEED_STALLED: &str = "20";
 const FEED_AT_MOST: &str = "180";
+/// The most a feed may weigh as it comes: the longest, of thousands of
+/// episodes, are some tens of megabytes; a server sending without end does
+/// not fill the memory.
+const FEED_MOST_BYTES: &str = "100000000";
 
 /// Read `url`, asking its server only for something newer than `since`
 /// where that is given. Asked for compressed, so a long feed comes as a
@@ -833,6 +873,7 @@ fn fetch_feed_taken(url: &str, since: Option<&Validators>) -> Result<Reading, St
     let mut command = crate::net::curl();
     command.args(["--silent", "--show-error", "--fail-with-body", "--location", "--compressed"]);
     command.args(["--connect-timeout", FEED_CONNECT, "--speed-limit", "1", "--speed-time", FEED_STALLED, "--max-time", FEED_AT_MOST]);
+    command.args(["--max-filesize", FEED_MOST_BYTES]);
     command.arg("--user-agent").arg(crate::library::coverart::agent());
     command.arg("--dump-header").arg(&heads);
     if let Some(since) = since {
@@ -946,7 +987,7 @@ struct KeptFeed {
 /// the notes' entities, a picture taken from another tag. A feed kept before
 /// is still shown at once, but its server is asked for all of it again, not
 /// only whether it changed, so what it says is read the new way.
-const FEED_READ: u32 = 1;
+const FEED_READ: u32 = 2;
 
 /// What was kept of `url`, where anything was.
 pub fn read_cached_feed(url: &str) -> Option<(Feed, Validators)> {
@@ -1038,11 +1079,12 @@ pub fn fetch_feed_later(url: &str, since: Option<Validators>, from_disk: bool) -
 }
 
 /// An episode's chapters from the file its feed points at, on a thread.
-pub fn chapters_later(url: &str) -> mpsc::Receiver<Vec<Chapter>> {
+pub fn chapters_later(url: &str, feed: &str) -> mpsc::Receiver<Vec<Chapter>> {
     let (tx, rx) = mpsc::channel();
     let url = url.to_string();
+    let reachable = crate::net::reachable_from(feed, &url);
     std::thread::spawn(move || {
-        let found = crate::library::coverart::fetch_text(&url).map(|text| feed::chapters_in(&text)).unwrap_or_default();
+        let found = if reachable { crate::library::coverart::fetch_text(&url).map(|text| feed::chapters_in(&text)).unwrap_or_default() } else { Vec::new() };
         let _ = tx.send(found);
     });
     rx
@@ -1094,12 +1136,45 @@ pub fn is_address(typed: &str) -> bool {
     (typed.starts_with("https://") || typed.starts_with("http://") || typed.starts_with("feed://")) && !typed.contains(' ')
 }
 
+/// What waits for a turn, only the newest of it: a search typed on while the
+/// one before still waits takes that one's place, rather than a turn of its
+/// own after it.
+struct Newest<T> {
+    waiting: bool,
+    held: Option<T>,
+}
+
+impl<T> Newest<T> {
+    /// Put `new` in the place of what waits. Whether nobody waits yet, and
+    /// the one asking has to.
+    fn put(&mut self, new: T) -> bool {
+        self.held = Some(new);
+        !std::mem::replace(&mut self.waiting, true)
+    }
+
+    /// The turn has come: what waits now.
+    fn take(&mut self) -> Option<T> {
+        self.waiting = false;
+        self.held.take()
+    }
+}
+
+type Asked = (String, mpsc::Sender<Result<Vec<Show>, String>>);
+static SEARCHES: std::sync::Mutex<Newest<Asked>> = std::sync::Mutex::new(Newest { waiting: false, held: None });
+
+/// [`search_in_turn`] on a thread of its own. One overtaken by the next while it
+/// waits for the directory's turn is never asked, and its channel closes.
 pub fn search_later(term: &str) -> mpsc::Receiver<Result<Vec<Show>, String>> {
     let (tx, rx) = mpsc::channel();
-    let term = term.to_string();
+    let first = SEARCHES.lock().unwrap_or_else(|e| e.into_inner()).put((term.to_string(), tx));
+    if !first {
+        return rx;
+    }
     std::thread::spawn(move || {
         let began = std::time::Instant::now();
-        let found = search(&term);
+        crate::library::coverart::wait_for_turn(DIRECTORY);
+        let Some((term, tx)) = SEARCHES.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let found = search_in_turn(&term);
         let said = found.as_ref().map_or_else(|_| "fehler".to_string(), |f| format!("{} gefunden", f.len()));
         crate::player::watch::note(format!("podcast-suche: {said} · {:.1} s", began.elapsed().as_secs_f32()));
         let _ = tx.send(found);
@@ -1116,16 +1191,24 @@ pub enum Fetching {
     Failed(String),
 }
 
+/// The most an episode's file may weigh: hours of sound are some hundreds
+/// of megabytes; a server sending without end does not fill the disk.
+const EPISODE_MOST_BYTES: &str = "4000000000";
+
 /// Fetch the episode at `url` into its file in the cache, on a thread of its
 /// own: into a file beside it first, renamed once whole, so a broken fetch
 /// never passes for an episode. Already there, it is done at once. Begun
 /// before and broken off — the program quit, the machine went to sleep — it
 /// goes on where it stopped, where the server can send a part.
-pub fn fetch_episode(url: &str, bytes: u64) -> mpsc::Receiver<Fetching> {
+pub fn fetch_episode(url: &str, bytes: u64, feed: &str) -> mpsc::Receiver<Fetching> {
     let (tx, rx) = mpsc::channel();
     let target = cached(url);
     if target.is_file() {
         let _ = tx.send(Fetching::Done(target));
+        return rx;
+    }
+    if !crate::net::reachable_from(feed, url) {
+        let _ = tx.send(Fetching::Failed(tr!("die folge liegt im heimnetz, ihr podcast nicht: nicht geladen").to_string()));
         return rx;
     }
     let url = url.to_string();
@@ -1139,7 +1222,10 @@ pub fn fetch_episode(url: &str, bytes: u64) -> mpsc::Receiver<Fetching> {
             let mut command = crate::net::curl();
             command
                 .args(["--connect-timeout", "15", "--speed-limit", "1", "--speed-time", "60"])
-                .args(["--silent", "--show-error", "--fail", "--location"]);
+                .args(["--silent", "--show-error", "--fail", "--location"])
+                .args(["--max-filesize", EPISODE_MOST_BYTES])
+                .arg("--user-agent")
+                .arg(crate::library::coverart::agent());
             if go_on {
                 command.args(["--continue-at", "-"]);
             }
@@ -1364,7 +1450,7 @@ pub fn artwork_path(show: &Show) -> PathBuf {
 pub fn fetch_artwork(show: &Show, artwork: &str) {
     let path = artwork_path(show);
     let url = if show.artwork.is_empty() { artwork.to_string() } else { show.artwork.clone() };
-    if path.is_file() || url.is_empty() {
+    if path.is_file() || url.is_empty() || !crate::net::reachable_from(&show.feed, &url) {
         return;
     }
     picture_worker(url, path);
@@ -1554,11 +1640,11 @@ pub fn episode_art_path(url: &str) -> PathBuf {
 /// Fetch an episode's own picture, once a session at most, where it is not
 /// there yet — for the one looked at and the one playing, not for every row
 /// in a list.
-pub fn fetch_episode_art(url: &str) {
+pub fn fetch_episode_art(url: &str, feed: &str) {
     use std::sync::Mutex;
     static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let path = episode_art_path(url);
-    if url.is_empty() || path.is_file() {
+    if url.is_empty() || path.is_file() || !crate::net::reachable_from(feed, url) {
         return;
     }
     {
@@ -1861,6 +1947,35 @@ mod tests {
         assert_eq!(shows[0].feed, "https://example.org/feed.xml");
         assert_eq!(shows[0].artwork, "https://example.org/a.jpg");
         assert!(shows_in("not json").is_empty());
+    }
+
+    /// Only the newest search waits for the directory's turn.
+    #[test]
+    fn a_search_typed_on_takes_the_waiting_ones_place() {
+        let mut searches = Newest { waiting: false, held: None };
+        assert!(searches.put("k"), "the first waits");
+        assert!(!searches.put("kunst") && !searches.put("kunst und"), "the next leave the waiting to it");
+        assert_eq!(searches.take(), Some("kunst und"));
+        assert!(searches.put("krempel"), "asked meanwhile: the next waits itself");
+    }
+
+    /// Names written down before feeds were read twice over are read so now,
+    /// wherever they stand; the rest stays as it was.
+    #[test]
+    fn names_written_down_escaped_are_read_plain() {
+        let show = Show { title: "Kunst &amp; Krempel".into(), author: "A &amp; B".into(), feed: "f".into(), ..Default::default() };
+        let episode = Fetched { id: "1".into(), title: "Q&amp;A".into(), url: "https://x/a&amp;b.mp3".into(), show: show.clone(), ..Default::default() };
+        let mut kept = Kept { show: vec![show], queue: vec![episode.clone()], starred: vec![episode], ..Default::default() };
+        kept.plain_names();
+        assert_eq!((kept.show[0].title.as_str(), kept.show[0].author.as_str()), ("Kunst & Krempel", "A & B"));
+        assert_eq!((kept.queue[0].title.as_str(), kept.queue[0].show.title.as_str()), ("Q&A", "Kunst & Krempel"));
+        assert_eq!(kept.starred[0].url, "https://x/a&amp;b.mp3", "an address is no name");
+        let again = kept.clone();
+        kept.plain_names();
+        assert_eq!(kept, again);
+        let new = Show { title: "Kunst und Krempel".into(), feed: "f".into(), ..Default::default() };
+        kept.call(&new);
+        assert_eq!((&kept.show[0], &kept.queue[0].show, &kept.starred[0].show), (&new, &new, &new));
     }
 
     #[test]

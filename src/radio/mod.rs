@@ -346,7 +346,10 @@ pub struct Radio {
     /// The songs kept, the newest first.
     pub songs: Vec<Song>,
     /// What the search field asked for last, and what came back.
+    /// First those of one's own it is said of (`own_found`), then the
+    /// directory's.
     pub found: Vec<Station>,
+    own_found: usize,
     /// The keyboard's row among the stations shown.
     pub cursor: usize,
     /// The keyboard's row unmarked, as the library's is once one clicks
@@ -627,7 +630,7 @@ pub fn fetch_site_picture(site: &str, name: &str) -> Option<mpsc::Receiver<Resul
                 let mut any = false;
                 if !named.exists() {
                     let mut best: Option<(u32, Vec<u8>)> = None;
-                    for url in pictures_named_for(&page, &site, &name).into_iter().take(6) {
+                    for url in pictures_named_for(&page, &site, &name).into_iter().filter(|u| crate::net::reachable_from(&site, u)).take(6) {
                         let Ok(bytes) = crate::library::coverart::fetch(&url) else { continue };
                         let Some(side) = image::load_from_memory(&bytes).ok().map(|i| i.width().min(i.height())) else { continue };
                         if side >= LARGE_ENOUGH && best.as_ref().is_none_or(|(b, _)| side > *b) {
@@ -639,7 +642,7 @@ pub fn fetch_site_picture(site: &str, name: &str) -> Option<mpsc::Receiver<Resul
                 }
                 if !path.exists() {
                     let mut found: Vec<(u32, bool, Vec<u8>)> = Vec::new();
-                    for url in icons_named(&page, &site).into_iter().take(ICONS_ASKED) {
+                    for url in icons_named(&page, &site).into_iter().filter(|u| crate::net::reachable_from(&site, u)).take(ICONS_ASKED) {
                         let Ok(bytes) = crate::library::coverart::fetch(&url) else { continue };
                         let Ok(picture) = image::load_from_memory(&bytes) else { continue };
                         let (w, h) = (picture.width(), picture.height());
@@ -862,7 +865,7 @@ pub fn logo_path(station: &Station) -> Option<PathBuf> {
 /// thread of its own; the window shows it once it is there.
 pub fn fetch_logo(station: &Station) {
     let Some(path) = logo_path(station) else { return };
-    if path.exists() {
+    if path.exists() || !crate::net::reachable_from(&station.url, &station.favicon) {
         return;
     }
     let url = station.favicon.clone();
@@ -1060,13 +1063,17 @@ impl Radio {
         self.save();
     }
 
-    /// Ask the directory for `query`, unless it is what was asked last.
+    /// Ask the directory for `query`, unless it is what was asked last. The
+    /// stations kept it is said of stand there at once, and first; settled
+    /// now, so one kept or let go of among those found stays where it is.
     pub fn ask(&mut self, query: &str) {
         let query = query.trim();
         if query == self.asked {
             return;
         }
         self.asked = query.to_string();
+        let others = self.found.split_off(self.own_found.min(self.found.len()));
+        self.own_found = 0;
         if is_address(query) {
             self.found = vec![Station::by_address(query)];
             self.waiting = None;
@@ -1077,7 +1084,36 @@ impl Radio {
             self.waiting = None;
             return;
         }
+        self.found = self.kept_named(query);
+        self.own_found = self.found.len();
+        self.found_besides(others);
         self.waiting = Some(search(query, Reading::Words));
+    }
+
+    /// Those of `stations` not among the found yet, after them.
+    fn found_besides(&mut self, stations: Vec<Station>) {
+        let new: Vec<Station> = stations.into_iter().filter(|s| !self.found.iter().any(|own| own.url == s.url)).collect();
+        self.found.extend(new);
+    }
+
+    /// The stations kept whose name has every word of `query`.
+    fn kept_named(&self, query: &str) -> Vec<Station> {
+        let sought = crate::db::sought::Sought::new(query);
+        self.kept.iter().filter(|s| sought.is_in(&[&s.name])).cloned().collect()
+    }
+
+    /// What the directory found goes under the kept ones already there.
+    /// Where neither has anything, perhaps a slip: the kept ones probably
+    /// meant.
+    fn take_found(&mut self, answer: Vec<Station>) {
+        self.found.truncate(self.own_found);
+        self.found_besides(answer);
+        if self.found.is_empty() {
+            let lines: Vec<String> = self.kept.iter().map(|s| crate::db::sought::line(&[&s.name])).collect();
+            if let Some(meant) = crate::db::sought::meant(&self.asked, &lines) {
+                self.found = self.kept_named(&meant);
+            }
+        }
     }
 
     /// Take in what has come back. An error is handed on, for the status
@@ -1125,7 +1161,14 @@ impl Radio {
         if let Some(waiting) = &self.waiting {
             if let Ok(answer) = waiting.try_recv() {
                 self.waiting = None;
-                self.found = answer?;
+                let (answer, trouble) = match answer {
+                    Ok(answer) => (answer, None),
+                    Err(why) => (Vec::new(), Some(why)),
+                };
+                self.take_found(answer);
+                if let Some(why) = trouble {
+                    return Err(why);
+                }
                 changed = true;
                 self.look_up_missing();
             }
@@ -1358,6 +1401,7 @@ fn ask_at(path: &str, asked: &[(&str, String)]) -> Result<String, String> {
     let mut command = crate::net::curl();
     command
         .args(["--silent", "--show-error", "--fail", "--max-time", "12", "--get"])
+        .args(["--max-filesize", "20000000"])
         .args(["--user-agent", concat!("kessler/", env!("CARGO_PKG_VERSION"))]);
     for (key, value) in asked {
         command.arg("--data-urlencode").arg(format!("{key}={value}"));
@@ -1725,6 +1769,27 @@ mod tests {
         assert_eq!(station.name, "stream.example.org");
         assert!(station.named_by_address());
         assert!(!Station { name: "jazz".into(), ..station }.named_by_address());
+    }
+
+    #[test]
+    fn ones_own_stations_are_found_first() {
+        let station = |name: &str, url: &str| Station { name: name.into(), url: url.into(), ..Station::default() };
+        let kept = vec![station("FIP Cultes", "https://a"), station("NTS 1", "https://b"), station("fip", "https://c")];
+        let mut radio = Radio { kept, asked: "fip".into(), ..Radio::default() };
+        radio.found = radio.kept_named("fip");
+        radio.own_found = radio.found.len();
+        let names = |radio: &Radio| radio.found.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        radio.take_found(vec![station("FIP", "https://c"), station("FIP Rock", "https://d")]);
+        assert_eq!(names(&radio), ["FIP Cultes", "fip", "FIP Rock"], "each once, under the name it has here");
+        radio.kept.clear();
+        radio.take_found(vec![station("FIP Jazz", "https://e")]);
+        assert_eq!(names(&radio), ["FIP Cultes", "fip", "FIP Jazz"]);
+        radio.kept = vec![station("FIP Cultes", "https://a")];
+        (radio.found, radio.own_found, radio.asked) = (Vec::new(), 0, "fip cultse".into());
+        radio.take_found(vec![station("Cultse FM", "https://f")]);
+        assert_eq!(names(&radio), ["Cultse FM"]);
+        radio.take_found(Vec::new());
+        assert_eq!(names(&radio), ["FIP Cultes"]);
     }
 
     #[test]

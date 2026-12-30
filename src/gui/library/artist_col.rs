@@ -97,13 +97,21 @@ pub(super) fn artist_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                     }
                 }
 
-                let trouble = app.artist.trouble.as_ref().filter(|(k, _)| *k == key);
+                let shown_for = std::time::Duration::from_secs(crate::gui::artist::TROUBLE_SECS);
+                let trouble = app
+                    .artist
+                    .trouble
+                    .as_ref()
+                    .filter(|(k, _, at)| *k == key && at.elapsed() < shown_for);
+                if let Some((_, _, at)) = trouble {
+                    ui.ctx().request_repaint_after(shown_for.saturating_sub(at.elapsed()));
+                }
                 if looking {
                     ui.add_space(BLOCK_AIR);
                     let dots = ".".repeat(1 + (ui.input(|i| i.time) / 0.4) as usize % 3);
                     say(ui, width, &format!("{}{}", tr!("lade informationen"), dots), Role::Label, palette.faint, m);
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                } else if let Some((_, why)) = trouble {
+                } else if let Some((_, why, _)) = trouble {
                     ui.add_space(BLOCK_AIR);
                     prose(ui, width, why, Role::Label, palette.faint, m);
                 } else if !info.looked_up.is_empty() && !info.recognised && info.own.is_empty() {
@@ -411,11 +419,13 @@ fn artist_full_picture(app: &GuiApp) -> Option<std::path::PathBuf> {
 /// jacksonville.", „gruppe aus manchester, 1976–1993.", „seit 1986" for one
 /// still going — and MusicBrainz's short note after it, „us soul singer.". A
 /// person's first year is their birth and the second their death, a group's
-/// its beginning and end, as MusicBrainz counts them. „person" says nothing a
-/// name does not; a group, an orchestra, a choir says what it is.
+/// its beginning and end, as MusicBrainz counts them. What a person does
+/// comes first, where it is known, and the note not after it: it says the
+/// same. „person" says nothing a name does not; a group, an orchestra, a choir says what it is.
 fn facts_lines(info: &crate::library::artistinfo::ArtistInfo, with_note: bool) -> (String, String) {
     let kind = info.found.kind.as_str();
-    let person = kind == "person";
+    let jobs = info.jobs();
+    let person = kind == "person" || !jobs.is_empty();
     let what = if person || kind.is_empty() { "" } else { crate::lang::t(kind) };
     let place = info.origin().trim();
     let years = info.active().trim();
@@ -425,6 +435,8 @@ fn facts_lines(info: &crate::library::artistinfo::ArtistInfo, with_note: bool) -
         None => (year(years), None, year(years).is_some() || years.is_empty()),
     };
     let mut parts: Vec<String> = Vec::new();
+    let does = !jobs.is_empty();
+    parts.extend(jobs);
     if person {
         match (&begin, place.is_empty()) {
             (Some(b), false) => parts.push(tr!("geboren {} in {}", b, place)),
@@ -457,7 +469,7 @@ fn facts_lines(info: &crate::library::artistinfo::ArtistInfo, with_note: bool) -
     if !parts.is_empty() {
         sentence = tr!("{}.", parts.join(tr!(", ")));
     }
-    let note = if with_note { crate::gui::theme::lower(info.found.disambiguation.trim()) } else { String::new() };
+    let note = if with_note && !does { crate::gui::theme::lower(info.found.disambiguation.trim()) } else { String::new() };
     if !note.is_empty() {
         if !sentence.is_empty() {
             sentence.push(' ');
@@ -497,6 +509,9 @@ fn sources(info: &crate::library::artistinfo::ArtistInfo, picture: bool, full: b
     }
     if facts && !info.found.mbid.is_empty() {
         out.push((format!("{}: musicbrainz", tr!("eckdaten")), format!("https://musicbrainz.org/artist/{}", info.found.mbid)));
+    }
+    if facts && !info.found.item.is_empty() && !info.jobs().is_empty() {
+        out.push((format!("{}: wikidata", tr!("beruf")), format!("https://www.wikidata.org/wiki/{}", info.found.item)));
     }
     out
 }
@@ -799,6 +814,14 @@ mod facts_sentence {
         assert_eq!(said("person", "Jacksonville", "1962–", "US soul singer"), "geboren 1962 in Jacksonville. us soul singer.");
         assert_eq!(said("person", "Memphis", "1946–1994", ""), "geboren 1946 in Memphis, gestorben 1994.");
         assert_eq!(said("person", "", "", ""), "");
+        let mut info = ArtistInfo::default();
+        info.found.kind = "person".into();
+        info.found.origin = "Danzig".into();
+        info.found.active = "1990–".into();
+        info.found.disambiguation = "Polish pianist".into();
+        info.found.jobs = Some(vec!["Q486748".into()]);
+        info.found.form = "f".into();
+        assert_eq!(super::facts_lines(&info, true).0, "pianistin, geboren 1990 in Danzig.");
         assert_eq!(said("gruppe", "Manchester", "1976–1993", ""), "gruppe aus Manchester, 1976–1993.");
         assert_eq!(said("gruppe", "Edinburgh", "1986–", ""), "gruppe aus Edinburgh, seit 1986.");
         assert_eq!(said("", "Berlin", "seit den achtzigern", ""), "aus Berlin, seit den achtzigern.");

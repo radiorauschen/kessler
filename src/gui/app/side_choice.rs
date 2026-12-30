@@ -71,7 +71,7 @@ fn choices(view: View, split: bool, all: bool, of: Beside) -> Vec<Beside> {
         (View::Music, Beside::Side(Queue | Lists)) if split => sides(&LEFT),
         _ if all => Vec::new(),
         (View::Radio, _) => {
-            let mut list = sides(&SIDE);
+            let mut list = sides(&[Artist, Lyrics, Equalizer, Log]);
             list.insert(1, Beside::Songs);
             list
         }
@@ -80,7 +80,32 @@ fn choices(view: View, split: bool, all: bool, of: Beside) -> Vec<Beside> {
     }
 }
 
+/// The columns a view can have beside its own, for the rows that open them:
+/// the lists and the queue, then the side. Without the radio's kept songs,
+/// which are a filter there, and the iPod's column, which has no key.
+fn to_open(view: View) -> Vec<Vec<Beside>> {
+    let all = choices(view, false, false, Beside::Side(Fourth::Artist)).into_iter().filter(|of| *of != Beside::Songs);
+    let (mut left, side): (Vec<_>, Vec<_>) = all.partition(|of| matches!(of, Beside::Side(Fourth::Queue | Fourth::Lists)));
+    left.reverse();
+    [left, side].into_iter().filter(|block| !block.is_empty()).collect()
+}
+
 impl GuiApp {
+    /// [`to_open`], in this view.
+    pub(in crate::gui) fn columns_to_open(&self) -> Vec<Vec<Beside>> {
+        to_open(self.view_shown())
+    }
+
+    /// Whether `of` has its column in this view now.
+    pub(in crate::gui) fn stands_beside(&self, of: Beside) -> bool {
+        match of {
+            Beside::Songs => self.radio_songs_open,
+            Beside::Side(Fourth::Queue) if !self.showing_podcasts() => self.queue_open(),
+            Beside::Side(Fourth::Lists) => self.lists_open(),
+            Beside::Side(side) => self.in_sight(side),
+        }
+    }
+
     /// What can stand where `of` stands, itself among them.
     pub(in crate::gui) fn side_choices(&self, of: Beside) -> Vec<Beside> {
         choices(self.view_shown(), self.split(), self.all_sides(), of)
@@ -294,11 +319,20 @@ mod tests {
         assert_eq!(names(View::Music, true, false, side(Fourth::Log)), "iyozt");
         assert_eq!(names(View::Music, true, true, side(Fourth::Lists)), "wu");
         assert_eq!(names(View::Music, true, true, side(Fourth::Log)), "");
-        assert_eq!(names(View::Radio, false, false, Beside::Songs), "iuyozt");
+        assert_eq!(names(View::Radio, false, false, Beside::Songs), "iuyzt");
         assert_eq!(names(View::Radio, true, true, Beside::Songs), "");
         assert_eq!(names(View::Podcasts, true, true, side(Fourth::Queue)), "wizt");
         assert_eq!(names(View::Ipod, false, false, side(Fourth::Lyrics)), "iyozt");
         assert_eq!(names(View::Ipod, false, false, side(Fourth::Device)), "");
+    }
+
+    #[test]
+    fn each_view_offers_the_columns_it_can_have() {
+        let keys = |view| to_open(view).into_iter().map(|block| block.into_iter().map(Beside::key).collect::<String>()).collect::<Vec<_>>();
+        assert_eq!(keys(View::Music), ["uw", "iyozt"]);
+        assert_eq!(keys(View::Radio), ["iyzt"]);
+        assert_eq!(keys(View::Podcasts), ["w", "izt"]);
+        assert_eq!(keys(View::Ipod), ["iyozt"]);
     }
 
     #[test]

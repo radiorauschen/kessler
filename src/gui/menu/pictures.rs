@@ -72,6 +72,16 @@ fn raster(ui: &crate::config::UiConfig) -> Screen {
     }
 }
 
+/// What the row that opens the page says: how pictures are drawn and, screened,
+/// by which raster too. A raster's name alone („zhou-fang") would not say what
+/// it is one of. As on the iPhone.
+pub(super) fn said(ui: &crate::config::UiConfig) -> String {
+    match Style::of(ui) {
+        Style::Dots => format!("{}, {}", tr!("raster"), crate::lang::t(raster(ui).name())),
+        style => style.said().to_string(),
+    }
+}
+
 pub(super) fn pictures_page(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     let style = Style::of(&app.config.ui);
     let dots = raster(&app.config.ui);
@@ -266,5 +276,18 @@ mod tests {
             assert_eq!(raster(&ui), Screen::Atkinson);
         }
         assert_eq!(ui.dither_method, "atkinson");
+    }
+
+    #[test]
+    fn the_row_names_the_style_and_then_the_raster() {
+        let mut ui = crate::config::UiConfig::default();
+        for screen in Screen::ALL.into_iter().filter(|screen| screen.has_dots()) {
+            ui.dither_method = screen.name().into();
+            assert_eq!(said(&ui), format!("raster, {}", screen.name()));
+        }
+        Style::Tinted.store(&mut ui);
+        assert_eq!(said(&ui), "eingefärbt");
+        Style::Original.store(&mut ui);
+        assert_eq!(said(&ui), "im original");
     }
 }

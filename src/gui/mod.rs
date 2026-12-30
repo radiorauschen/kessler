@@ -458,6 +458,14 @@ impl Hunted {
             Self::Genres => "genres",
         }
     }
+
+    /// What the log files it under.
+    fn kind(self) -> log::Kind {
+        match self {
+            Self::Years => log::Kind::Year,
+            Self::Genres => log::Kind::Genre,
+        }
+    }
 }
 
 /// What was found for one record.
@@ -689,6 +697,39 @@ impl ListSort {
             Self::Descending => "↑",
             Self::Added => tr!("zuletzt"),
             Self::Year | Self::YearBack => "",
+        }
+    }
+}
+
+/// The track list's columns and the three orders as the settings name them:
+/// what the window keeps of its own beside the settings, read from them as it
+/// opens and again once they are set back.
+struct ShelfAsSet {
+    columns: columns::TrackColumns,
+    artists: ListSort,
+    albums: ListSort,
+    sort: SortField,
+    order: SortOrder,
+}
+
+impl ShelfAsSet {
+    fn of(ui: &crate::config::UiConfig) -> Self {
+        let columns = columns::TrackColumns::from_names(&ui.track_columns);
+        let (sort, order) = match track_order_from_key(&ui.track_order) {
+            Some((field, order))
+                if matches!(field, SortField::Artist | SortField::Title)
+                    || columns::TrackColumn::ALL.iter().any(|c| columns.contains(*c) && c.sort_field() == field) =>
+            {
+                (field, order)
+            }
+            _ => (SortField::Artist, SortOrder::Ascending),
+        };
+        Self {
+            columns,
+            artists: ListSort::from_key(&ui.artist_order, false),
+            albums: ListSort::from_key(&ui.album_order, true),
+            sort,
+            order,
         }
     }
 }
@@ -1007,6 +1048,10 @@ pub struct GuiApp {
     /// clicked says it as well, which is where anybody who clicked it is
     /// looking.
     pub backup_said: Option<String>,
+    /// What saving the device's report came to, and what tidying it did, said
+    /// under their rows while the menu is open, for the same reason.
+    pub report_said: Option<String>,
+    pub tidy_said: Option<String>,
     /// The device's new name, while it is being typed in the device
     /// column — see [`GuiApp::rename_device`].
     pub naming_device: Option<tagedit::Entry>,
@@ -1185,6 +1230,12 @@ pub struct GuiApp {
     /// Tracks the filter matches across the whole library. Equal to
     /// `total_tracks` when nothing is filtered.
     pub matching_tracks: u32,
+    /// How many records the search finds across the library, or all of them
+    /// with nothing typed: the figure beside „alle alben".
+    pub matching_albums: usize,
+    /// What was typed and what was probably meant by it, where the words as
+    /// typed are found nowhere in the library.
+    meant: Option<(String, String)>,
 
     pub artist_index: usize,
     pub album_index: usize,
@@ -1199,6 +1250,18 @@ pub struct GuiApp {
     /// The keyboard on a name beside the filter that holds, that name not
     /// chosen.
     doorstep: app::doorstep::Doorstep,
+    /// The keyboard in the filters' own column, where it was put there.
+    pub(in crate::gui) nav_hand: Option<app::NavHand>,
+    /// It has just moved there: the row comes into sight as it is drawn.
+    pub(in crate::gui) nav_follow: bool,
+    /// Whether the names have their column beside the filters', where those
+    /// have one: only once „alle künstler:innen" is chosen there, not on
+    /// opening the window — see `GuiApp::names_shown`.
+    names_open: bool,
+    /// Whether a genre was chosen in their column since it opened: beside the
+    /// filters' own column the records come only then — see
+    /// `GuiApp::after_the_names_away`.
+    genre_picked: bool,
     /// How many tracks „zuletzt" has fetched beyond its length, by
     /// scrolling to its end; back to none once another row is chosen.
     pub recent_more: usize,
@@ -1410,6 +1473,9 @@ pub struct GuiApp {
     /// The station whose answer has been written in the log, so it is written
     /// once.
     station_noted: Option<String>,
+    /// The trouble with last.fm last written in the log, until something gets
+    /// through again.
+    lastfm_said: Option<String>,
     /// The station whose tuning in is written down already — see
     /// `radio::tuned`.
     station_tuned: Option<String>,
@@ -1424,6 +1490,13 @@ pub struct GuiApp {
     /// The programme of the station on the air, where it publishes one: kept
     /// while it plays, in the library too.
     pub(in crate::gui) programme: Option<Box<crate::radio::programme::Programme>>,
+    /// The station whose page is open: chosen with a click or the keyboard
+    /// among the stations. A click opens the page; only „abspielen" there
+    /// (or a double click, or enter) plays it.
+    pub(in crate::gui) station_looked: Option<crate::radio::Station>,
+    /// The programme of the station looked at while it is not the one on
+    /// the air, asked for as long as its page is open.
+    pub(in crate::gui) looked_programme: Option<Box<crate::radio::programme::Programme>>,
     /// Where the window was when it was last looked at, and since when it has
     /// been standing still there — see [`GuiApp::remember_window`].
     window_was: Option<[f32; 4]>,
@@ -1456,9 +1529,18 @@ pub struct GuiApp {
     /// stations, and on which of its rows — what was heard, then the songs
     /// kept.
     pub radio_heard_keys: Option<usize>,
+    /// On the radio, whether the keyboard is on the station's page, between
+    /// the stations and „gerade gehört".
+    pub(in crate::gui) radio_page_keys: bool,
     /// On the radio, whether the songs kept stand in a column of their own
     /// beside the programme.
     pub radio_songs_open: bool,
+    /// On the radio, whether the songs kept stand in the stations' place: their
+    /// filter chosen where the filters have a column of their own.
+    pub radio_songs_here: bool,
+    /// On the radio, whether the keyboard is in the column of lands or genres
+    /// that stands before the stations of the one chosen.
+    pub radio_on_the_list: bool,
     /// The column that lists what else could stand in its place, while one
     /// does.
     pub(in crate::gui) side_choice: Option<app::SideChoice>,
@@ -1615,8 +1697,8 @@ impl GuiApp {
             config.ui.typeface = theme::PREFERRED.to_string();
         }
         theme::set_face(&config.ui);
-        let chosen = theme::the_typeface(&families, &config.ui.typeface);
         theme::set_light_ground(!palette.is_dark());
+        let chosen = theme::the_typeface(&families, &config.ui.typeface, &config.ui);
         let (font_source, font_fallback) = theme::install_fonts(
             ctx,
             chosen.as_ref().map(|c| c.regular.as_str()),
@@ -1631,23 +1713,7 @@ impl GuiApp {
         crate::media::on_wake(move || wake.request_repaint());
         theme::install_style(ctx, &palette);
 
-        let config_columns = config.ui.track_columns.clone();
-        let artist_order = ListSort::from_key(&config.ui.artist_order, false);
-        let album_order = ListSort::from_key(&config.ui.album_order, true);
-        let (track_sort, track_direction) = {
-            let shown = columns::TrackColumns::from_names(&config_columns);
-            match track_order_from_key(&config.ui.track_order) {
-                Some((field, order))
-                    if matches!(field, SortField::Artist | SortField::Title)
-                        || columns::TrackColumn::ALL
-                            .iter()
-                            .any(|c| shown.contains(*c) && c.sort_field() == field) =>
-                {
-                    (field, order)
-                }
-                _ => (SortField::Artist, SortOrder::Ascending),
-            }
-        };
+        let shelf = ShelfAsSet::of(&config.ui);
         let config_for_lastfm = config.lastfm.clone();
         let queue_path = config.scrobble_queue_path();
         let artwork_dir = config.artwork_dir();
@@ -1684,6 +1750,8 @@ impl GuiApp {
             prewarmed: None,
             forget_asked: None,
             backup_said: None,
+            report_said: None,
+            tidy_said: None,
             naming_device: None,
             naming_station: None,
             picking_station_picture: None,
@@ -1742,11 +1810,14 @@ impl GuiApp {
             radio_heard: None,
             aired: Vec::new(),
             station_noted: None,
+            lastfm_said: None,
             station_tuned: None,
             radio_follow: false,
             radio_paused_since: None,
             spins: None,
             programme: None,
+            station_looked: None,
+            looked_programme: None,
             source: Source::default(),
             device_matching: 0,
             device_watch: None,
@@ -1762,15 +1833,21 @@ impl GuiApp {
             guests: Default::default(),
             total_tracks: 0,
             total_albums: 0,
+            matching_albums: 0,
             total_seconds: 0.0,
             total_bytes: 0,
             matching_tracks: 0,
+            meant: None,
             artist_index: 0,
             album_index: 0,
             track_index: 0,
             focus: Column::Artists,
             untouched: true,
             doorstep: Default::default(),
+            nav_hand: None,
+            nav_follow: false,
+            names_open: false,
+            genre_picked: false,
             recent_more: 0,
             recent_albums: Vec::new(),
             recent_taken: 0,
@@ -1799,12 +1876,12 @@ impl GuiApp {
             cover_pick: None,
             details: None,
             tag_hunt: None,
-            sort: track_sort,
+            sort: shelf.sort,
             track_heads: Vec::new(),
-            order: track_direction,
-            artist_sort: artist_order,
-            album_sort: album_order,
-            columns: columns::TrackColumns::from_names(&config_columns),
+            order: shelf.order,
+            artist_sort: shelf.artists,
+            album_sort: shelf.albums,
+            columns: shelf.columns,
             cover_cache: covers::CoverCache::new(artwork_dir),
             narrow: false,
             filters_at: None,
@@ -1836,7 +1913,10 @@ impl GuiApp {
             filter_marked: false,
             filter_caret: None,
             radio_heard_keys: None,
+            radio_page_keys: false,
             radio_songs_open: false,
+            radio_songs_here: false,
+            radio_on_the_list: false,
             side_choice: None,
             opened_beside: None,
             before_the_fourth: Column::Tracks,
@@ -1905,9 +1985,7 @@ impl GuiApp {
         };
         app.apply_leveling();
         app.apply_eq();
-        if app.config.ui.start_on_recent && app.config.ui.show_recent {
-            app.artist_index = ArtistRow::Recent.index();
-        }
+        app.go_home();
         app.reload_all()?;
 
         if !app.player.is_audio_available() {
@@ -1939,13 +2017,17 @@ impl GuiApp {
         self.total_tracks = self.db.track_count()?;
         self.total_albums = self.db.get_albums(None, None)?.len();
         (self.total_seconds, self.total_bytes) = self.db.library_totals()?;
-        let query = self.query();
-        self.matching_tracks = self.db.track_count_matching(query.as_deref())?;
-        self.device_matching = self
-            .attached
-            .as_ref()
-            .map(|d| d.matching(query.as_deref()))
-            .unwrap_or(0);
+        self.meant = None;
+        self.count_matching()?;
+        if let Some(typed) = self.query().filter(|_| self.matching_tracks == 0 && self.device_matching == 0) {
+            let mut lines = self.db.search_lines()?;
+            lines.extend(self.attached.iter().flat_map(|d| d.search_lines()));
+            if let Some(meant) = crate::db::sought::meant(&typed, &lines) {
+                self.meant = Some((typed, meant));
+                self.count_matching()?;
+            }
+        }
+        let query = self.library_query();
 
         self.lists = self.db.playlists_with_counts()?;
         self.artists = match (self.showing_ipod(), self.artist_sort) {
@@ -1964,6 +2046,10 @@ impl GuiApp {
             self.compilation_records()?
         } else {
             Vec::new()
+        };
+        self.matching_albums = match query.as_deref() {
+            Some(typed) if !self.showing_ipod() => self.db.get_albums(None, Some(typed))?.len(),
+            _ => self.total_albums,
         };
         self.reload_genres(query.as_deref())?;
         self.reload_dependent()
@@ -2004,9 +2090,14 @@ impl GuiApp {
         self.artist_sort = self.artist_sort.next();
         self.remember_orders();
         self.scroll_to = Some(Column::Artists);
-        let row = ArtistRow::at(self.artist_index);
         self.reload_all()?;
-        if let (ArtistRow::Named(_), Some(name)) = (row, kept) {
+        self.find_the_name_again(kept)
+    }
+
+    /// The name chosen before the names were read in another order, wherever
+    /// it stands now; nothing where none was chosen.
+    fn find_the_name_again(&mut self, kept: Option<String>) -> Result<()> {
+        if let Some(name) = kept {
             let key = crate::db::sort_key(&name);
             let names: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
             let found = artist_row_for(&names, &key);
@@ -2055,11 +2146,29 @@ impl GuiApp {
             .map(str::to_string)
     }
 
+    /// The filter as the library takes it: as typed or, where that finds
+    /// nothing, what was probably meant ([`crate::db::sought::meant`]).
+    fn library_query(&self) -> Option<String> {
+        let typed = self.query()?;
+        Some(match &self.meant {
+            Some((of, meant)) if *of == typed => meant.clone(),
+            _ => typed,
+        })
+    }
+
+    /// How much of the library and of the device the filter leaves standing.
+    fn count_matching(&mut self) -> Result<()> {
+        let query = self.library_query();
+        self.matching_tracks = self.db.track_count_matching(query.as_deref())?;
+        self.device_matching = self.attached.as_ref().map(|d| d.matching(query.as_deref())).unwrap_or(0);
+        Ok(())
+    }
+
     /// Albums and tracks follow whatever is selected to their left.
     pub fn reload_dependent(&mut self) -> Result<()> {
         let artist = self.selected_artist();
         let album = self.selected_album();
-        let query = self.query();
+        let query = self.library_query();
         let query = query.as_deref();
 
         let recent = self.showing_recent();
@@ -2320,7 +2429,7 @@ impl GuiApp {
     /// moved.
     pub(in crate::gui) fn fetch_more_recent(&mut self) -> Result<()> {
         self.recent_more += crate::config::RECENT_SHOWN;
-        let query = self.query();
+        let query = self.library_query();
         let query = query.as_deref();
         if self.merged() {
             let mut tracks = std::mem::take(&mut self.tracks);

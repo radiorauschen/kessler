@@ -772,7 +772,7 @@ impl GuiApp {
         let track = self.player.current_track()?;
         let episode = self.podcasts.playing_from.as_ref().filter(|(e, _)| self.playing_this_episode(&e.id));
         if let Some((episode, show)) = episode {
-            crate::podcast::fetch_episode_art(&episode.artwork);
+            crate::podcast::fetch_episode_art(&episode.artwork, &show.feed);
             return Some(crate::media::NowPlaying {
                 playing: state == PlaybackState::Playing,
                 title: track.display_title().to_string(),

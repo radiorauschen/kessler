@@ -6,14 +6,15 @@
 //! is nothing to look for among the followed.
 
 use super::{Episode, Show};
+use crate::db::sought::Sought;
 
 /// The search field as the podcasts read it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Query {
     /// What was typed, trimmed: what the directory is asked.
     pub term: String,
-    /// The term's words, folded, every one of which has to be there.
-    words: Vec<String>,
+    /// The term's words, every one of which has to be there.
+    sought: Sought,
     address: bool,
 }
 
@@ -24,8 +25,13 @@ impl Query {
         if term.is_empty() {
             return None;
         }
-        let words = folded(term).split_whitespace().map(str::to_string).collect();
-        Some(Query { term: term.to_string(), words, address: super::is_address(term) })
+        Some(Query { term: term.to_string(), sought: Sought::new(term), address: super::is_address(term) })
+    }
+
+    /// The same, looking through the podcasts followed for what was probably
+    /// meant ([`crate::db::sought::meant`]).
+    pub fn meaning(&self, meant: &str) -> Query {
+        Query { sought: Sought::new(meant), ..self.clone() }
     }
 
     /// Whether the podcasts followed and their episodes are looked through:
@@ -35,28 +41,15 @@ impl Query {
     }
 
     pub fn show_matches(&self, show: &Show) -> bool {
-        self.all_in(&[&show.title, &show.author])
+        self.sought.is_in(&[&show.title, &show.author])
     }
 
     /// The podcast's name counts as the episode's own words: a podcast
     /// found by its name and chosen lists its episodes rather than none, and
     /// „nation klima" finds that podcast's episodes about the climate.
     pub fn episode_matches(&self, episode: &Episode, show: &Show) -> bool {
-        self.all_in(&[&episode.title, &episode.about, &show.title])
+        self.sought.is_in(&[&episode.title, &episode.about, &show.title])
     }
-
-    /// Whether every word stands somewhere in `texts`, each anywhere.
-    fn all_in(&self, texts: &[&str]) -> bool {
-        let texts: Vec<String> = texts.iter().map(|t| folded(t)).collect();
-        self.words.iter().all(|w| texts.iter().any(|t| t.contains(w.as_str())))
-    }
-}
-
-/// Text as it is compared: small, and without the marks over letters, so
-/// that „sendung" finds „Séndung" and „muller" finds „Müller".
-fn folded(text: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    text.nfkd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
 #[cfg(test)]
@@ -106,5 +99,15 @@ mod tests {
         assert!(!q.episode_matches(&episode("Folge 13", "Über Wahlen."), &ldn));
         assert!(Query::parse("nation klima").unwrap().episode_matches(&episode("Folge 12", "Heute über das Klima."), &ldn));
         assert!(!Query::parse("welt klima").unwrap().episode_matches(&episode("Folge 12", "Heute über das Klima."), &ldn));
+    }
+
+    #[test]
+    fn a_slip_keeps_the_term() {
+        let q = Query::parse("lage der naton").unwrap();
+        let ldn = show("Lage der Nation", "");
+        assert!(!q.show_matches(&ldn));
+        let meant = q.meaning("lage der nation");
+        assert!(meant.show_matches(&ldn) && meant.at_home());
+        assert_eq!(meant.term, "lage der naton", "the directory is not asked anew");
     }
 }

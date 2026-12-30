@@ -1,7 +1,7 @@
 //! kessler in the macOS menu bar: the app's icon made small, as the input
 //! menu's „A" is — a rounded box, a square the k cut out of it.
 //!
-//! Two steps, chosen under darstellung → menüleiste → `anzeige`: `aus`, nothing
+//! Two steps, chosen under darstellung → symbol in der menüleiste → `anzeige`: `aus`, nothing
 //! there and nothing spent, and `k`. Each drew a new picture for the menu bar
 //! many times a second, and the menu bar redrew it, which cost more than a
 //! third of a core while music played.

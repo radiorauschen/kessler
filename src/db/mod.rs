@@ -1,6 +1,7 @@
 pub mod filters;
 pub mod loudness;
 pub mod models;
+pub mod sought;
 
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use models::*;
 /// Bumped whenever [`search_text`] or [`sort_key`] changes what it produces, so
 /// that every existing database rewrites its derived columns instead of quietly
 /// keeping values the new queries can no longer match.
-const SEARCH_TEXT_VERSION: &str = "3";
+const SEARCH_TEXT_VERSION: &str = "4";
 
 /// The order a list of albums comes back in. See [`Database::get_albums`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -934,6 +935,14 @@ impl Database {
         Ok(keys)
     }
 
+    /// Every track as the search looks through it, for [`sought::meant`]:
+    /// asked only once something was typed that finds nothing.
+    pub fn search_lines(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT search_text FROM tracks")?;
+        let lines = stmt.query_map([], |row| row.get::<_, String>(0))?.filter_map(|r| r.ok()).collect();
+        Ok(lines)
+    }
+
     pub fn track_count_matching(&self, filter: Option<&str>) -> Result<u32> {
         let patterns = filter_patterns(filter);
         let sql = format!(
@@ -1322,25 +1331,24 @@ pub fn shelf_key(text: &str) -> (u8, String) {
 }
 
 /// The haystack stored alongside every track.
-///
-/// The separator is a character no tag will contain, so a word cannot match
-/// across the seam between, say, an album's last letter and a title's first.
 fn search_text(title: &str, artist: &str, album_artist: &str, album: &str) -> String {
-    fold(&format!("{title}\u{1}{artist}\u{1}{album_artist}\u{1}{album}"))
+    sought::stored(&[title, artist, album_artist, album])
 }
 
 /// Turn a typed query into one `LIKE` pattern per word.
 ///
-/// Words are ANDed: "bjork homo" finds Homogenic and nothing else. Whitespace
-/// only, so a query that is all spaces filters nothing rather than everything.
+/// Words are ANDed: "bjork homo" finds Homogenic and nothing else. A query
+/// that is all spaces filters nothing rather than everything. Which words
+/// count, and how they are folded, says [`sought::Sought`].
 fn filter_patterns(query: Option<&str>) -> Vec<String> {
     let Some(query) = query else {
         return Vec::new();
     };
-    query
-        .split_whitespace()
+    sought::Sought::new(query)
+        .words()
+        .iter()
         .map(|word| {
-            let escaped = fold(word)
+            let escaped = word
                 .replace('\\', "\\\\")
                 .replace('%', "\\%")
                 .replace('_', "\\_");
@@ -2130,6 +2138,7 @@ mod filter_tests {
         assert_eq!(titles(&db, "björk homogenic").len(), 2);
         assert_eq!(titles(&db, "björk async"), Vec::<String>::new());
         assert_eq!(titles(&db, "homogenic björk").len(), 2);
+        assert_eq!(titles(&db, "björk - jóga"), vec!["Jóga"]);
     }
 
     /// A query is text, not a pattern: the wildcards belong to us.

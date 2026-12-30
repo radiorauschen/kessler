@@ -45,7 +45,7 @@ const SQUARE_WITHIN: f32 = 0.05;
 /// page, under its title: as wide as the column up to this.
 pub(super) const PAGE_PICTURE_MOST: f32 = 176.0;
 
-/// How tall a picture on an episode's page is at most, by the column's width:
+/// How tall a picture from an episode's notes is at most, by the column's width:
 /// a picture far taller than wide stands narrower rather than running on.
 const PICTURE_MOST_TALL: f32 = super::artist_col::INFO_PICTURE_MOST_TALL;
 
@@ -119,96 +119,222 @@ enum Asked {
     Unpick,
 }
 
-/// The view's columns, side by side across `full_width`.
-/// The podcasts' row. `base`, how tall the columns are above the foot;
-/// `reach`, how far down column `n` of `width`, starting where the layout
-/// stands, may go — into the foot where nothing is written under it.
+/// Whether the podcasts' row asks for its fourth column, room or none.
+pub(super) fn podcast_queue_wished(app: &GuiApp) -> bool {
+    let carrying = matches!(app.dragging, Some(crate::gui::Dragged::Episodes(_)));
+    app.config.ui.podcast_queue || app.log_open || app.eq_open || app.podcasts.info_open || carrying
+}
+
+/// How far the podcasts' columns have come in, each from 0 to 1: the podcasts
+/// where the filters have a column of their own, the episodes, the episode's
+/// page.
+///
+/// The episodes are away with „alle abos" and none chosen: a podcast chosen
+/// there brings them in as the side comes, „alle abos" chosen again takes
+/// them away the same way. The podcasts' column goes the same way when
+/// another filter is chosen after a podcast. The page comes with an episode
+/// chosen and goes with the last, or always stands where the filters are over
+/// the podcasts. A filter that only puts something else beside the filters —
+/// „alle abos" after „neueste" — a search, the filters gone into their own
+/// column or out of it, or the podcasts just come back changes it at once.
+fn podcast_slides(app: &GuiApp, ctx: &egui::Context) -> [f32; 3] {
+    #[derive(Clone, Copy, PartialEq)]
+    struct Stood {
+        searched: bool,
+        apart: bool,
+        page_stays: bool,
+        shows: bool,
+        episodes: bool,
+    }
+    #[derive(Clone, Copy)]
+    struct Snap {
+        /// All of the row, and only the first two columns.
+        all: bool,
+        lists: bool,
+    }
+    let (shows, episodes) = (app.shows_shown(), !app.episodes_away());
+    let now = Stood { searched: app.podcasts.search.is_some(), apart: app.filters_at.is_some(), page_stays: app.episode_page_stays(), shows, episodes };
+    let count = |s: Stood| u8::from(s.shows) + u8::from(s.episodes);
+    let pass = ctx.cumulative_pass_nr();
+    let id = egui::Id::unique("podcast-episodes-stood");
+    let before: Option<(Stood, u64, Snap)> = ctx.data(|d| d.get_temp(id));
+    let changed = |was: Stood| {
+        let all = was.searched != now.searched || was.apart != now.apart || was.page_stays != now.page_stays;
+        Snap { all, lists: all || (was != now && count(was) == count(now)) }
+    };
+    let snap = match before {
+        Some((was, at, snap)) if at == pass => {
+            let since = changed(was);
+            Snap { all: snap.all || since.all, lists: snap.lists || since.lists }
+        }
+        Some((was, at, _)) if at + 1 >= pass => changed(was),
+        _ => Snap { all: true, lists: true },
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (now, pass, snap)));
+    [
+        slide(ctx, egui::Id::unique("podcast-shows-open"), shows, snap.lists),
+        slide(ctx, egui::Id::unique("podcast-episodes-here"), episodes, snap.lists),
+        slide(ctx, egui::Id::unique("podcast-page-open"), app.episode_page_shown(), snap.all),
+    ]
+}
+
+/// Whether the podcasts' queue had room the last time their row was drawn.
+fn queue_fits_id() -> egui::Id {
+    egui::Id::unique("podcast-queue-fits")
+}
+
+/// How many columns of the podcasts' row stand right of the filters, as far as
+/// each has slid in. The same slides as [`podcast_row`] asks for.
+pub(super) fn podcast_columns_after(app: &GuiApp, ctx: &egui::Context) -> f32 {
+    let fits = ctx.data(|d| d.get_temp::<bool>(queue_fits_id())).unwrap_or(true);
+    let queue = slide(ctx, egui::Id::unique("podcast-queue-open"), podcast_queue_wished(app) && fits, false);
+    podcast_slides(app, ctx).iter().sum::<f32>() + queue
+}
+
+/// One column of the row, by its place among all four — the podcasts 0, the
+/// episodes 1, the episode 2, the queue 3 —, as the keyboard and the widths
+/// dragged count them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Standing {
+    place: usize,
+    /// How far it has slid in.
+    slid: f32,
+}
+
+/// How wide the columns at `places` are in `full` with all of them in: as
+/// dragged (`shares`, by place), else as wide as each other. The last takes
+/// what the others leave, and none goes under the least.
+fn podcast_widths(places: &[usize], shares: &[f32], full: f32, gap: f32) -> Vec<f32> {
+    let min = crate::gui::theme::MIN_NAME_COLUMN;
+    let count = places.len();
+    let even = crate::gui::theme::even_columns(count, full, gap);
+    let mut widths = vec![even; count];
+    let Some(last) = count.checked_sub(1) else { return widths };
+    for (width, place) in widths.iter_mut().zip(places).take(last) {
+        if let Some(share) = shares.get(*place).copied().filter(|s| *s > 0.0) {
+            *width = (share * full).max(min);
+        }
+    }
+    let room = (full - gap * last as f32 - min).max(0.0);
+    let others: f32 = widths[..last].iter().sum();
+    if others > room && others > 0.0 {
+        widths[..last].iter_mut().for_each(|width| *width = (*width * room / others).max(min.min(room / last as f32)));
+    }
+    let others: f32 = widths[..last].iter().sum();
+    widths[last] = (full - gap * last as f32 - others).max(min);
+    widths
+}
+
+/// The room each column of `row` has now, and the width it is drawn at: the
+/// same where it has slid in all the way, less room while it is on its way.
+fn podcast_room(row: &[Standing], shares: &[f32], full: f32, gap: f32) -> Vec<(f32, f32)> {
+    let places: Vec<usize> = row.iter().map(|c| c.place).collect();
+    let whole = podcast_widths(&places, shares, full, gap);
+    let on_its_way = |c: &Standing| c.slid < 1.0;
+    let Some(last) = row.iter().rposition(|c| !on_its_way(c)).filter(|_| row.iter().any(on_its_way)) else {
+        return whole.into_iter().map(|w| (w, w)).collect();
+    };
+    let slid: f32 = row.iter().map(|c| c.slid).sum();
+    let left = full - gap * (slid - 1.0);
+    if !places.iter().any(|place| shares.get(*place).is_some_and(|s| *s > 0.0)) {
+        let each = left / slid;
+        return row.iter().zip(whole).map(|(c, w)| if on_its_way(c) { (each * c.slid, w) } else { (each, each) }).collect();
+    }
+    let staying: Vec<usize> = row.iter().filter(|c| !on_its_way(c)).map(|c| c.place).collect();
+    let without = podcast_widths(&staying, shares, full, gap);
+    let moving = row.len() - staying.len();
+    let t = row.iter().filter(|c| on_its_way(c)).map(|c| c.slid).sum::<f32>() / moving as f32;
+    let mut rooms: Vec<(f32, f32)> = row
+        .iter()
+        .zip(whole)
+        .map(|(c, w)| {
+            if on_its_way(c) {
+                return (w * c.slid, w);
+            }
+            let from = staying.iter().position(|place| *place == c.place).map_or(w, |at| without[at]);
+            let now = from + (w - from) * t;
+            (now, now)
+        })
+        .collect();
+    let others: f32 = rooms.iter().enumerate().filter(|(i, _)| *i != last).map(|(_, r)| r.0).sum();
+    let rest = (left - others).max(0.0);
+    rooms[last] = (rest, rest);
+    rooms
+}
+
+/// The podcasts' row, side by side across `full_width`. `base`, how tall the
+/// columns are above the foot; `reach`, how far down column `n` of `width`,
+/// starting where the layout stands, may go — into the foot where nothing is
+/// written under it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn podcast_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, full_width: f32, narrow: bool, base: f32, reach: &dyn Fn(&Ui, usize, f32) -> f32) {
     let gap = m.column_gap;
     let min = crate::gui::theme::MIN_NAME_COLUMN;
     let carrying = matches!(app.dragging, Some(crate::gui::Dragged::Episodes(_)));
-    let with_queue = (app.config.ui.podcast_queue || app.log_open || app.eq_open || app.podcasts.info_open || carrying) && crate::gui::theme::even_columns(4, full_width, gap) > min;
-    let count = if with_queue { 4 } else { 3 };
-    let widths_for = |count: usize| -> Vec<f32> {
-        let even = crate::gui::theme::even_columns(count, full_width, gap);
-        let mut widths = vec![even; count];
-        for (i, width) in widths.iter_mut().enumerate().take(count - 1) {
-            if let Some(share) = app.config.ui.podcast_shares.get(i).copied().filter(|s| *s > 0.0) {
-                *width = (share * full_width).max(min);
-            }
-        }
-        let others: f32 = widths[..count - 1].iter().sum::<f32>() + gap * (count - 1) as f32;
-        widths[count - 1] = (full_width - others).max(min);
-        widths
-    };
-    let (three, four) = (widths_for(3), widths_for(4));
-    let widths = if with_queue { four.clone() } else { three.clone() };
-    let open = slide(ui.ctx(), egui::Id::unique("podcast-queue-open"), with_queue, false);
-    let mix = |i: usize| three[i] + (four[i] - three[i]) * open;
-    let (first, episodes, info) = (mix(0), mix(1), mix(2));
-    let queue = four[3];
-    let (first, episodes, info, queue) = {
-        let w = super::eased_widths(ui.ctx(), "podcasts", vec![first, episodes, info, queue]);
-        (w[0], w[1], w[2], w[3])
-    };
-    let queue_room = (full_width - first - episodes - info - gap * 3.0).max(0.0);
+    let [shows, episodes, page] = podcast_slides(app, ui.ctx());
+    let with_queue = podcast_queue_wished(app) && crate::gui::theme::even_columns(4 - usize::from(!app.shows_shown()), full_width, gap) > min;
+    ui.data_mut(|d| d.insert_temp(queue_fits_id(), with_queue || !podcast_queue_wished(app)));
+    let queue = slide(ui.ctx(), egui::Id::unique("podcast-queue-open"), with_queue, false);
     let mut asked: Option<Asked> = None;
     if app.podcasts.focus < 3 {
         app.podcasts.before_the_fourth = app.podcasts.focus;
     }
+    if page <= 0.0 || app.episode_page_shown() {
+        app.podcasts.page_left = None;
+    }
     if narrow {
         podcast_strip(app, ui, m, palette, full_width, base, &mut asked);
     } else {
-        let column = |ui: &mut Ui, n: usize, width: f32, body: &mut dyn FnMut(&mut Ui)| -> Rect {
-            let height = reach(ui, n, width);
-            ui.allocate_ui_with_layout(Vec2::new(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(width);
-                ui.set_height(height);
-                body(ui);
-            })
-            .response
-            .rect
-        };
-        let mut taken: Vec<Rect> = Vec::new();
-        let mut queue_seen: Option<Rect> = None;
+        let row: Vec<Standing> =
+            [shows, episodes, page, queue].into_iter().enumerate().filter(|(_, slid)| *slid > 0.0).map(|(place, slid)| Standing { place, slid }).collect();
+        let still = row.iter().all(|c| c.slid >= 1.0);
+        let mut rooms = podcast_room(&row, &app.config.ui.podcast_shares, full_width, gap);
+        if still {
+            let places: Vec<usize> = row.iter().map(|c| c.place).collect();
+            let eased = super::eased_widths(ui.ctx(), &format!("podcasts-{places:?}"), rooms.iter().map(|r| r.0).collect());
+            rooms = eased.into_iter().map(|w| (w, w)).collect();
+        }
+        let first = row.iter().position(|c| c.slid >= 1.0).unwrap_or(0);
+        let mut taken: Vec<(usize, Rect)> = Vec::new();
         ui.horizontal_top(|ui| {
-            taken.push(column(ui, 0, first, &mut |ui| shows_column(app, ui, m, palette, first, &mut asked)));
-            ui.add_space(gap);
-            taken.push(column(ui, 1, episodes, &mut |ui| episodes_column(app, ui, m, palette, episodes, &mut asked)));
-            ui.add_space(gap);
-            taken.push(column(ui, 2, info, &mut |ui| episode_page(app, ui, m, palette, info, &mut asked)));
-            if open > 0.0 && queue_room > 1.0 {
-                ui.add_space(gap);
-                let height = reach(ui, 3, queue);
-                let rect = ui.allocate_ui_with_layout(Vec2::new(queue_room, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    let seen = ui.max_rect();
-                    ui.set_clip_rect(ui.clip_rect().intersect(seen));
-                    ui.allocate_ui_with_layout(Vec2::new(queue, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_width(queue);
-                        ui.set_height(height);
-                        beside_the_page(app, ui, m, palette, queue, carrying, &mut asked);
-                    });
-                })
-                .response
-                .rect;
-                queue_seen = Some(rect);
-                if with_queue && open >= 1.0 {
-                    taken.push(rect);
+            for (at, (column, (room, width))) in row.iter().zip(rooms.iter().copied()).enumerate() {
+                if at > 0 {
+                    let of = if at <= first { row[at - 1] } else { *column };
+                    ui.add_space(gap * of.slid);
                 }
+                let height = reach(ui, column.place, room);
+                let (slot, _) = ui.allocate_exact_size(Vec2::new(room, height), Sense::hover());
+                let whole = Rect::from_min_size(slot.min, Vec2::new(width, height));
+                let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole).layout(egui::Layout::top_down(egui::Align::Min)));
+                if column.slid < 1.0 {
+                    inside.set_clip_rect(slot.intersect(ui.clip_rect()));
+                }
+                inside.set_width(width);
+                inside.set_height(height);
+                match column.place {
+                    0 => shows_column(app, &mut inside, m, palette, width, &mut asked),
+                    1 => episodes_column(app, &mut inside, m, palette, width, &mut asked),
+                    2 => episode_page_or_last(app, &mut inside, m, palette, width, &mut asked),
+                    _ => beside_the_page(app, &mut inside, m, palette, width, carrying, &mut asked),
+                }
+                if column.slid < 1.0 {
+                    paint_side_fade(ui, slot, 1.0 - column.slid, palette);
+                }
+                taken.push((column.place, slot));
             }
         });
+        let again = second_click(app, ui, &mut asked);
 
-        if let Some(at) = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten()) {
-            if let Some(n) = taken.iter().take(3).position(|r| r.contains(at)) {
-                app.podcasts.focus = n;
-            } else if queue_seen.is_some_and(|r| r.contains(at)) {
-                app.podcasts.focus = 3;
+        let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
+        if let Some(at) = pressed.filter(|at| !again.is_some_and(|spot| spot.contains(*at))) {
+            if let Some((place, _)) = taken.iter().find(|(place, r)| r.contains(at) && (*place != 2 || app.episode_page_in_reach())) {
+                app.podcasts.focus = *place;
             }
         }
         let mut settled = false;
-        for index in 0..taken.len().saturating_sub(1) {
-            let (left, right) = (taken[index], taken[index + 1]);
+        let handles = if still && !app.episodes_away() { taken.len().saturating_sub(1) } else { 0 };
+        for index in 0..handles {
+            let ((place, left), (_, right)) = (taken[index], taken[index + 1]);
             let Some(handle) = divider(ui, 300 + index, left, right, palette) else { continue };
             match handle {
                 Handle::Reset => {
@@ -218,14 +344,16 @@ pub(super) fn podcast_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
                 Handle::Width(width, done) => {
                     settled |= done;
                     let shares = &mut app.config.ui.podcast_shares;
-                    if shares.len() < count - 1 {
-                        shares.resize(count - 1, 0.0);
+                    if shares.len() < place + 1 {
+                        shares.resize(place + 1, 0.0);
                     }
-                    for (i, share) in shares.iter_mut().enumerate().take(index) {
-                        *share = widths[i] / full_width;
+                    for (column, (room, _)) in row.iter().zip(&rooms).take(index) {
+                        shares[column.place] = room / full_width;
                     }
-                    let room = full_width - widths[..index].iter().sum::<f32>() - gap * (count - 1) as f32 - min * (count - 1 - index) as f32;
-                    shares[index] = width.clamp(min, room.max(min)) / full_width;
+                    let after = (row.len() - 1 - index) as f32;
+                    let before: f32 = rooms[..index].iter().map(|r| r.0).sum();
+                    let room = full_width - before - gap * (row.len() - 1) as f32 - min * after;
+                    shares[place] = width.clamp(min, room.max(min)) / full_width;
                 }
             }
         }
@@ -243,6 +371,15 @@ pub(super) fn podcast_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
             ui.data_mut(|d| d.insert_temp(egui::Id::unique(STRIP_AT), to));
             app.podcasts.focus = to;
         }
+    }
+    let then = match &asked {
+        Some(Asked::Look(episode, show)) if !app.episode_page_shown() => Some(Some((false, episode.clone(), show.clone()))),
+        Some(Asked::LookQueued(episode, show)) if !app.episode_page_shown() => Some(Some((true, episode.clone(), show.clone()))),
+        Some(Asked::Choose(Some(_))) if app.episodes_away() => Some(None),
+        _ => None,
+    };
+    if let Some((then, at)) = then.filter(|_| !narrow).zip(ui.input(|i| i.pointer.interact_pos())) {
+        app.podcasts.opening_click = Some(OpeningClick { at, time: ui.input(|i| i.time), then });
     }
     match asked {
         Some(Asked::Choose(show)) => app.choose_podcast(show),
@@ -326,6 +463,36 @@ pub(super) fn podcast_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
         Some(Asked::Older(show)) => app.load_older(&show),
         None => {}
     }
+}
+
+/// The click that brought a column in.
+#[derive(Clone)]
+pub(in crate::gui) struct OpeningClick {
+    at: egui::Pos2,
+    time: f64,
+    /// The episode it was on, and whether in the queue: a second click plays
+    /// it.
+    then: Option<(bool, Episode, Show)>,
+}
+
+/// The second click of a double one, after the first brought a column in and
+/// the rows moved from under the pointer: taken over whatever stands there
+/// now. The spot kept for it, while it may still come.
+fn second_click(app: &mut GuiApp, ui: &Ui, asked: &mut Option<Asked>) -> Option<Rect> {
+    /// How far the pointer may drift between the two, each way.
+    const DRIFT: f32 = 12.0;
+    let click = app.podcasts.opening_click.clone()?;
+    let within = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+    if ui.input(|i| i.time) - click.time > within {
+        app.podcasts.opening_click = None;
+        return None;
+    }
+    let spot = Rect::from_center_size(click.at, Vec2::splat(DRIFT * 2.0));
+    if ui.interact(spot, egui::Id::unique("podcast-second-click"), Sense::click()).clicked() {
+        app.podcasts.opening_click = None;
+        *asked = click.then.map(|(queued, episode, show)| if queued { Asked::PlayQueued(episode, show) } else { Asked::Play(episode, show) });
+    }
+    Some(spot)
 }
 
 /// The line under a podcast's makers: who is behind it, where that is
@@ -501,25 +668,34 @@ pub(super) const STRIP_AT: &str = "podcast-strip-at";
 /// and the queue or the log where it is open; `h` and `l` step too.
 fn podcast_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, room: f32, height: f32, asked: &mut Option<Asked>) {
     let gap = crate::gui::theme::SLIDE_GAP;
-    let mut names: Vec<&'static str> = vec![tr!("abos"), tr!("folgen"), tr!("folge")];
+    let mut names: Vec<&'static str> = vec![tr!("abos"), tr!("folgen")];
+    let mut places = vec![0, 1];
+    let page = app.episode_page_in_reach();
+    if page {
+        names.push(tr!("folge"));
+        places.push(2);
+    }
     let side = app.beside_the_episode().map(Beside::name);
-    names.extend(side);
+    if let Some(side) = side {
+        names.push(side);
+        places.push(3);
+    }
     let count = names.len();
     let at_id = egui::Id::unique(STRIP_AT);
     let side_id = egui::Id::unique("podcast-strip-side");
     let was_side: Option<&'static str> = ui.data(|d| d.get_temp::<Option<&'static str>>(side_id)).flatten();
-    let mut index: usize = ui.data(|d| d.get_temp(at_id)).unwrap_or(0);
+    let mut shown: usize = ui.data(|d| d.get_temp(at_id)).unwrap_or(0);
     let hand_id = egui::Id::unique("podcast-strip-hand");
     let was_hand: Option<usize> = ui.data(|d| d.get_temp(hand_id));
     if (app.log_open || app.eq_open || app.podcasts.info_open) && was_side != side {
-        index = count - 1;
-        app.podcasts.focus = index;
+        shown = 3;
+        app.podcasts.focus = shown;
     } else if was_hand.is_some_and(|was| was != app.podcasts.focus) {
-        index = app.podcasts.focus;
+        shown = app.podcasts.focus;
     }
-    let index = index.min(count - 1);
+    let index = places.iter().rposition(|place| *place <= shown).unwrap_or(0);
     ui.data_mut(|d| {
-        d.insert_temp(at_id, index);
+        d.insert_temp(at_id, places[index]);
         d.insert_temp(side_id, side);
         d.insert_temp(hand_id, app.podcasts.focus);
     });
@@ -545,8 +721,10 @@ fn podcast_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, r
         column(ui, &mut |ui| shows_column(app, ui, m, palette, room, asked));
         ui.add_space(gap);
         column(ui, &mut |ui| episodes_column(app, ui, m, palette, room, asked));
-        ui.add_space(gap);
-        column(ui, &mut |ui| episode_page(app, ui, m, palette, room, asked));
+        if page {
+            ui.add_space(gap);
+            column(ui, &mut |ui| episode_page(app, ui, m, palette, room, asked));
+        }
         if side.is_some() {
             ui.add_space(gap);
             column(ui, &mut |ui| {
@@ -556,8 +734,8 @@ fn podcast_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, r
     });
     let line = Rect::from_min_size(area.left_bottom(), Vec2::new(room, steps_height));
     if let Some(to) = crate::gui::library::strip_steps(ui, line, &names, index, m, palette, "podcasts") {
-        ui.data_mut(|d| d.insert_temp(at_id, to));
-        app.podcasts.focus = to;
+        ui.data_mut(|d| d.insert_temp(at_id, places[to]));
+        app.podcasts.focus = places[to];
     }
 }
 
@@ -565,6 +743,19 @@ fn podcast_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, r
 fn episode_page(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, asked: &mut Option<Asked>) {
     let key = crate::gui::app::EPISODE_PAGE;
     in_page(ui, key, app.hand_on(key), width, m.row, |ui| episode_column(app, ui, m, palette, width, asked));
+}
+
+/// The third column: the episode's page, or on its way out what it held last,
+/// only to be seen.
+fn episode_page_or_last(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, asked: &mut Option<Asked>) {
+    if app.episode_page_shown() {
+        return episode_page(app, ui, m, palette, width, asked);
+    }
+    app.podcasts.episode = app.podcasts.page_left.take();
+    if app.podcasts.episode.is_some() {
+        episode_column(app, ui, m, palette, width, &mut None);
+    }
+    app.podcasts.page_left = app.podcasts.episode.take();
 }
 
 /// The last column: the queue, or a page in its place — not while episodes are
@@ -615,35 +806,46 @@ fn shows_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width:
     };
     let count = if found.is_some() { 0 } else { panel.kept.show.len() };
     let trailing = if count == 0 { String::new() } else { text::count(count as u64) };
-    if found.is_some() {
-        still_heading(ui, head, &trailing, m, palette);
-    } else {
+    let views = if app.filters_at.is_none() && found.is_none() { podcast_filters(app) } else { Vec::new() };
+    let inside = app.config.ui.filters_over_head && !views.is_empty();
+    let drawn = |ui: &mut Ui, asked: &mut Option<Asked>| {
+        if found.is_some() {
+            still_heading(ui, head, &trailing, m, palette);
+            return;
+        }
         let head = heading_with(ui, head, &trailing, Some(mark), None, offered, m, palette);
         if head.beside_clicked() && !app.checking_for_episodes() {
             *asked = Some(Asked::CheckNow);
         } else if head.clicked() {
             *asked = Some(Asked::TurnOrder);
         }
+    };
+    if !inside {
+        drawn(ui, asked);
+        ui.add_space(HEAD_AIR);
     }
-    ui.add_space(HEAD_AIR);
     scrolled(ui, "podcast-shows", palette, |ui| {
         if let Some((followed, directory)) = &found {
             found_shows(app, ui, m, palette, width, followed, directory, asked);
             return;
         }
-        let here = panel.focus == 0 && !panel.untouched;
-        let views = if app.filters_at.is_none() { podcast_filters(app) } else { Vec::new() };
+        let here = panel.focus == 0 && !panel.untouched && app.nav_row().is_none();
         if !views.is_empty() {
+            let (over, under) = if inside { over_head_air(ui, ui.clip_rect().top(), m) } else { (0.0, BLOCK_AIR) };
+            ui.add_space(over);
             if let Some((view, _)) = filter_rows(ui, views, width, false, m, palette) {
                 *asked = Some(match view {
-                    ShowRow::All => Asked::Choose(None),
+                    ShowRow::All | ShowRow::Shows => Asked::Choose(None),
                     ShowRow::Open => Asked::Open,
                     ShowRow::Fetched => Asked::Fetched,
                     ShowRow::Starred => Asked::Starred,
                     ShowRow::Podcast(show) => Asked::Choose(Some(show)),
                 });
             }
-            ui.add_space(BLOCK_AIR);
+            ui.add_space(under);
+        }
+        if inside {
+            head_in_list(ui, m, |ui| drawn(ui, asked));
         }
         if panel.kept.show.is_empty() {
             prose(ui, width, tr!("noch keinem podcast gefolgt — oben im suchfeld einen namen suchen oder eine feed-adresse einfügen"), Role::Label, palette.faint, m);
@@ -672,7 +874,7 @@ fn shows_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width:
 fn found_shows(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, followed: &[crate::gui::app::podcasts::FoundShow], directory: &[Show], asked: &mut Option<Asked>) {
     let panel = &app.podcasts;
     let Some(search) = &panel.search else { return };
-    let here = panel.focus == 0;
+    let here = panel.focus == 0 && app.nav_row().is_none();
     let count = |n: usize| if n == 0 { String::new() } else { text::count(n as u64) };
     if search.at_home() {
         let episodes = app.found_episodes();
@@ -892,7 +1094,9 @@ fn episodes_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wid
             };
             let new = panel.is_new(episode);
             let offer = if panel.kept.is_archived(&episode.id) { tr!("zurückholen") } else { tr!("archivieren") };
-            let (row, archive) = episode_row(app, ui, egui::Id::unique(("podcast-episode", i)), width, &episode.title, chosen.is_none().then_some(show.title.as_str()), &facts.join(crate::gui::text::dot()), &heard_so_far, panel.kept.is_starred(&episode.id), show, &crate::podcast::artwork_path(show), new, !coming && crate::podcast::is_fetched(&episode.url), offer, state, m, palette);
+            let here = state.playing.then(|| app.player.position().as_secs_f64());
+            let share = app.config.ui.podcast_heard_line.then(|| heard_share(here, left, episode.seconds, state.spent)).flatten();
+            let (row, archive) = episode_row(app, ui, egui::Id::unique(("podcast-episode", i)), width, &episode.title, chosen.is_none().then_some(show.title.as_str()), &facts.join(crate::gui::text::dot()), &heard_so_far, panel.kept.is_starred(&episode.id), show, &crate::podcast::artwork_path(show), new, !coming && crate::podcast::is_fetched(&episode.url), offer, share, state, m, palette);
             note_cursor_row(ui, "episode", row.rect, looked.as_deref() == Some(episode.id.as_str()));
             if panel.focus != 3 && panel.follow.borrow().as_deref() == Some(episode.id.as_str()) {
                 row.scroll_to_me(Some(egui::Align::Center));
@@ -1103,7 +1307,7 @@ fn episode_queue_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
 }
 
 /// The episode looked at: what it is, „abspielen", what it is about, and its
-/// chapters. Without one, what the podcast chosen is about.
+/// chapters. Without one, how one comes to stand there.
 fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, asked: &mut Option<Asked>) {
     let panel = &app.podcasts;
     let one = panel.episode.as_ref().filter(|_| panel.picked.len() <= 1);
@@ -1156,24 +1360,24 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
             prose(ui, width, tr!("ein klick wählt eine folge, ein doppelklick spielt sie"), Role::Label, palette.faint, m);
             return;
         };
-        crate::podcast::fetch_episode_art(&episode.artwork);
-        crate::podcast::fetch_episode_art(&episode.wide_artwork);
+        crate::podcast::fetch_episode_art(&episode.artwork, &show.feed);
+        crate::podcast::fetch_episode_art(&episode.wide_artwork, &show.feed);
         let wide = (!episode.wide_artwork.is_empty())
             .then(|| crate::podcast::episode_art_path(&episode.wide_artwork))
             .filter(|p| p.is_file())
             .filter(|p| super::radio_col::decoded_picture(ui.ctx(), p).is_some_and(|d| d.width() as f32 > d.height() as f32 * (1.0 + SQUARE_WITHIN)));
         let path = wide.unwrap_or_else(|| crate::podcast::picture_for(&episode, &show));
         let inner = (width - m.marker_pad_x * 2.0).max(40.0);
+        let side = inner.clamp(40.0, PAGE_PICTURE_MOST);
         let shape = super::radio_col::decoded_picture(ui.ctx(), &path).map(|d| d.width() as f32 / d.height().max(1) as f32);
         match shape {
             Some(wide_per_tall) if (wide_per_tall - 1.0).abs() > SQUARE_WITHIN => {
                 ui.horizontal(|ui| {
                     ui.add_space(m.marker_pad_x);
-                    wide_picture(app, ui, inner, inner * PICTURE_MOST_TALL, palette, &path);
+                    wide_picture(app, ui, inner, side, palette, &path);
                 });
             }
             _ => {
-                let side = inner.clamp(40.0, PAGE_PICTURE_MOST);
                 let (area, _) = ui.allocate_exact_size(Vec2::new(width, side), Sense::hover());
                 let picture = Rect::from_min_size(egui::pos2(content_rect(area, m).left(), area.top()), Vec2::splat(side));
                 picture_at(app, ui, picture, palette, &path, &show.title);
@@ -1215,7 +1419,7 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
             say_runs(ui, width, &runs, Role::Label, m);
         }
         ui.add_space(BLOCK_AIR * 2.0);
-        let mut hearing: Vec<Entry> = Vec::new();
+        let mut hearing: Vec<Entry<Asked>> = Vec::new();
         let fetching = panel.fetching.as_ref().filter(|(e, ..)| e.id == episode.id);
         if let Some((_, _, _, (have, of))) = fetching {
             let how_far = if *of > 0 { format!("{} %", have * 100 / of) } else { format!("{:.1} mb", *have as f64 / 1_000_000.0) };
@@ -1226,23 +1430,24 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
             hearing.push(Entry::Noted(tr!("einschlafen").to_string(), app.sleep_note(), Box::new(Asked::Sleep)));
         } else {
             let left = panel.kept.left(&episode.id).filter(|l| !l.done && l.at > 0.0);
-            let play = match left {
-                Some(l) => tr!("weiter bei {}", text::duration(l.at as u64)),
-                None => tr!("abspielen").to_string(),
-            };
-            hearing.push(Entry::Action(play, Box::new(Asked::Play(episode.clone(), show.clone()))));
+            let play = Box::new(Asked::Play(episode.clone(), show.clone()));
+            hearing.push(match left {
+                Some(l) => Entry::Noted(tr!("weiter").to_string(), tr!("bei {}", text::duration(l.at as u64)), play),
+                None => Entry::Action(tr!("abspielen").to_string(), play),
+            });
             let queue = if panel.kept.is_queued(&episode.id) { tr!("aus der warteschlange") } else { tr!("in die warteschlange") };
             hearing.push(Entry::Action(queue.to_string(), Box::new(Asked::Queue(episode.clone(), show.clone()))));
         }
-        let mut groups: Vec<(&str, Vec<Entry>)> = vec![(tr!("hören"), hearing)];
+        let mut groups: Vec<(&str, Vec<Entry<Asked>>)> = vec![(tr!("hören"), hearing)];
         if fetching.is_none() {
-            let mut file: Vec<Entry> = Vec::new();
+            let mut file: Vec<Entry<Asked>> = Vec::new();
             if crate::podcast::is_fetched(&episode.url) {
-                file.push(Entry::Action(tr!("datei löschen").to_string(), Box::new(Asked::Forget(episode.clone()))));
+                let size = std::fs::metadata(crate::podcast::cached(&episode.url)).map_or(0, |f| f.len());
+                file.push(Entry::Noted(tr!("datei löschen").to_string(), weight(size), Box::new(Asked::Forget(episode.clone()))));
             } else if let Some(note) = app.keeping_note(&episode.id) {
                 file.push(Entry::Noted(tr!("abbrechen").to_string(), note, Box::new(Asked::Forget(episode.clone()))));
             } else {
-                file.push(Entry::Action(tr!("herunterladen").to_string(), Box::new(Asked::FetchToKeep(vec![(episode.clone(), show.clone())]))));
+                file.push(Entry::Noted(tr!("herunterladen").to_string(), weight(episode.bytes), Box::new(Asked::FetchToKeep(vec![(episode.clone(), show.clone())]))));
             }
             groups.push((tr!("datei"), file));
         }
@@ -1298,7 +1503,7 @@ fn episode_column(app: &GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
         links_block(ui, width, &episode.links, m, palette);
         let inner = (width - m.marker_pad_x * 2.0).max(40.0);
         for url in &episode.images {
-            crate::podcast::fetch_episode_art(url);
+            crate::podcast::fetch_episode_art(url, &show.feed);
             let path = crate::podcast::episode_art_path(url);
             if path.is_file() {
                 ui.add_space(BLOCK_AIR * 2.0);
@@ -1429,7 +1634,7 @@ fn episode_row_measure(ui: &Ui, with_show: bool, m: Metrics) -> EpisodeLines {
     let to_facts = text::row_line(ui, m.row, Role::Content) + step * big_lines - text::row_line(ui, small, Role::Content);
     let words = to_facts + small * 2.0;
     let side = (words * EPISODE_PICTURE).round();
-    EpisodeLines { side, height: side + m.marker_pad_x * 2.0 + m.marker_inset_y, to_show, to_facts }
+    EpisodeLines { side, height: side + m.marker_pad_x * 2.0 + m.marker_inset_y * 2.0, to_show, to_facts }
 }
 
 /// Where an episode's lines stand in its row — see [`episode_row_measure`].
@@ -1465,6 +1670,7 @@ fn episode_row(
     new: bool,
     fetched: bool,
     offer: &str,
+    heard_share: Option<f32>,
     state: RowState,
     m: Metrics,
     palette: &Palette,
@@ -1478,7 +1684,7 @@ fn episode_row(
         return (response, false);
     }
     let response = response.on_hover_cursor(egui::CursorIcon::Default);
-    let plate = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height - m.marker_inset_y));
+    let plate = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height - m.marker_inset_y * 2.0));
     let active = response.hovered();
     let plated = state.selected && state.focused;
     let ground = if plated {
@@ -1501,7 +1707,13 @@ fn episode_row(
     let x_top = text::row_line(ui, m.row, Role::Content) - text::x_rise(ui, Role::ContentBold);
     let last_baseline = to_facts + small + text::row_line(ui, small, Role::Content);
     let top = text::optically_beside(picture.top(), picture.bottom(), x_top, last_baseline);
-    picture_at(app, ui, picture, palette, art, &show.title);
+    match heard_share {
+        Some(share) => {
+            picture_top(app, ui, picture, side - HEARD_ROOM, palette, art, &show.title);
+            heard_line(ui, picture.left(), picture.bottom() - super::RULE_THIN, side, share, palette);
+        }
+        None => picture_at(app, ui, picture, palette, art, &show.title),
+    }
     if state.spent {
         ui.painter().rect_filled(picture.expand(0.5), MARKER_RADIUS, ground.gamma_multiply(ARCHIVED_VEIL));
     }
@@ -1583,6 +1795,43 @@ fn episode_row(
 /// How much taller an episode's picture is than its three lines.
 const EPISODE_PICTURE: f32 = 1.12;
 
+/// What a picture gives up at its foot for the line of how far its episode
+/// was heard: the line and the air between the two.
+const HEARD_ROOM: f32 = 6.0;
+
+/// How far an episode was heard, `share` of it: a line as thick as the
+/// timeline at rest and `width` long, from `left` at `top` — the whole of it
+/// in the rule's tone, what was heard over it in the second tone, with a
+/// straight end where it stands, as the timeline's hand has. Only the line
+/// itself is round.
+fn heard_line(ui: &Ui, left: f32, top: f32, width: f32, share: f32, palette: &Palette) {
+    let thick = super::RULE_THIN;
+    let line = Rect::from_min_size(egui::pos2(left, top), Vec2::new(width, thick));
+    let round = (thick / 2.0).round() as u8;
+    ui.painter().rect_filled(line, round, palette.rule);
+    let ppp = ui.ctx().pixels_per_point();
+    let heard = ((width * share.clamp(0.0, 1.0)) * ppp).round() / ppp;
+    let heard = heard.max(thick);
+    let corners = if heard >= width - round as f32 {
+        egui::CornerRadius::same(round)
+    } else {
+        egui::CornerRadius { nw: round, sw: round, ne: 0, se: 0 }
+    };
+    ui.painter().rect_filled(Rect::from_min_size(line.min, Vec2::new(heard, thick)), corners, palette.mid);
+}
+
+/// How much of an episode was heard, for the line under its picture: begun
+/// or playing, not yet heard to its end and not archived, with a length
+/// known; `here` where it plays now, else where it was left.
+fn heard_share(here: Option<f64>, left: Option<&crate::podcast::Left>, seconds: Option<u64>, archived: bool) -> Option<f32> {
+    let length = seconds.filter(|&s| s > 0)? as f64;
+    if archived || left.is_some_and(|l| l.done) {
+        return None;
+    }
+    let at = here.or(left.map(|l| l.at).filter(|&at| at > 0.0))?;
+    Some((at / length).clamp(0.0, 1.0) as f32)
+}
+
 /// The day an episode came out, as the window writes days.
 ///
 /// From the date read once with the feed, not from its words on every frame.
@@ -1643,6 +1892,18 @@ fn time_said(heard: bool, at: f64, seconds: Option<u64>) -> Option<String> {
         });
     }
     seconds.map(|s| spoken(s as f64))
+}
+
+/// How large a file is, as one says it beside its word: „840 kb", „4.2 mb",
+/// whole megabytes from ten on, „1.3 gb" — nothing where it is not known.
+fn weight(bytes: u64) -> String {
+    match bytes {
+        0 => String::new(),
+        1..1_000_000 => format!("{} kb", (bytes as f64 / 1000.0).round().max(1.0)),
+        9_950_000..999_500_000 => format!("{} mb", (bytes as f64 / 1_000_000.0).round()),
+        1_000_000..1_000_000_000 => format!("{:.1} mb", bytes as f64 / 1_000_000.0),
+        _ => format!("{:.1} gb", bytes as f64 / 1_000_000_000.0),
+    }
 }
 
 /// A length as one says it: whole minutes, at least one — „50 min" —, from
@@ -1706,17 +1967,17 @@ pub(super) fn short_day(day: chrono::NaiveDate, today: chrono::NaiveDate) -> Str
 
 /// One line of a group on an episode's page: something it does, or how
 /// something stands.
-enum Entry {
-    Action(String, Box<Asked>),
+pub(super) enum Entry<T> {
+    Action(String, Box<T>),
     /// An action with a note after it, small: how long, how far.
-    Noted(String, String, Box<Asked>),
+    Noted(String, String, Box<T>),
     Said(String),
 }
 
 /// Groups of actions under small heads, side by side, each its own column
 /// of words one under another, as wide as its longest word and a share of
 /// what is left; one group under another where they do not all fit.
-fn action_groups(ui: &mut Ui, width: f32, groups: Vec<(&str, Vec<Entry>)>, m: Metrics, palette: &Palette, asked: &mut Option<Asked>) {
+pub(super) fn action_groups<T>(ui: &mut Ui, width: f32, groups: Vec<(&str, Vec<Entry<T>>)>, m: Metrics, palette: &Palette, asked: &mut Option<T>) {
     let wants: Vec<f32> = groups
         .iter()
         .map(|(head, entries)| {
@@ -1731,7 +1992,7 @@ fn action_groups(ui: &mut Ui, width: f32, groups: Vec<(&str, Vec<Entry>)>, m: Me
             words.chain([text::line(ui, head, Role::Label, palette.mid).size().x]).fold(0.0, f32::max) + 2.0 * m.marker_pad_x
         })
         .collect();
-    let draw = |ui: &mut Ui, w: f32, head: &str, entries: Vec<Entry>, asked: &mut Option<Asked>| {
+    let draw = |ui: &mut Ui, w: f32, head: &str, entries: Vec<Entry<T>>, asked: &mut Option<T>| {
         say(ui, w, head, Role::Label, palette.heading(), m);
         for entry in entries {
             match entry {
@@ -1931,9 +2192,89 @@ mod day_tests {
     }
 
     #[test]
+    fn a_file_says_how_large_it_is_roughly() {
+        assert_eq!(super::weight(0), "");
+        assert_eq!(super::weight(400), "1 kb");
+        assert_eq!(super::weight(840_000), "840 kb");
+        assert_eq!(super::weight(4_240_000), "4.2 mb");
+        assert_eq!(super::weight(48_700_000), "49 mb");
+        assert_eq!(super::weight(1_340_000_000), "1.3 gb");
+    }
+
+    #[test]
+    fn the_line_shows_only_what_is_begun_and_not_done() {
+        let left = |at: f64, done: bool| crate::podcast::Left { id: "a".into(), at, done };
+        assert_eq!(super::heard_share(None, None, Some(600), false), None);
+        assert_eq!(super::heard_share(None, Some(&left(150.0, false)), Some(600), false), Some(0.25));
+        assert_eq!(super::heard_share(None, Some(&left(150.0, true)), Some(600), false), None);
+        assert_eq!(super::heard_share(None, Some(&left(150.0, false)), Some(600), true), None);
+        assert_eq!(super::heard_share(None, Some(&left(150.0, false)), None, false), None);
+        assert_eq!(super::heard_share(Some(0.0), None, Some(600), false), Some(0.0));
+        assert_eq!(super::heard_share(Some(300.0), Some(&left(150.0, false)), Some(600), false), Some(0.5));
+        assert_eq!(super::heard_share(Some(900.0), None, Some(600), false), Some(1.0));
+    }
+
+    #[test]
     fn the_marks_say_bookmarked_downloaded_and_queued() {
         assert_eq!(super::episode_marks(true, None, true, true), ["gemerkt", "geladen", "eingereiht"]);
         assert_eq!(super::episode_marks(false, Some((25, 100)), false, false), ["lädt 25 %"]);
         assert!(super::episode_marks(false, None, false, false).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    const GAP: f32 = 40.0;
+
+    fn row(slid: [f32; 4]) -> Vec<Standing> {
+        slid.into_iter().enumerate().filter(|(_, slid)| *slid > 0.0).map(|(place, slid)| Standing { place, slid }).collect()
+    }
+
+    /// The rooms and the gaps that come with the columns fill the row.
+    fn fills(row: &[Standing], shares: &[f32], full: f32) -> Vec<(f32, f32)> {
+        let rooms = podcast_room(row, shares, full, GAP);
+        let gaps = GAP * (row.iter().map(|c| c.slid).sum::<f32>() - 1.0);
+        let all: f32 = rooms.iter().map(|r| r.0).sum();
+        assert!((all + gaps - full).abs() < 0.1, "{row:?} {rooms:?}");
+        rooms
+    }
+
+    #[test]
+    fn the_columns_there_share_the_row_alike() {
+        for slid in [[1.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]] {
+            let row = row(slid);
+            let rooms = fills(&row, &[], 1200.0);
+            assert!(rooms.iter().all(|r| (r.0 - rooms[0].0).abs() < 0.01 && r.0 == r.1));
+        }
+    }
+
+    #[test]
+    fn a_column_comes_in_without_a_jump() {
+        for shares in [vec![], vec![0.2, 0.45]] {
+            let mut last: Option<Vec<f32>> = None;
+            for step in 0..=100 {
+                let t = step as f32 / 100.0;
+                let mut now: Vec<f32> = fills(&row([1.0, 1.0, t, 1.0]), &shares, 1400.0).iter().map(|r| r.0).collect();
+                if step == 0 {
+                    now.insert(2, 0.0);
+                }
+                if let Some(last) = &last {
+                    assert!(now.iter().zip(last).all(|(a, b)| (a - b).abs() < 12.0), "{step}: {last:?} {now:?}");
+                }
+                last = Some(now);
+            }
+        }
+    }
+
+    #[test]
+    fn a_width_dragged_stays_and_gives_way_where_there_is_no_room() {
+        let two = podcast_widths(&[0, 1], &[0.3], 1000.0, GAP);
+        assert_eq!(two, [300.0, 660.0]);
+        let least = crate::gui::theme::MIN_NAME_COLUMN;
+        let four = podcast_widths(&[0, 1, 2, 3], &[0.0, 0.8], 1200.0, GAP);
+        assert!(four.iter().all(|w| *w >= least - 0.01), "{four:?}");
+        assert!((four.iter().sum::<f32>() + 3.0 * GAP - 1200.0).abs() < 0.1, "{four:?}");
     }
 }

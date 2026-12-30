@@ -163,6 +163,7 @@ pub const PART: &[(&str, &str)] = &[
     ("einlesen abgebrochen", "読み込みを中断しました"),
     ("musikordner wählen", "音楽フォルダを選択"),
     ("ordner wählen…", "フォルダを選択…"),
+    ("ordner nicht erreichbar", "フォルダに接続できません"),
     ("kein ordner gewählt", "フォルダが選ばれていません"),
     ("der ordner ist schon eingetragen", "そのフォルダはすでに登録されています"),
     ("der ordnerdialog ließ sich nicht öffnen", "フォルダダイアログを開けませんでした"),

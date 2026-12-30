@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::phone_wlan::Pairing;
 use crate::db::models::Track;
+use crate::gui::log::Kind;
 use crate::gui::GuiApp;
 use crate::sync::{new_file, write_new};
 
@@ -207,6 +208,9 @@ pub struct PhoneWatch {
     pub no_identity: Option<String>,
     /// „neue identität" clicked once: the next click makes it.
     pub renewing: bool,
+    /// Titles were put on the shelf for the phone since it was last said to
+    /// have them all: the server also runs for a pairing alone.
+    offered: bool,
     /// The pairing window's stage last seen, to say a change once.
     seen_stage: Option<super::phone_wlan::pair::Stage>,
 }
@@ -221,6 +225,7 @@ impl Default for PhoneWatch {
             looking: None,
             no_identity: None,
             renewing: false,
+            offered: false,
             seen_stage: None,
         }
     }
@@ -310,6 +315,7 @@ impl GuiApp {
         match self.phone.wlan.offer(files) {
             Ok(_) => {
                 let waiting = self.phone.wlan.waiting();
+                self.phone.offered |= waiting > 0;
                 let mut said = tr!("{} titel warten aufs iphone im wlan", crate::gui::text::count(waiting as u64));
                 if unplayable > 0 {
                     said = format!("{said} · {}", tr!("{} spielt das iphone nicht", crate::gui::text::count(unplayable as u64)));
@@ -317,6 +323,7 @@ impl GuiApp {
                 if on_phone_already > 0 {
                     said = format!("{said} · {}", tr!("{} schon auf dem iphone", crate::gui::text::count(on_phone_already as u64)));
                 }
+                self.note(Kind::Phone, said.clone());
                 self.set_notice(said);
             }
             Err(e) => self.set_status(tr!("wlan fürs iphone geht nicht: {}", e)),
@@ -331,7 +338,8 @@ impl GuiApp {
             let before = self.phone.wlan.waiting();
             let pairing = self.phone.wlan.window().is_some_and(|w| w.closed.is_none());
             self.phone.wlan.tend();
-            if !self.phone.wlan.offering() && before == 0 && !pairing {
+            if !self.phone.wlan.offering() && before == 0 && !pairing && std::mem::take(&mut self.phone.offered) {
+                self.note(Kind::Phone, tr!("das iphone hat alle titel"));
                 self.set_notice(tr!("das iphone hat alle titel"));
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
@@ -342,6 +350,7 @@ impl GuiApp {
             Ok(sent) => {
                 self.phone.running = None;
                 let said = said(&sent);
+                self.note(Kind::Phone, said.clone());
                 self.set_notice(said);
                 self.sync_now();
             }
@@ -421,6 +430,7 @@ impl GuiApp {
             Ok(()) => {
                 self.phone.looked = None;
                 let short = self.phone.wlan.identity().map(|i| i.short()).unwrap_or_default();
+                self.note(Kind::Phone, tr!("neue identität: {}", short));
                 self.set_notice(tr!("neue identität: {}", short));
             }
             Err(e) => self.set_status(tr!("keine identität: {}", e)),
@@ -446,7 +456,10 @@ impl GuiApp {
                 self.menu_tab = crate::gui::menu::TABS.iter().position(|t| t.0 == "musik").unwrap_or(0);
                 self.menu_open = true;
             }
-            Stage::Paired { name } => self.set_notice(tr!("„{}“ ist gekoppelt", name)),
+            Stage::Paired { name } => {
+                self.note(Kind::Phone, tr!("„{}“ ist gekoppelt", name));
+                self.set_notice(tr!("„{}“ ist gekoppelt", name));
+            }
             _ => {}
         }
         self.phone.seen_stage = Some(shown.stage);

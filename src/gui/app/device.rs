@@ -143,6 +143,7 @@ impl GuiApp {
         };
 
         let was_showing = self.showing_ipod();
+        let was_there = self.attached.is_some();
         let gone = news.is_none();
         let name = news.as_ref().map(|a| a.name.clone());
         let count = news.as_ref().map(|a| a.tracks.len()).unwrap_or(0);
@@ -154,18 +155,22 @@ impl GuiApp {
         }
 
         if gone {
+            if was_there {
+                self.note(log::Kind::Ipod, tr!("abgezogen"));
+            }
             if was_showing {
                 self.set_notice(tr!("ipod abgezogen"));
-                self.note(log::Kind::Ipod, tr!("abgezogen"));
                 self.use_device(false)?;
             } else {
                 self.reload_all()?;
             }
         } else {
-            self.set_status(tr!("{} angesteckt — {} titel",
+            let said = tr!("{} angesteckt — {} titel",
                 name.unwrap_or_default(),
                 text::count(count as u64)
-            ));
+            );
+            self.note(log::Kind::Ipod, said.clone());
+            self.set_status(said);
             self.take_plays();
             self.on_connect();
         }
@@ -557,7 +562,7 @@ impl GuiApp {
             self.switch_sides(View::Ipod, View::Music);
             self.close_device_panel();
         }
-        self.artist_index = self.home_row();
+        self.go_home();
         self.album_index = 0;
         self.track_index = 0;
         self.focus = Column::Artists;
@@ -596,6 +601,7 @@ impl GuiApp {
         } else {
             self.reload_all()?;
         }
+        self.note(log::Kind::Ipod, tr!("{} kann abgezogen werden", name));
         Ok(name)
     }
 
@@ -746,7 +752,7 @@ impl GuiApp {
             let desktop = home.join("Desktop");
             let dir = if desktop.is_dir() { desktop } else { home };
             let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M");
-            let path = dir.join(format!("kessler-ipod-bericht-{stamp}.txt"));
+            let path = dir.join(format!("kessler-ipod-report-{stamp}.txt"));
             std::fs::write(&path, said)?;
             Ok(path)
         });
@@ -756,32 +762,42 @@ impl GuiApp {
                 let said = tr!("bericht gespeichert: {}", name);
                 self.note(log::Kind::Ipod, said.clone());
                 self.set_notice(said);
+                self.report_said = Some(tr!("bericht gespeichert: {}", crate::gui::menu::shorten(&path)));
                 let _ = crate::gui::reveal::show(&path);
             }
-            Err(e) => self.set_status(format!("{e}")),
+            Err(e) => {
+                self.report_said = Some(format!("{e}"));
+                self.set_status(format!("{e}"));
+            }
         }
     }
 
-    /// „aufräumen" in the device's column: the files on it that its database
+    /// „aufräumen" in the device's column and in the menu: the files on it that its database
     /// does not list — a sync broken off before the database was written left
     /// them, taking room and showing nowhere — taken off. Not while a sync
     /// runs, which has files on their way that are not listed yet.
     pub fn tidy_device(&mut self) {
         if self.copying() {
-            self.set_status(tr!("auf den ipod wird gerade kopiert"));
+            self.say_tidied(tr!("auf den ipod wird gerade kopiert").to_string());
             return;
         }
         let Some(mount) = self.attached.as_ref().map(|a| a.mount.clone()) else { return };
         let done = crate::ipod::IpodDevice::at(&mount).and_then(|device| crate::ipod::sync::remove_unlisted(&device));
         match done {
-            Ok((0, _)) => self.set_status(tr!("nichts aufzuräumen")),
+            Ok((0, _)) => self.say_tidied(tr!("nichts aufzuräumen").to_string()),
             Ok((count, bytes)) => {
                 let said = tr!("{} unbekannte dateien entfernt ({})", text::count(count as u64), crate::ipod::format_bytes(bytes));
                 self.note(log::Kind::Ipod, said.clone());
-                self.set_status(said);
+                self.say_tidied(said);
             }
-            Err(e) => self.set_status(format!("{e}")),
+            Err(e) => self.say_tidied(format!("{e}")),
         }
+    }
+
+    /// What tidying came to, in the status line and under the menu's row.
+    fn say_tidied(&mut self, said: String) {
+        self.tidy_said = Some(said.clone());
+        self.set_status(said);
     }
 
     /// A model chosen for a device that cannot say which it is: written to
@@ -1195,7 +1211,10 @@ impl GuiApp {
                 self.reread_device();
                 self.refresh_device_summary();
             }
-            Err(e) => self.set_status(format!("{e}")),
+            Err(e) => {
+                self.note(log::Kind::Ipod, tr!("entfernen fehlgeschlagen: {}", e));
+                self.set_status(format!("{e}"));
+            }
         }
     }
 }

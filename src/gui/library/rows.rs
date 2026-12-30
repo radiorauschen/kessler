@@ -506,10 +506,9 @@ pub(super) fn keep_visible(ui: &Ui, rect: Rect, m: Metrics, wanted: bool) {
     if !wanted {
         return;
     }
-    ui.scroll_to_rect(
-        rect.expand2(Vec2::new(0.0, m.row * SCROLL_MARGIN_ROWS)),
-        None,
-    );
+    let roomy = rect.expand2(Vec2::new(0.0, m.row * SCROLL_MARGIN_ROWS));
+    let under = ui.data(|d| d.get_temp::<HeadInList>(head_in_list_id())).map_or(0.0, |head| head.rect.height() + HEAD_AIR);
+    ui.scroll_to_rect(roomy.with_min_y(roomy.top() - under), None);
 }
 
 /// A scrolling area with no bar — and, just as importantly, no room kept for
@@ -657,7 +656,7 @@ pub(super) fn note_sub_head(ui: &Ui, head: SubHead) {
 /// leaves with the last of its own rows. `top` is where the list's rows
 /// begin, at rest, just under the column's head. Where it stands, if one does.
 fn pin_sub_head(ui: &Ui, id: &str, heads: &[SubHead], top: f32, viewport: Rect, palette: &Palette) -> Option<Rect> {
-    let passed = heads.iter().rposition(|h| h.row.top() < top - 0.5)?;
+    let passed = heads.iter().rposition(|h| h.row.top() < top + 0.5)?;
     let head = &heads[passed];
     let tall = head.row.height();
     let mut y = top;
@@ -675,6 +674,96 @@ fn pin_sub_head(ui: &Ui, id: &str, heads: &[SubHead], top: f32, viewport: Rect, 
     painter.galley(at, head.words.clone(), head.colour);
     let _ = ui.interact(rect.intersect(clip), egui::Id::unique(("pinned-sub-head", id)), Sense::click());
     Some(rect.intersect(clip))
+}
+
+/// How far the rows of the list being drawn begin under the top of its
+/// view: none, unless the list reaches up behind a head.
+fn dock_below_id() -> egui::Id {
+    egui::Id::unique("sub-head-dock-below")
+}
+
+/// A column's own head standing in its list, with rows over it that scroll
+/// away — see [`head_in_list`].
+#[derive(Clone, Copy)]
+struct HeadInList {
+    /// Where it stands now.
+    rect: Rect,
+    /// How far the list has gone on past the point where it docked.
+    past: f32,
+}
+
+fn head_in_list_id() -> egui::Id {
+    egui::Id::unique("head-in-list")
+}
+
+/// The head of a column inside its list, under rows that belong over it: it
+/// goes up with them, stays at the top of the list, level with the heads
+/// beside it, and the rows after it scroll away under it. `draw` draws it, in
+/// a `Ui` of its own standing where the head does.
+///
+/// Those rows are kept from the part it stands on by the clip, not by a
+/// ground painted over them: so neither the pointer nor what asks which row is
+/// the first in sight finds one there. [`list_with_a_head`] puts the clip back.
+pub(super) fn head_in_list<R>(ui: &mut Ui, m: Metrics, draw: impl FnOnce(&mut Ui) -> R) -> R {
+    let clip = ui.clip_rect();
+    let (at_rest, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), m.row), Sense::hover());
+    ui.add_space(HEAD_AIR);
+    let top = docked_at(at_rest.top(), clip.top());
+    let rect = at_rest.translate(Vec2::new(0.0, top - at_rest.top()));
+    let mut own = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let out = draw(&mut own);
+    ui.set_clip_rect(clip.with_min_y(rect.bottom() + HEAD_AIR));
+    ui.data_mut(|d| {
+        d.insert_temp(head_in_list_id(), HeadInList { rect, past: top - at_rest.top() });
+        let below = d.get_temp::<f32>(dock_below_id()).unwrap_or(0.0);
+        d.insert_temp(dock_below_id(), below + m.row + HEAD_AIR);
+    });
+    out
+}
+
+/// Where a head stands whose own place is `at_rest`, in a list that begins at
+/// `top`: there, or at the top once its place is past that.
+fn docked_at(at_rest: f32, top: f32) -> f32 {
+    at_rest.max(top)
+}
+
+/// Draw the rows of a list that may have its column's head among them, the
+/// clip as it was afterwards; where that head stands, if there is one.
+fn with_a_head(ui: &mut Ui, body: impl FnOnce(&mut Ui)) -> Option<HeadInList> {
+    let clip = ui.clip_rect();
+    body(ui);
+    ui.set_clip_rect(clip);
+    ui.data_mut(|d| {
+        let head = d.get_temp::<HeadInList>(head_in_list_id());
+        d.remove::<HeadInList>(head_in_list_id());
+        head
+    })
+}
+
+/// [`with_a_head`], for a list with a scroll area of its own that keeps no
+/// small heads at its top: what was noted for them is let go of.
+pub(super) fn list_with_a_head(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    with_a_head(ui, body);
+    ui.data_mut(|d| {
+        d.remove_temp::<Vec<SubHead>>(sub_heads_id());
+        d.remove_temp::<f32>(dock_below_id());
+    });
+}
+
+/// How far under the top of its view the rows of the list being drawn are
+/// seen from: what a row scrolled to the top has to keep clear of.
+pub(super) fn dock_below(ui: &Ui) -> f32 {
+    ui.data(|d| d.get_temp::<f32>(dock_below_id())).unwrap_or(0.0)
+}
+
+/// Scroll the list being drawn so that `head`, a small head in it, stands
+/// exactly where it is held once scrolled past (see `pin_sub_head`): a jump
+/// to it then ends where scrolling on would have it docked, and nothing
+/// moves when it is taken up.
+pub(super) fn scroll_to_dock(ui: &Ui, head: Rect) {
+    let below = dock_below(ui);
+    let top = head.top() - below - ui.spacing().item_spacing.y;
+    ui.scroll_to_rect(Rect::from_min_max(egui::pos2(head.left(), top), egui::pos2(head.right(), top + head.height())), Some(egui::Align::TOP));
 }
 
 /// Wrap a column's scrolling area so its edges fade rather than cut.
@@ -723,11 +812,14 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
     let end_air = if at_edge { end_air + EDGE_END_AIR } else { end_air };
     let reach = reach_behind_head(ui);
     let outer_heads = ui.data_mut(|d| d.remove_temp::<Vec<SubHead>>(sub_heads_id()));
+    let outer_dock = ui.data(|d| d.get_temp::<f32>(dock_below_id()));
+    let mut docked: Option<HeadInList> = None;
     let list = |ui: &mut Ui, above: f32| {
         without_a_bar(ui, id).auto_shrink([false, false]).show(ui, |ui| {
             scrolling_begins(ui);
             ui.add_space(above);
-            body(ui);
+            ui.data_mut(|d| d.insert_temp(dock_below_id(), above));
+            docked = with_a_head(ui, body);
             ui.add_space(end_air);
         })
     };
@@ -749,6 +841,14 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
         None => list(ui, 0.0),
     };
 
+    ui.data_mut(|d| match outer_dock {
+        Some(outer) => {
+            d.insert_temp(dock_below_id(), outer);
+        }
+        None => {
+            d.remove_temp::<f32>(dock_below_id());
+        }
+    });
     let viewport = output.inner_rect;
     let above = output.state.clamped_offset().y;
     let below = (output.content_size.y - above - viewport.height()).max(0.0);
@@ -760,6 +860,9 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
         }
         heads
     });
+    if let Some(head) = docked {
+        rows_top = Some(head.rect.bottom() + HEAD_AIR);
+    }
     let pinned = if HEADS_STAY.load(std::sync::atomic::Ordering::Relaxed) {
         pin_sub_head(ui, id, &heads, rows_top.unwrap_or(viewport.top()), viewport, palette)
     } else {
@@ -767,8 +870,13 @@ pub(super) fn scrolled_with(ui: &mut Ui, id: &str, palette: &Palette, end_air: f
     };
     let seen = viewport.with_min_y(rows_top.unwrap_or(viewport.top()).min(viewport.bottom()));
     scrolling_ends(ui, seen, above, below);
-    let faded = pinned.map_or(viewport, |head| viewport.with_min_y(head.bottom().max(viewport.top())));
-    paint_fade(ui, faded, above, if at_edge { 0.0 } else { below }, palette);
+    let from = pinned.map(|head| head.bottom()).or(docked.and(rows_top));
+    let faded = from.map_or(viewport, |top| viewport.with_min_y(top.max(viewport.top())));
+    if let Some(head) = docked {
+        paint_fade(ui, viewport.with_max_y(head.rect.top()), above, 0.0, palette);
+    }
+    let gone = docked.map_or(above, |head| head.past);
+    paint_fade(ui, faded, gone, if at_edge { 0.0 } else { below }, palette);
     paint_extent(ui, id, viewport, above, output.content_size.y, palette);
     below
 }
@@ -1616,21 +1724,8 @@ pub(super) fn track_row(
         (None, Some(DeviceMark::Word)) => Some("ipod".to_string()),
         (format, _) => format.map(str::to_string),
     };
-    let word = match (by.map(|name| short_name(name, BY_CHARS)), word) {
-        (Some(name), Some(word)) => Some(format!("{name}  {word}")),
-        (Some(name), None) => Some(name),
-        (None, word) => word,
-    };
-    let mark = word.map(|word| text::full_line(ui, &word, Role::Label, secondary));
     let dot = on_device == Some(DeviceMark::Dot);
-    let mark_room = mark
-        .as_ref()
-        .map(|g| g.size().x + MARK_GAP)
-        .unwrap_or_default()
-        + if dot { DEVICE_DOT + MARK_GAP } else { 0.0 };
-
-    let title_width = (content_width
-        - mark_room
+    let shared = content_width
         - match &gone_word {
             Some(word) => {
                 word.size().x
@@ -1641,8 +1736,30 @@ pub(super) fn track_row(
                         .unwrap_or_default()
             }
             None => columns.reserved(CELL_GAP),
-        })
-    .max(60.0);
+        };
+    let marked = |most: usize| {
+        let name = by.filter(|_| most > 0).map(|name| short_name(name, most));
+        let word = match (name, &word) {
+            (Some(name), Some(word)) => Some(format!("{name}  {word}")),
+            (Some(name), None) => Some(name),
+            (None, word) => word.clone(),
+        };
+        let mark = word.map(|word| text::full_line(ui, &word, Role::Label, secondary));
+        let room = mark.as_ref().map(|g| g.size().x + MARK_GAP).unwrap_or_default() + if dot { DEVICE_DOT + MARK_GAP } else { 0.0 };
+        (mark, room)
+    };
+    let (mut mark, mut mark_room) = marked(BY_CHARS);
+    if let Some(name) = by {
+        let title = text::full_line(ui, track.display_title(), state.role(), palette.ink).size().x;
+        let left = shared - title.min(shared * TITLE_LEAST).max(LEAST_TITLE);
+        let mut most = name.chars().count().min(BY_CHARS);
+        while mark_room > left && most > 0 {
+            most = if most > BY_LEAST { most - 1 } else { 0 };
+            (mark, mark_room) = marked(most);
+        }
+    }
+
+    let title_width = (shared - mark_room).max(LEAST_TITLE);
 
     let spare = if gone_word.is_none() {
         columns
@@ -1819,6 +1936,16 @@ fn remember_row_height(ui: &Ui, track: i64, width: f32, height: f32) {
 /// How many characters of the artist a compilation's track shows beside its
 /// title.
 const BY_CHARS: usize = 28;
+
+/// Below this many it says nobody any more, and is left out.
+const BY_LEAST: usize = 5;
+
+/// How much of what they share the title keeps before the artist's name
+/// beside it is cut shorter, where it needs that much.
+const TITLE_LEAST: f32 = 0.6;
+
+/// The least room a title has, however narrow its column.
+const LEAST_TITLE: f32 = 60.0;
 
 /// `name`, cut to `most` characters with an ellipsis.
 fn short_name(name: &str, most: usize) -> String {

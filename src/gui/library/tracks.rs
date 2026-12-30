@@ -308,6 +308,8 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                             arrow: false,
                             pointed: false,
                             still: false,
+                            counted: false,
+                            signals: false,
                         };
                         let response = album_head(
                             ui,
@@ -357,6 +359,8 @@ pub(super) fn tracks_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: 
                     arrow: false,
                     pointed: false,
                     still: false,
+                    counted: false,
+                    signals: false,
                 };
                 let on_device = device_mark.filter(|_| on_device.contains(&track.id));
                 let by = app.compiled.contains(&track.id).then(|| track.shown_artist());
