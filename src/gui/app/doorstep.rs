@@ -5,6 +5,7 @@
 //! there without choosing it: the filter holds, and the columns after it go on
 //! showing what it shows. `→` once more goes to those; the first `↑` or `↓`
 //! chooses a row, which is what lets the filter go; `←` is back on the filter.
+//! What the keyboard does among the filters is [`super::nav_column`]'s.
 //! Over the list, where there is no column of their own, none of this happens:
 //! the filters and the rows after them are one run.
 //!
@@ -46,7 +47,64 @@ impl GuiApp {
     /// Whether the music's first column stands at a filter, with the names in
     /// a column beside it.
     pub(in crate::gui) fn filter_before_the_names(&self) -> bool {
-        self.filters_at.is_some() && !self.artists.is_empty() && !matches!(ArtistRow::at(self.artist_index), ArtistRow::Named(_))
+        self.filters_at.is_some() && self.names_shown() && !self.artists.is_empty() && !matches!(ArtistRow::at(self.artist_index), ArtistRow::Named(_))
+    }
+
+    /// Whether the music's names are drawn. Always, but where the filters have
+    /// a column of their own: there they are a column the filters open, as the
+    /// genres are — with „alle künstler:innen" chosen, or a name, and not on
+    /// opening the window. Otherwise every filter would have to reach past
+    /// them to what it shows. Where that row is switched off, nothing would
+    /// open them, so they stand.
+    pub(in crate::gui) fn names_shown(&self) -> bool {
+        self.names_shown_beside(self.filters_at.is_some())
+    }
+
+    /// [`Self::names_shown`], with the filters' column there or not.
+    pub(in crate::gui) fn names_shown_beside(&self, filters_apart: bool) -> bool {
+        let all = ArtistRow::All.index();
+        !filters_apart
+            || self.showing_radio()
+            || self.showing_podcasts()
+            || !self.drawn(Column::Artists, all)
+            || matches!(ArtistRow::at(self.artist_index), ArtistRow::Named(_))
+            || (self.names_open && self.artist_index == all)
+    }
+
+    /// Note what the first column was set to, for [`Self::names_shown`]: a
+    /// name keeps the names open, any filter closes them — „alle" too, which
+    /// beside the filters is every record; only [`Self::open_all_the_names`]
+    /// opens them.
+    pub(in crate::gui) fn names_follow(&mut self) {
+        self.names_open = matches!(ArtistRow::at(self.artist_index), ArtistRow::Named(_));
+    }
+
+    /// Whether „alle künstler:innen" is the filter chosen: „alle" with the
+    /// names beside it.
+    pub(in crate::gui) fn all_the_names_chosen(&self) -> bool {
+        self.names_open && self.artist_index == ArtistRow::All.index()
+    }
+
+    /// Whether what stands after the names is away: with „alle künstler:innen"
+    /// chosen beside the filters' own column the names stand where the records
+    /// would, and the records come with a name chosen; with „genres", beside
+    /// the filters' column or not, the genres stand there, and the records come
+    /// with a genre chosen.
+    pub(in crate::gui) fn after_the_names_away(&self) -> bool {
+        self.after_the_names_away_beside(self.filters_at.is_some())
+    }
+
+    /// [`Self::after_the_names_away`], with the filters' column there or not.
+    pub(in crate::gui) fn after_the_names_away_beside(&self, filters_apart: bool) -> bool {
+        !self.showing_radio() && !self.showing_podcasts() && ((filters_apart && self.all_the_names_chosen()) || (self.genres_open() && !self.genre_picked))
+    }
+
+    /// „alle künstler:innen": everything, with the names beside the filters.
+    pub(in crate::gui) fn open_all_the_names(&mut self) -> Result<()> {
+        self.select(Column::Artists, ArtistRow::All.index())?;
+        self.names_open = true;
+        self.scroll_to = Some(Column::Artists);
+        Ok(())
     }
 
     /// The name the keyboard stands on without its being chosen, by its place
@@ -86,7 +144,7 @@ impl GuiApp {
     /// Whether the podcasts' first column stands at a view, with the podcasts
     /// in a column beside it.
     fn view_before_the_podcasts(&self) -> bool {
-        self.filters_at.is_some() && self.podcasts.chosen.is_none() && self.podcasts.search.is_none() && !self.podcasts.kept.show.is_empty()
+        self.filters_at.is_some() && self.podcasts.chosen.is_none() && self.podcasts.search.is_none() && !self.podcasts.kept.show.is_empty() && self.shows_shown()
     }
 
     /// The podcast the keyboard stands on without its being chosen.

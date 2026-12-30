@@ -9,6 +9,9 @@ use crate::gui::*;
 /// The key of an episode's page, the podcasts' third column.
 pub(in crate::gui) const EPISODE_PAGE: &str = "episode-page";
 
+/// The key of a station's page, the radio's second column.
+pub(in crate::gui) const STATION_PAGE: &str = "station-page";
+
 impl GuiApp {
     /// The pages beside the columns, left to right, where they have a place of
     /// their own — not in the narrow window of the music, whose strip goes to
@@ -50,12 +53,13 @@ impl GuiApp {
     pub(in crate::gui) fn page_in_hand(&self) -> Option<&'static str> {
         if self.showing_podcasts() {
             return match (self.podcasts.focus, self.beside_the_episode()) {
-                (2, _) => Some(EPISODE_PAGE),
+                (2, _) if self.episode_page_in_reach() => Some(EPISODE_PAGE),
                 (3, Some(app::Beside::Side(side))) if side != Fourth::Queue => Some(side.key()),
                 _ => None,
             };
         }
-        self.side_with_hand().map(Fourth::key)
+        let page = self.showing_radio() && self.radio_page_keys && self.radio_heard_keys.is_none();
+        self.side_with_hand().map(Fourth::key).or_else(|| (page && self.station_shown().is_some()).then_some(STATION_PAGE))
     }
 
     /// Whether the page `key` shows the keyboard in it as it is drawn: not
@@ -65,9 +69,10 @@ impl GuiApp {
     }
 
     /// Whether `column` has the keyboard: it is the one stood in, and the
-    /// keyboard is not in a page beside it.
+    /// keyboard is not in a page beside it, nor in the filters' own column
+    /// before it.
     pub(in crate::gui) fn focused(&self, column: Column) -> bool {
-        self.focus == column && self.page_in_hand().is_none()
+        self.focus == column && self.page_in_hand().is_none() && !(column == Column::Artists && self.nav_row().is_some())
     }
 
     /// Whether the radio's stations have the keyboard, rather than what was
@@ -96,29 +101,29 @@ impl GuiApp {
         pages.retain(|side| self.answers_the_keys(side.key()));
         let side = if back { pages.last() } else { pages.first() };
         self.side_in_hand = side.map(|side| (self.focus, *side));
+        if side.is_some() {
+            self.nav_hand = None;
+            self.radio_page_keys = false;
+        }
         side.is_some()
     }
 
     /// `←`: a column to the left. Where the filters have a column of their own,
-    /// from a name to the one that still holds, or, the name chosen, to the one
-    /// the columns open on; and from the records to a name while a filter holds.
+    /// from a name into it, the name staying chosen; and from the records to a
+    /// name while a filter holds.
     pub(in crate::gui) fn step_left(&mut self) -> Result<()> {
         if self.stand_beside_the_filter(false) {
             return Ok(());
         }
         let on_a_name = self.focus == Column::Artists && matches!(ArtistRow::at(self.artist_index), ArtistRow::Named(_));
-        if !on_a_name || self.filters_at.is_none() {
-            let was = self.focus;
-            self.focus_column(was.left())?;
-            if was != Column::Artists {
-                self.stand_beside_the_filter(true);
-            }
+        if on_a_name && self.enter_the_navigation() {
             return Ok(());
         }
-        let home = self.home_row();
-        let to = if self.drawn(Column::Artists, home) { home } else { self.first_index(Column::Artists) };
-        self.select(Column::Artists, to)?;
-        self.scroll_to = Some(Column::Artists);
+        let was = self.focus;
+        self.focus_column(was.left())?;
+        if was != Column::Artists {
+            self.stand_beside_the_filter(true);
+        }
         Ok(())
     }
 
@@ -142,6 +147,10 @@ impl GuiApp {
         if self.stand_beside_the_filter(!back) {
             return Ok(());
         }
+        let on_a_name = self.focus == Column::Artists && matches!(ArtistRow::at(self.artist_index), ArtistRow::Named(_));
+        if back && on_a_name && self.enter_the_navigation() {
+            return Ok(());
+        }
         let fourth = self.queue_open() || self.lists_open() || (self.narrow && self.fourth_open());
         let to = super::keys::column_by_tab(self.focus, self.genres_open(), !self.merged(), fourth, back);
         let round = if back { self.focus == Column::Artists } else { to == Column::Artists };
@@ -151,6 +160,8 @@ impl GuiApp {
         self.focus_column(to)?;
         if back {
             self.stand_beside_the_filter(true);
+        } else if round {
+            self.enter_the_navigation();
         }
         Ok(())
     }
@@ -194,12 +205,19 @@ impl GuiApp {
         const SHIFT: Modifiers = Modifiers::SHIFT;
         self.pages_at_rest = pages_at_rest(ctx);
         match page_pressed(ctx) {
+            Some(Pressed::On(STATION_PAGE)) if self.showing_radio() => {
+                self.stations_take_the_keys();
+                self.radio_page_keys = true;
+            }
             Some(Pressed::On(key)) => {
                 if let Some(side) = self.side_pages().into_iter().find(|side| side.key() == key) {
                     self.side_in_hand = Some((self.focus, side));
                 }
             }
-            Some(Pressed::Beside) => self.side_in_hand = None,
+            Some(Pressed::Beside) => {
+                self.side_in_hand = None;
+                self.radio_page_keys = false;
+            }
             None => {}
         }
         let Some(page) = self.page_in_hand() else {
@@ -254,6 +272,8 @@ impl GuiApp {
             if !go_beside_on_page(ctx, page, right) {
                 if self.showing_podcasts() {
                     self.podcast_focus_by(across.signum(), false);
+                } else if page == STATION_PAGE {
+                    self.out_of_the_station_page(ctx, right);
                 } else if !self.along_the_side(!right) && !right {
                     self.out_to_the_left()?;
                 }
@@ -262,17 +282,24 @@ impl GuiApp {
             let back = tabs < 0;
             if self.showing_podcasts() {
                 self.podcast_focus_by(tabs.signum(), true);
+            } else if page == STATION_PAGE {
+                if !self.out_of_the_station_page(ctx, !back) {
+                    self.round_to_the_first_in_radio();
+                }
             } else if !self.along_the_side(back) {
                 if back {
                     self.out_to_the_left()?;
                 } else {
                     self.stations_take_the_keys();
                     self.focus_column(Column::Artists)?;
+                    self.enter_the_navigation();
                 }
             }
         } else if pressed(NONE, Key::Escape) {
             if self.showing_podcasts() {
                 self.podcasts.focus = 1;
+            } else if page == STATION_PAGE {
+                self.stations_take_the_keys();
             } else if self.side_in_hand.take().is_none() {
                 self.out_to_the_left()?;
             }

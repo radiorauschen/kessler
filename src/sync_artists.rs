@@ -23,6 +23,8 @@ pub const FILE: &str = "kessler-künstler.json";
 /// The most similar artists written for each: the phone shows a few, and
 /// more only make the file larger.
 const MOST_SIMILAR: usize = 30;
+/// The most occupations written for each.
+const MOST_JOBS: usize = 60;
 
 /// The longest text written, in characters: as much as the phone takes.
 const LONGEST_TEXT: usize = 20_000;
@@ -48,7 +50,7 @@ pub fn tend(folder: &Path, artists: &Path) {
         }
         return;
     }
-    let stands = std::fs::metadata(artists).and_then(|m| m.modified()).ok();
+    let stands = stands(artists);
     let laid = LAID.lock().unwrap().clone();
     if let (Some(stands), Some((was_folder, was))) = (stands, &laid) {
         if *was_folder == out && *was == stands && out.join(FILE).exists() {
@@ -59,6 +61,19 @@ pub fn tend(folder: &Path, artists: &Path) {
         Ok(()) => *LAID.lock().unwrap() = stands.map(|s| (out, s)),
         Err(e) => tracing::warn!("abgleich, künstler: {e}"),
     }
+}
+
+/// When anything in the artists' folder last changed: the folder's own time
+/// says only that a file came or went, not that one was written over in
+/// place, as a picture replaced is.
+fn stands(artists: &Path) -> Option<SystemTime> {
+    let mut latest = std::fs::metadata(artists).and_then(|m| m.modified()).ok()?;
+    for item in std::fs::read_dir(artists).ok()?.flatten() {
+        if let Ok(changed) = item.metadata().and_then(|m| m.modified()) {
+            latest = latest.max(changed);
+        }
+    }
+    Some(latest)
 }
 
 /// The file and the pictures, written where they differ from what is there.
@@ -234,6 +249,13 @@ fn entry(info: &ArtistInfo, picture: Option<&(String, String)>) -> Option<String
     if !links.is_empty() {
         fields.push(format!("\"links\": [{}]", links.join(", ")));
     }
+    let jobs: Vec<String> = found.jobs.iter().flatten().take(MOST_JOBS).map(|item| quoted(item)).collect();
+    if !jobs.is_empty() {
+        fields.push(format!("\"jobs\": [{}]", jobs.join(", ")));
+        if !found.form.is_empty() {
+            fields.push(format!("\"form\": {}", quoted(&found.form)));
+        }
+    }
     if let Some((name, stamp)) = picture {
         fields.push(format!("\"picture\": {}", quoted(name)));
         fields.push(format!("\"stamp\": {}", quoted(stamp)));
@@ -261,6 +283,8 @@ mod tests {
             name: "Coil".into(),
             found: Found {
                 kind: "Group".into(),
+                jobs: Some(vec!["Q486748".into()]),
+                form: "f".into(),
                 origin: "London".into(),
                 told: vec![Told { lang: "de".into(), text: "Coil war \"eine\" Band.".into(), from: "wikipedia".into() }],
                 kin: vec![Kin { name: "Current 93".into(), weight: 1.0 }],
@@ -287,6 +311,8 @@ mod tests {
         let coil = &list[0];
         assert_eq!(coil.text("name"), Some("Coil"));
         assert_eq!(coil.text("kind"), Some("gruppe"));
+        assert_eq!(coil.list("jobs").first().and_then(|j| j.as_str()), Some("Q486748"));
+        assert_eq!(coil.text("form"), Some("f"));
         assert_eq!(coil.text("note"), Some("gekauft in london"));
         assert_eq!(coil.text("picture"), Some("00000000000000ab.jpg"));
         assert_eq!(coil.get("about").and_then(|a| a.as_array()).unwrap()[0].text("text"), Some("Coil war \"eine\" Band."));
@@ -298,6 +324,23 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         lay_out(&out, &artists).unwrap();
         assert_eq!(std::fs::metadata(out.join(FILE)).unwrap().modified().unwrap(), written);
+    }
+
+    /// A picture written over in place leaves the folder's own time as it
+    /// was; it still counts as a change, so the phone gets the new one.
+    #[test]
+    fn a_picture_written_over_counts_as_a_change() {
+        let artists = folder("over");
+        artistinfo::save(&artists, 0xab, &ArtistInfo { name: "Coil".into(), own: Own { note: "n".into(), ..Default::default() }, ..Default::default() }).unwrap();
+        let picture = artistinfo::picture_path(&artists, 0xab);
+        std::fs::write(&picture, b"old").unwrap();
+        let then = SystemTime::now() - std::time::Duration::from_secs(3600);
+        for path in [artists.clone(), picture.clone(), artistinfo::info_path(&artists, 0xab)] {
+            std::fs::File::options().write(true).open(&path).or_else(|_| std::fs::File::open(&path)).unwrap().set_modified(then).ok();
+        }
+        let before = stands(&artists).unwrap();
+        std::fs::write(&picture, b"new").unwrap();
+        assert!(stands(&artists).unwrap() > before);
     }
 
     /// A link left under the folder's name is not written through, nor are

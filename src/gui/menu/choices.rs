@@ -93,6 +93,17 @@ fn fill(widths: &[f32], room: f32) -> Vec<Range<usize>> {
 /// For the keyboard one row: `←` `→` go from answer to answer, `enter` to the
 /// next and round. On the first, `←` leaves the row, as it leaves any other.
 pub(super) fn choices(ui: &mut Ui, label: &str, words: &[&str], at: usize, palette: &Palette) -> Option<usize> {
+    answers(ui, label, words, at, false, palette)
+}
+
+/// The answers to a heading of their own, from the left edge under it: with
+/// no label at the left to stand across from, and more than one line of them,
+/// flush right began every line somewhere else.
+pub(super) fn choices_under_heading(ui: &mut Ui, words: &[&str], at: usize, palette: &Palette) -> Option<usize> {
+    answers(ui, "", words, at, true, palette)
+}
+
+fn answers(ui: &mut Ui, label: &str, words: &[&str], at: usize, from_the_left: bool, palette: &Palette) -> Option<usize> {
     let count = words.len();
     let at = at.min(count.saturating_sub(1));
     let room = ui.available_width();
@@ -107,7 +118,7 @@ pub(super) fn choices(ui: &mut Ui, label: &str, words: &[&str], at: usize, palet
     for (n, line) in setting.lines.iter().enumerate() {
         let top = rect.top() + row_height() * (n + usize::from(setting.under)) as f32;
         let wide = widths[line.clone()].iter().sum::<f32>() + APART * (line.len() - 1) as f32;
-        let mut x = rect.right() - wide;
+        let mut x = if from_the_left { rect.left() } else { rect.right() - wide };
         for i in line.clone() {
             places.push(Rect::from_min_size(egui::pos2(x, top), Vec2::new(widths[i], row_height())));
             x += widths[i] + APART;

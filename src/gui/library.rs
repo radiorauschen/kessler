@@ -62,6 +62,7 @@ pub(in crate::gui) use timeline::TimelineLook;
 use picture::*;
 use rowmenu::*;
 use podcast_col::*;
+pub(in crate::gui) use podcast_col::OpeningClick;
 use side_choice_col::*;
 use page_keys::*;
 pub(in crate::gui) use page_keys::{act_on_page, go_beside_on_page, go_on_page, leave_page, nudge_on_page, page_pressed, pages_at_rest, Go, Pressed};
@@ -310,6 +311,13 @@ struct RowState {
     /// Nothing to do on it: no plate under the pointer, which would offer a
     /// click that does nothing — a show in a station's programme.
     still: bool,
+    /// The figure at the end counts what a filter holds: in the second tone,
+    /// as the filter's name, whatever the row's state, the same over the
+    /// music, the stations and the podcasts.
+    counted: bool,
+    /// The count tells of something new — the episodes not heard yet — and
+    /// stands in the accent.
+    signals: bool,
 }
 
 impl RowState {
@@ -386,6 +394,10 @@ impl RowState {
 
     fn secondary_tone(self, p: &Palette) -> Color32 {
         if self.offering {
+            p.mid
+        } else if self.counted && self.signals {
+            p.accent
+        } else if self.counted {
             p.mid
         } else if self.gone {
             p.faint
@@ -664,6 +676,45 @@ fn slide(ctx: &egui::Context, id: egui::Id, on: bool, snap: bool) -> f32 {
     slide_for(ctx, id, on, snap, theme::FOURTH_SLIDE)
 }
 
+/// Whether what changed in the library's row since the last frame only puts
+/// one column in another's place — a filter chosen that opens where the one
+/// before stood, the genres where the records stood — or was a search typed:
+/// then the columns change at once. A column that comes or goes, for
+/// something chosen in a list (a genre, a name), for a filter chosen after
+/// one, or put away with „schliessen", slides.
+///
+/// Judged by what stands, not by what was clicked: how many columns of the
+/// names, the genres and the records there are.
+fn only_swapped(ctx: &egui::Context, app: &GuiApp, filters_apart: bool, genres_on: bool, genres_case: bool) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    struct Stood {
+        searched: bool,
+        names: bool,
+        genres: bool,
+        after: bool,
+        in_place: bool,
+    }
+    let now = Stood {
+        searched: app.query().is_some(),
+        names: app.names_shown_beside(filters_apart),
+        genres: genres_on,
+        after: !app.after_the_names_away_beside(filters_apart),
+        in_place: genres_case,
+    };
+    let id = egui::Id::unique("library-row-stood");
+    let before: Option<Stood> = ctx.data(|d| d.get_temp(id));
+    ctx.data_mut(|d| d.insert_temp(id, now));
+    let Some(before) = before else { return true };
+    if before == now {
+        return false;
+    }
+    if before.searched != now.searched {
+        return true;
+    }
+    let count = |s: Stood| u8::from(s.names) + u8::from(s.genres) + u8::from(s.after);
+    count(before) == count(now)
+}
+
 /// Where the foot's words stood when it was last drawn: where the
 /// library's words end at the left, where what the status says (or the
 /// clock) begins at the right — for the columns over them, see `render`.
@@ -700,7 +751,7 @@ fn foot_ground(ui: &Ui, window: Rect, top: f32, palette: &Palette) {
         if ink.height().is_finite() && ink.height() > 0.0 { top + ink.top() } else { top }
     };
     let field = Rect::from_min_max(
-        egui::pos2(begins - FOOT_GROUND_PAD, ink_top - FOOT_GROUND_PAD),
+        egui::pos2(begins - FOOT_GROUND_PAD - FOOT_GROUND_LEAD, ink_top - FOOT_GROUND_PAD),
         egui::pos2(window.right() + FOOT_GROUND_SOFT, window.bottom() + FOOT_GROUND_SOFT),
     );
     let ground = palette.ground.gamma_multiply(shown);
@@ -760,6 +811,11 @@ const HEAD_BAND_SHORT: f32 = 14.0;
 
 /// How far the ground under the foot's words reaches past them.
 const FOOT_GROUND_PAD: f32 = 10.0;
+
+/// How much further it reaches to the left of the first word: the field's
+/// rounded corner is cut in on the words' own line, so without it a list
+/// under the ground fades out only right at the first letter.
+const FOOT_GROUND_LEAD: f32 = 36.0;
 
 /// How soft its edge is: thinning over this much, half inside, half out.
 const FOOT_GROUND_SOFT: f32 = 40.0;
@@ -1013,6 +1069,15 @@ const FOOT_CLOCK_GAP: f32 = 24.0;
 /// Between „danach" and the track it names at the foot.
 const FOOT_NEXT_GAP: f32 = 10.0;
 
+/// How long „danach" stands at its full width once it has something new to
+/// say — the queue put away, the next track another — before it draws in to
+/// the title alone and stays so. Long enough to read it whole; at full
+/// width for good, it read as a message nobody had cleared.
+const FOOT_NEXT_SECS: f64 = 20.0;
+
+/// How long „danach" takes to draw in or open out again.
+const FOOT_NEXT_EASE: f32 = 0.35;
+
 /// The clock at the foot's right end, where `[ui] foot_clock` asks for one:
 /// „uhr", the time; „datum", the date before it — as the language writes
 /// them, faint as the library's counts at the other end. Drawn again when
@@ -1020,20 +1085,43 @@ const FOOT_NEXT_GAP: f32 = 10.0;
 /// What the queue plays next, at the foot's right while the queue is put
 /// away: „danach" and the track, a click away from the queue itself — the
 /// column is easily missed when it is closed, and this says it is there.
-/// Nothing while the queue is open, nothing comes after, or what plays is
-/// not the library's (a station, an episode, the iPod's shelf). Returns
+/// It says so in full for [`FOOT_NEXT_SECS`] after the queue is put away or
+/// what comes next changes, and while the pointer rests on it; otherwise
+/// drawn in to the title alone.
+/// Nothing while the queue is open in the music, nothing comes after, or
+/// what plays is not the library's (a station, an episode, the iPod's
+/// shelf). The queue belongs to the music: clicked while the radio or the
+/// podcasts are open, it goes to the music and opens the queue there. Returns
 /// where it begins, or `right` when it said nothing.
 fn foot_next(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, right: f32, top: f32, room: f32) -> f32 {
-    let said = (!app.queue_open() && !app.showing_ipod() && app.on_air.is_none() && !app.playing_episode())
+    let queue_seen = app.queue_open() && app.music_shown();
+    let said = (!queue_seen && !app.showing_ipod() && app.on_air.is_none() && !app.playing_episode())
         .then(|| app.player.queue.current().and(app.player.queue.peek_next()))
         .flatten()
         .map(|next| {
-            if next.artist.is_empty() {
-                next.title.clone()
-            } else {
-                format!("{}{}{}", next.title, text::dot(), next.artist)
-            }
+            let after = if next.artist.is_empty() { String::new() } else { format!("{}{}", text::dot(), next.artist) };
+            (next.title.clone(), after)
         });
+    let now = ui.input(|i| i.time);
+    let before = egui::Id::unique("foot-next-before");
+    let since = egui::Id::unique("foot-next-since");
+    let plate_at = egui::Id::unique("foot-next-plate");
+    if ui.data(|d| d.get_temp::<Option<(String, String)>>(before)) != Some(said.clone()) {
+        ui.data_mut(|d| {
+            d.insert_temp(before, said.clone());
+            d.insert_temp(since, now);
+        });
+    }
+    let shown_for = now - ui.data(|d| d.get_temp::<f64>(since)).unwrap_or(now);
+    let pointed_at = ui
+        .data(|d| d.get_temp::<egui::Rect>(plate_at))
+        .zip(ui.ctx().pointer_hover_pos())
+        .is_some_and(|(plate, pointer)| plate.contains(pointer));
+    let full = shown_for < FOOT_NEXT_SECS || pointed_at;
+    if said.is_some() && full && !pointed_at {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((FOOT_NEXT_SECS - shown_for).max(0.05)));
+    }
+    let open_out = ui.ctx().animate_bool_with_time(egui::Id::unique("foot-next-full"), full, FOOT_NEXT_EASE);
     let present = said.is_some();
     let fade_time = if present { STATUS_FADE } else { STATUS_FADE_OUT };
     let fade = ui.ctx().animate_bool_with_time(egui::Id::unique("foot-next-fade"), present, fade_time);
@@ -1041,7 +1129,8 @@ fn foot_next(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, right: f32, top: 
     if let Some(words) = &said {
         ui.data_mut(|d| d.insert_temp(last, words.clone()));
     }
-    let Some(words) = said.or_else(|| (fade > 0.0).then(|| ui.data(|d| d.get_temp::<String>(last))).flatten()) else {
+    let Some((title, after)) = said.or_else(|| (fade > 0.0).then(|| ui.data(|d| d.get_temp::<(String, String)>(last))).flatten()) else {
+        ui.data_mut(|d| d.remove::<egui::Rect>(plate_at));
         return right;
     };
     let lead = text::line(ui, tr!("danach"), Role::Label, palette.faint);
@@ -1050,10 +1139,20 @@ fn foot_next(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, right: f32, top: 
     if room < 40.0 {
         return right;
     }
-    let named = text::line_within(ui, &words, Role::Label, palette.mid, room);
-    let width = lead.size().x + gap + named.size().x;
+    let named = text::line_within(ui, &title, Role::Label, palette.mid, room);
+    let after_room = room - named.size().x;
+    let after = (!after.is_empty() && after_room >= 40.0).then(|| {
+        let joined = text::line(ui, &format!("{title}{after}"), Role::Label, palette.mid).size().x;
+        let alone = text::line(ui, &after, Role::Label, palette.mid).size().x;
+        let lead_in = (joined - alone - named.size().x).max(0.0);
+        (lead_in, text::line_within(ui, &after, Role::Label, palette.mid, after_room - lead_in))
+    });
+    let eased = egui::emath::easing::cubic_in_out(open_out);
+    let after_shown = after.as_ref().map_or(0.0, |(lead_in, g)| (lead_in + g.size().x) * eased);
+    let width = lead.size().x + gap + named.size().x + after_shown;
     let x = right - width;
     let plate = control_plate(ui, egui::pos2(x, top), width);
+    ui.data_mut(|d| d.insert_temp(plate_at, plate));
     let sense = if present { Sense::click() } else { Sense::hover() };
     let response = ui.interact(plate, egui::Id::unique("foot-next"), sense);
     if present {
@@ -1061,10 +1160,25 @@ fn foot_next(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, right: f32, top: 
     }
     let lead_ink = hover_ink(&response, palette.faint, palette).gamma_multiply(fade);
     let named_ink = hover_ink(&response, palette.mid, palette).gamma_multiply(fade);
+    let named_x = x + lead.size().x + gap;
     ui.painter().galley_with_override_text_color(egui::pos2(x, top), lead, lead_ink);
-    ui.painter().galley_with_override_text_color(egui::pos2(x + width - named.size().x, top), named, named_ink);
+    let named_width = named.size().x;
+    ui.painter().galley_with_override_text_color(egui::pos2(named_x, top), named, named_ink);
+    if let Some((lead_in, after)) = after.filter(|_| after_shown > 0.5) {
+        let from = named_x + named_width + lead_in;
+        let shown = Rect::from_min_max(egui::pos2(from, plate.top()), egui::pos2(named_x + named_width + after_shown, plate.bottom()));
+        ui.painter().with_clip_rect(shown).galley_with_override_text_color(egui::pos2(from, top), after, named_ink.gamma_multiply(eased));
+    }
     if present && response.clicked() {
-        app.toggle_queue();
+        if app.music_shown() {
+            app.toggle_queue();
+        } else {
+            app.read_from(false, false);
+            if !app.queue_open() {
+                app.toggle_queue();
+            }
+            ui.ctx().request_discard("„danach“ went to the music");
+        }
     }
     x
 }
@@ -1183,7 +1297,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     let room = window.width() - (m.margin_x - m.marker_pad_x) * 2.0;
     let filters = filters_width(app, room, m.column_gap);
     let filters_room = filters.map_or(0.0, |width| width + m.column_gap);
-    let room = room - filters_room;
+    let whole_room = room;
     app.side_fits = window.width() - filters_room >= theme::SIDE_FROM;
     let split = app.split();
     let switched = split != app.was_split;
@@ -1254,27 +1368,59 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
     let side_open = if many { side_count.min(1.0) } else { side_open };
     let layout = app.names_layout();
     let genres_on = app.genres_open() && !radio_now && !podcasts_now;
-    let genres_slid = slide(ui.ctx(), egui::Id::unique("genres-open"), genres_on, switched);
+    let genres_case = genres_on && !app.genre_picked && !app.all_the_names_chosen();
+    let only = only_swapped(ui.ctx(), app, filters.is_some(), genres_on, genres_case);
+    let swapped = switched || (!radio_now && !podcasts_now && only);
+    let genres_slid = slide(ui.ctx(), egui::Id::unique("genres-open"), genres_on, swapped);
+    let names_slid = if radio_now || podcasts_now {
+        1.0
+    } else {
+        slide(ui.ctx(), egui::Id::unique("names-open"), app.names_shown_beside(filters.is_some()), swapped)
+    };
+    let after_slid = if radio_now || podcasts_now {
+        1.0
+    } else {
+        slide(ui.ctx(), egui::Id::unique("after-names-open"), !app.after_the_names_away_beside(filters.is_some()), swapped)
+    };
+    let two = layout.count() > 1;
+    let names_count = names_slid + if two { after_slid } else { 0.0 };
+    let in_place = slide(ui.ctx(), egui::Id::unique("genres-in-place"), genres_case, swapped);
+    let after_w = (after_slid + in_place).min(1.0);
+    let names_count_w = names_slid + if two { after_w } else { 0.0 };
+    let filters = filters.map(|_| {
+        let after = if podcasts_now {
+            podcast_columns_after(app, ui.ctx())
+        } else if radio_now {
+            radio_columns_after(app, ui.ctx())
+        } else {
+            names_count + genres_slid + after_slid + open + if many { side_count } else { side_open }
+        };
+        filters_width_beside(app, whole_room, m.column_gap, after)
+    });
+    let filters_room = filters.map_or(0.0, |width| width + m.column_gap);
+    let room = whole_room - filters_room;
     let beside_genres = if many {
-        Some(layout.count() as f32 + 1.0 + open + side_count)
+        Some(names_count_w + after_w + open + side_count)
     } else if app.config.ui.merged_even && layout == theme::Names::One {
-        Some(2.0 + open + side_open)
+        Some(names_count_w + after_w + open + side_open)
     } else {
         None
     };
     let genres_full = eased_widths(ui.ctx(), "genres", vec![genres_width(room, app.config.ui.genres_share, beside_genres, m)])[0];
     let genres_room = if narrow { 0.0 } else { (genres_full + m.column_gap) * genres_slid };
-    let (room, from_the_others) = if beside_genres.is_some() { (room - genres_room, 0.0) } else { (room, genres_room) };
+    let genres_dealt = genres_room * (1.0 - in_place);
+    let (room, from_the_others) = if beside_genres.is_some() { (room - genres_dealt, 0.0) } else { (room, genres_dealt) };
     let dealt = |left: f32, right: f32| theme::give_way(theme::columns_with_side(room, m, shares, layout, left, right), from_the_others);
     let with = dealt(1.0, side_open);
     let side_full = dealt(open, 1.0).side;
     let columns = dealt(open, side_open);
     let squeezed = from_the_others > 0.0 && columns.tracks <= theme::MIN_TRACK_COLUMN;
-    let even = many.then(|| {
-        let names = layout.count() as f32;
+    let names_sliding = (names_slid < 1.0 || after_w < 1.0) && app.config.ui.merged_even && layout == theme::Names::One;
+    let even = (many || names_sliding).then(|| {
         let between: f32 = sides.iter().skip(1).map(|(_, t)| t).sum();
-        let gaps = m.column_gap * (names + open + side_open + between);
-        ((room - gaps) / (names + 1.0 + open + side_count)).max(0.0)
+        let sides = if many { side_count } else { side_open };
+        let gaps = m.column_gap * (names_count_w + after_w - 1.0 + open + side_open + between);
+        ((room - gaps) / (names_count_w + after_w + open + sides)).max(0.0)
     });
     let (with, side_full, columns) = match even {
         Some(each) => {
@@ -1288,14 +1434,32 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             };
             (row(1.0, side_open), each, row(open, side_open))
         }
+        None if after_w < 1.0 => {
+            let gap = m.column_gap;
+            let wider = |c: theme::Columns| theme::Columns {
+                artists: c.artists + (c.tracks + gap + if two { c.albums + gap } else { 0.0 }) * (1.0 - after_slid),
+                ..c
+            };
+            (wider(with), side_full, wider(columns))
+        }
         None => (with, side_full, columns),
     };
     let columns = {
         let w = eased_widths(ui.ctx(), "library", vec![columns.artists, columns.albums, columns.tracks, columns.queue, columns.side]);
         theme::Columns { artists: w[0], albums: w[1], tracks: w[2], queue: w[3], side: w[4] }
     };
+    let genres_in_place = (in_place > 0.0).then(|| {
+        let records = columns.tracks + if two { columns.albums + m.column_gap } else { 0.0 };
+        genres_full + (records - genres_full) * in_place
+    });
     let sliding = |t: f32| t > 0.0 && t < 1.0;
-    app.fourth_sliding = sliding(open) || sliding(side_open) || sliding(genres_slid) || sides.iter().any(|(_, t)| sliding(*t));
+    app.fourth_sliding = sliding(open)
+        || sliding(side_open)
+        || sliding(genres_slid)
+        || sliding(in_place)
+        || sliding(names_slid)
+        || sliding(after_slid)
+        || sides.iter().any(|(_, t)| sliding(*t));
     if split {
         if let Some(left) = app.left_side() {
             app.fourth_was = left;
@@ -1418,11 +1582,12 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             columns_height + deeper_now
         };
         ui.data_mut(|d| d.remove_temp::<bool>(column_at_edge_id()));
+        let names_room = (m.artists_width + m.column_gap) * names_slid;
         let queue_others = genres_room
             + if app.merged() {
-                m.artists_width + m.column_gap * 2.0
+                names_room + m.column_gap
             } else {
-                m.artists_width + m.albums_width + m.column_gap * 3.0
+                names_room + m.albums_width + m.column_gap * 2.0
             };
         let queue_width = columns.queue;
         let queue_full = with.queue;
@@ -1479,20 +1644,37 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
         } else {
             ui.allocate_ui(Vec2::new(full_width, columns_height + deeper), |ui| {
                 ui.horizontal_top(|ui| {
-                    let h = reach(ui, 0, m.artists_width);
-                    taken.push(ui.allocate_ui(Vec2::new(m.artists_width, h), |ui| first_column(app, ui, m, &palette)).inner);
+                    if names_slid >= 1.0 {
+                        let h = reach(ui, 0, m.artists_width);
+                        taken.push(ui.allocate_ui(Vec2::new(m.artists_width, h), |ui| first_column(app, ui, m, &palette)).inner);
+                    } else {
+                        let width = m.artists_width * names_slid;
+                        let h = reach(ui, 0, width);
+                        let (slot, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+                        if names_slid > 0.0 {
+                            let whole = Rect::from_min_size(slot.min, Vec2::new(m.artists_width, slot.height()));
+                            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole));
+                            inside.set_clip_rect(slot.intersect(ui.clip_rect()));
+                            first_column(app, &mut inside, m, &palette);
+                            paint_side_fade(ui, slot, 1.0 - names_slid, &palette);
+                        }
+                        taken.push(slot);
+                    }
                     app.drawn_part("erste spalte");
+                    let mut lead = names_slid;
                     if genres_room > 0.5 {
-                        ui.add_space(m.column_gap * genres_slid);
-                        let width = genres_full * genres_slid;
+                        ui.add_space(m.column_gap * genres_slid * lead);
+                        lead = 1.0;
+                        let full = genres_in_place.unwrap_or(genres_full);
+                        let width = full * genres_slid;
                         let h = reach(ui, 61, width);
                         let (slot, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-                        let whole = Rect::from_min_size(slot.min, Vec2::new(genres_full, slot.height()));
+                        let whole = Rect::from_min_size(slot.min, Vec2::new(full, slot.height()));
                         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole));
                         if genres_slid < 1.0 {
                             inside.set_clip_rect(slot.intersect(ui.clip_rect()));
                         }
-                        genres_column(app, &mut inside, m, &palette, genres_full);
+                        genres_column(app, &mut inside, m, &palette, full);
                         if genres_slid < 1.0 {
                             paint_side_fade(ui, slot, 1.0 - genres_slid, &palette);
                         }
@@ -1500,15 +1682,43 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                         app.drawn_part("genres");
                     }
                     if !app.merged() {
-                        ui.add_space(m.column_gap);
-                        let h = reach(ui, 1, m.albums_width);
-                        taken.push(ui.allocate_ui(Vec2::new(m.albums_width, h), |ui| albums_column(app, ui, m, &palette)).inner);
+                        ui.add_space(m.column_gap * lead * after_slid);
+                        lead = 1.0;
+                        if after_slid >= 1.0 {
+                            let h = reach(ui, 1, m.albums_width);
+                            taken.push(ui.allocate_ui(Vec2::new(m.albums_width, h), |ui| albums_column(app, ui, m, &palette)).inner);
+                        } else {
+                            let width = m.albums_width * after_slid;
+                            let h = reach(ui, 1, width);
+                            let (slot, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+                            if after_slid > 0.0 {
+                                let whole = Rect::from_min_size(slot.min, Vec2::new(m.albums_width, slot.height()));
+                                let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole));
+                                inside.set_clip_rect(slot.intersect(ui.clip_rect()));
+                                albums_column(app, &mut inside, m, &palette);
+                                paint_side_fade(ui, slot, 1.0 - after_slid, &palette);
+                            }
+                            taken.push(slot);
+                        }
                         app.drawn_part("alben");
                     }
-                    ui.add_space(m.column_gap);
-                    let room = ui.available_width() - queue_width - queue_gap - side_part;
-                    let h = reach(ui, 2, room);
-                    taken.push(ui.allocate_ui(Vec2::new(room, h), |ui| tracks_column(app, ui, m, &palette)).inner);
+                    ui.add_space(m.column_gap * lead * after_slid);
+                    let room = (ui.available_width() - queue_width - queue_gap - side_part).max(0.0);
+                    if after_slid >= 1.0 {
+                        let h = reach(ui, 2, room);
+                        taken.push(ui.allocate_ui(Vec2::new(room, h), |ui| tracks_column(app, ui, m, &palette)).inner);
+                    } else {
+                        let h = reach(ui, 2, room);
+                        let (slot, _) = ui.allocate_exact_size(Vec2::new(room, h), Sense::hover());
+                        if room > 0.5 {
+                            let whole = Rect::from_min_size(slot.min, Vec2::new(columns.tracks.max(room), slot.height()));
+                            let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole).layout(egui::Layout::top_down(egui::Align::Min)));
+                            inside.set_clip_rect(slot.intersect(ui.clip_rect()));
+                            inside.allocate_ui(Vec2::new(whole.width(), h), |ui| tracks_column(app, ui, m, &palette));
+                            paint_side_fade(ui, slot, 1.0 - after_slid, &palette);
+                        }
+                        taken.push(slot);
+                    }
                     app.drawn_part("titel");
                     if queue_width > 0.5 {
                         ui.add_space(queue_gap);
@@ -1596,7 +1806,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                 None => {}
             }
         }
-        let handles = if many { 0 } else { taken.len().saturating_sub(1) };
+        let handles = if many || after_slid < 1.0 { 0 } else { taken.len().saturating_sub(1) };
         let drawn = Drawn { columns, queue: queue_full, side: side_full, genres: genres_at.map(|_| genres_full), of: full_width };
         if let (Some(genres), Some(after)) = (genres_at.filter(|_| handles > 0), taken.get(1)) {
             match divider(ui, 501, genres, *after, &palette) {
@@ -1616,6 +1826,9 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
             }
         }
         for index in 0..handles {
+            if index == 0 && names_slid < 1.0 {
+                continue;
+            }
             let (left, mut right) = (taken[index], taken[index + 1]);
             if let Some(genres) = genres_at.filter(|_| index == 0) {
                 right = genres;
@@ -1660,7 +1873,7 @@ pub fn render(app: &mut GuiApp, ui: &mut Ui) {
                 i if i == names - 1 => {
                     app.config.ui.albums_share = share(
                         width,
-                        genres_room + m.artists_width + m.column_gap * 2.0 + queue_width,
+                        genres_room + names_room + m.column_gap + queue_width,
                     );
                 }
                 i if i == names + 1 => {

@@ -284,10 +284,10 @@ enum Job {
 /// What comes back, for the interface to say.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
-    /// A scrobble got through. The title is for the status line.
-    Scrobbled(String),
-    /// A track was loved.
-    Loved(String),
+    /// A scrobble got through: whose, and which track.
+    Scrobbled { artist: String, title: String },
+    /// A track was loved: whose, and which.
+    Loved { artist: String, title: String },
     /// Something went wrong and is worth saying once.
     Trouble(String),
     /// The session is no longer accepted: the account has to be connected
@@ -334,7 +334,10 @@ impl Scrobbler {
                     }
                     Job::Love(track) => match send_love(&credentials, &track) {
                         Ok(()) => {
-                            let _ = reports_tx.send(Report::Loved(track.title.clone()));
+                            let _ = reports_tx.send(Report::Loved {
+                                artist: track.artist.clone(),
+                                title: track.title.clone(),
+                            });
                         }
                         Err(e) => {
                             let _ = reports_tx.send(trouble(e));
@@ -347,11 +350,11 @@ impl Scrobbler {
                         let outcome = drain(pending, |entry| send_scrobble(&credentials, entry));
                         let _ = queue.write(&outcome.left);
                         counter.store(outcome.left.len(), Ordering::Relaxed);
+                        for (artist, title) in outcome.sent {
+                            let _ = reports_tx.send(Report::Scrobbled { artist, title });
+                        }
                         if let Some(e) = outcome.trouble {
                             let _ = reports_tx.send(trouble(e));
-                        }
-                        if let Some(title) = outcome.last_sent {
-                            let _ = reports_tx.send(Report::Scrobbled(title));
                         }
                     }
                 }
@@ -447,8 +450,8 @@ impl Scrobbler {
 struct Drained {
     /// What still has not got through, in the order it happened.
     left: Vec<Pending>,
-    /// The title of the last one that did, for the status line.
-    last_sent: Option<String>,
+    /// Those that did, by artist and title, in that order too.
+    sent: Vec<(String, String)>,
     /// Why it stopped, if it stopped.
     trouble: Option<KesslerError>,
 }
@@ -460,7 +463,7 @@ struct Drained {
 /// left comes back in its original order to be written down and tried again.
 fn drain(pending: Vec<Pending>, send: impl Fn(&Pending) -> Result<()>) -> Drained {
     let mut left = Vec::new();
-    let mut last_sent = None;
+    let mut sent = Vec::new();
     let mut trouble = None;
 
     for entry in pending {
@@ -469,7 +472,7 @@ fn drain(pending: Vec<Pending>, send: impl Fn(&Pending) -> Result<()>) -> Draine
             continue;
         }
         match send(&entry) {
-            Ok(()) => last_sent = Some(entry.title.clone()),
+            Ok(()) => sent.push((entry.artist.clone(), entry.title.clone())),
             Err(e) => {
                 trouble = Some(e);
                 left.push(entry);
@@ -479,7 +482,7 @@ fn drain(pending: Vec<Pending>, send: impl Fn(&Pending) -> Result<()>) -> Draine
 
     Drained {
         left,
-        last_sent,
+        sent,
         trouble,
     }
 }
@@ -660,13 +663,18 @@ mod tests {
         }
     }
 
-    /// Everything goes, and the last one is the one worth naming.
+    /// The titles that got through.
+    fn sent(outcome: &Drained) -> Vec<&str> {
+        outcome.sent.iter().map(|(_, title)| title.as_str()).collect()
+    }
+
+    /// Everything goes, and each is told: the log has every one of them.
     #[test]
     fn a_queue_that_gets_through_is_emptied() {
         let queue = vec![waiting("space 1", 100), waiting("space 2", 200)];
         let outcome = drain(queue, |_| Ok(()));
         assert!(outcome.left.is_empty());
-        assert_eq!(outcome.last_sent.as_deref(), Some("space 2"));
+        assert_eq!(sent(&outcome), ["space 1", "space 2"]);
         assert!(outcome.trouble.is_none());
     }
 
@@ -693,7 +701,7 @@ mod tests {
         assert_eq!(attempts.get(), 2);
         let titles: Vec<&str> = outcome.left.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, vec!["space 2", "space 3", "space 4"]);
-        assert_eq!(outcome.last_sent.as_deref(), Some("space 1"));
+        assert_eq!(sent(&outcome), ["space 1"]);
         assert!(outcome.trouble.is_some());
     }
 
@@ -704,7 +712,7 @@ mod tests {
         let outcome = drain(queue, |_| Err(KesslerError::Lastfm("weg".into())));
         assert_eq!(outcome.left.len(), 2);
         assert_eq!(outcome.left[0].started_at, 100);
-        assert!(outcome.last_sent.is_none());
+        assert!(outcome.sent.is_empty());
     }
 
     /// Not being set up is a state, not a failure.

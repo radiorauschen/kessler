@@ -65,6 +65,16 @@ pub fn in_home_network(url: &str) -> bool {
     plain_ipv4(&labels).is_none_or(home_ipv4)
 }
 
+/// Whether `url`, named by something read at `origin` — a picture in a
+/// feed, an icon on a station's page, an episode's file — may be fetched
+/// without anybody asking for it: anywhere on the web, and into the home
+/// network only where `origin` is there too. A feed or a page on the web
+/// could otherwise have this machine call on the router or another box at
+/// home each time it is read.
+pub fn reachable_from(origin: &str, url: &str) -> bool {
+    !in_home_network(url) || in_home_network(origin)
+}
+
 /// The host of an address: between `//` and the path, without who logs in
 /// and without the port. `None` where there is no `//`.
 fn host(url: &str) -> Option<&str> {
@@ -191,6 +201,15 @@ mod tests {
         ] {
             assert!(in_home_network(address), "{address}");
         }
+    }
+
+    #[test]
+    fn what_a_web_page_names_at_home_is_not_fetched() {
+        assert!(reachable_from("https://feeds.example.org/a.xml", "https://cdn.example.org/a.jpg"));
+        assert!(!reachable_from("https://feeds.example.org/a.xml", "http://192.168.178.1/a.jpg"));
+        assert!(!reachable_from("https://feeds.example.org/a.xml", "http://fritz.box/a.jpg"));
+        assert!(reachable_from("http://nas.local/feed.xml", "http://nas.local/a.jpg"));
+        assert!(reachable_from("http://192.168.1.4:8000/live", "http://192.168.1.4:8000/logo.png"));
     }
 
     #[test]

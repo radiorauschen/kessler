@@ -124,7 +124,11 @@ impl GuiApp {
                 self.scan = None;
                 self.scan_progress = None;
                 match outcome.error {
-                    Some(e) => self.set_status(tr!("einlesen fehlgeschlagen: {}", e)),
+                    Some(e) => {
+                        let said = tr!("einlesen fehlgeschlagen: {}", e);
+                        self.note(log::Kind::Library, said.clone());
+                        self.set_status(said);
+                    }
                     None => {
                         self.cover_cache.clear();
                         self.missing.clear();
@@ -163,6 +167,7 @@ impl GuiApp {
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.scan = None;
                 self.scan_progress = None;
+                self.note(log::Kind::Library, tr!("einlesen abgebrochen"));
                 self.set_status(tr!("einlesen abgebrochen"));
             }
         }
@@ -227,7 +232,7 @@ impl GuiApp {
 
         let removed = self.db.remove_tracks_under(&dir)?;
         self.cover_cache.clear();
-        self.artist_index = self.home_row();
+        self.go_home();
         self.album_index = 0;
         self.track_index = 0;
         self.reload_all()?;

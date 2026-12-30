@@ -413,7 +413,8 @@ impl GuiApp {
         }
     }
 
-    /// `u`: the lists in the fourth column, or out of it again.
+    /// `u`, and the row „listen" under the filters in their own column: the
+    /// lists in the fourth column, or out of it again.
     ///
     /// From the device's shelf it goes back to the library first: the lists
     /// are the library's, and a key that has plenty to show should not
@@ -455,5 +456,100 @@ impl GuiApp {
     /// away, which has a sentence to read.
     pub fn prompt_inline(&self) -> bool {
         self.prompt.as_ref().is_some_and(Prompt::typing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(title: &str, artist: &str, album: &str) -> Track {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).and_then(|d| d.and_hms_opt(0, 0, 0)).unwrap();
+        Track {
+            id: 0,
+            path: format!("/x/{title}.mp3").into(),
+            title: title.into(),
+            artist: artist.into(),
+            album_artist: String::new(),
+            album: album.into(),
+            genre: "g".into(),
+            year: None,
+            track_number: None,
+            disc_number: None,
+            duration_secs: 60.0,
+            bitrate: None,
+            sample_rate: None,
+            file_size: 1,
+            format: "mp3".into(),
+            rating: 0,
+            play_count: 0,
+            last_played: None,
+            date_added: day,
+            date_modified: day,
+            file_hash: None,
+            has_artwork: false,
+        }
+    }
+
+    /// The lists opened beside the shelf stand in the fourth column and leave
+    /// the shelf as it was, so a track, a record and a name go from it into a
+    /// list; opened and put away again by the row or the key alike.
+    #[test]
+    #[ignore = "moves HOME; run alone"]
+    fn the_fourth_column_leaves_the_shelf_standing() {
+        let home = std::env::temp_dir().join(format!("kessler-lists-row-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        unsafe { std::env::set_var("HOME", &home) };
+        std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+        std::env::set_var("XDG_DATA_HOME", home.join(".local"));
+        let mut config = crate::config::Config { database_path: Some(home.join("library.db")), ..Default::default() };
+        config.ui.language = "de".into();
+        config.ui.music = true;
+        config.ui.show_genres = true;
+        {
+            let db = crate::db::Database::open(&config.db_path()).unwrap();
+            for (title, artist, album) in [("a1", "A", "Alb"), ("a2", "A", "Alb"), ("b1", "B", "Bee")] {
+                db.upsert_track(&track(title, artist, album)).unwrap();
+            }
+        }
+        let mut app = GuiApp::new(config, &eframe::egui::Context::default()).unwrap();
+        app.db.create_playlist("abend").unwrap();
+        app.reload_all().unwrap();
+
+        app.select(Column::Artists, ArtistRow::Genres.index()).unwrap();
+        app.select(Column::Genres, 1).unwrap();
+        let shelf = |app: &GuiApp| (app.artist_index, app.genre_index, app.albums.len(), app.tracks.len());
+        let stood = shelf(&app);
+        app.toggle_lists().unwrap();
+        assert!(app.lists_open() && app.fourth() == Fourth::Lists);
+        assert_eq!(shelf(&app), stood);
+        app.select(Column::Lists, 0).unwrap();
+        assert_eq!(app.editing_name(), Some("abend"));
+        assert_eq!(shelf(&app), stood);
+
+        let name = app.artist_as_tracks(0).unwrap();
+        let record = app.albums.iter().position(|album| album.name == "Bee").unwrap();
+        let record = app.album_as_tracks(record).unwrap();
+        for carried in [name, record, vec![app.tracks[0].clone()]] {
+            app.dragging = Some(Dragged::Incoming(carried));
+            assert!(app.drop_into_list(usize::MAX).unwrap());
+        }
+        assert_eq!(app.editing_tracks.len(), 4);
+        assert_eq!(app.lists[0].1, 4);
+        assert_eq!(shelf(&app), stood);
+
+        app.toggle_queue();
+        assert!(app.queue_open() && !app.lists_open());
+        app.toggle_lists().unwrap();
+        assert!(app.lists_open() && !app.queue_open());
+        app.toggle_lists().unwrap();
+        assert!(!app.fourth_open());
+        app.toggle_queue();
+        assert!(app.queue_open());
+        app.toggle_queue();
+        assert!(!app.fourth_open());
+        assert_eq!(shelf(&app), stood);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

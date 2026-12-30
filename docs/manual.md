@@ -88,6 +88,15 @@ address in a feed cannot have a file of your computer read, nor be taken
 for an instruction to curl. the settings file, which holds the last.fm key
 once you have signed in, can be read by your account alone.
 
+services that ask for a pace get it: musicbrainz one question a second,
+apple's search one every three seconds, last.fm and lrclib a little apart.
+a service that answers it is busy is asked again after a pause, as long as
+it says to wait where it says so, and for the next few minutes three times
+as slowly. only then does the window say so: `für alle überlastet` where
+musicbrainz says it is full for everyone, `zu viele fragen von diesem
+anschluss` where the questions from your connection are too many — two
+kesslers running at once, or another program asking it at the same time.
+
 ## usage
 
 ```sh
@@ -202,7 +211,7 @@ build has it, else asap at width 85 and its own weight, the single-story g,
 the open zero; pictures screened, `blaues rauschen`, four tones, `feinheit`
 at 0.6; `was läuft` `kompakt`, the library's figures bottom left, the status
 bottom right, shuffle and repeat in the header, the scope in the search
-field; of the filters `alle`, `zuletzt hinzugefügt` (80 tracks, and the window
+field; of the navigation items `alle alben`, `zuletzt hinzugefügt` (80 tracks, and the window
 opens on it) and `kompilationen` over the artists, the podcasts' all, no counts beside the artists;
 the albums as headings in the track list with covers of 80 points, their
 counts and their bitrate, whole compilations; `nr` (flush left), `jahr`,
@@ -242,15 +251,15 @@ up, `alt` + `<` `>` the top and the foot, `ctrl` + `s` the search, `ctrl` +
 | `esc` | select nothing: no track, no row of the queue or a list is marked, the cursor's neither. the next step, click or column marks the cursor's row again. a click beside the rows of the tracks, the queue or a list does the same. while the queue or a list has the keys, the track list keeps its cursor but does not mark it|
 | `h` `l` / `←` `→` | previous / next column, past the last one into the side |
 | `tab` | on to the next column, the side with them, and round again; `shift` + `tab` back |
-| in the side — the log, the lyrics, the information, the other artists, the equalizer, the ipod — and on an episode's page | `j` `k` / `↓` `↑` go to the next thing that can be clicked, or scroll on three rows where none is near; `page up` / `page down`, `gg` / `G`, `home` / `end` as in a list; `h` `l` / `←` `→` to what stands beside it, at the end of the line on to the next column; `enter` does what a click does; `esc` back to the list. in the equalizer `shift` + `↑` `↓` (`shift` + `k` `j`) raise or lower the band stood on by half a decibel, `enter` sets it flat. a click there takes the keys along, and the next step goes on from it. a column all in sight with nothing to click is passed by. the keys that do something to a row — `a`, `d`, `e`, `v` — leave the lists alone meanwhile; on an episode's page they are the episode's |
+| in the side — the log, the lyrics, the information, the other artists, the equalizer, the ipod — and on an episode's or a station's page | `j` `k` / `↓` `↑` go to the next thing that can be clicked, or scroll on three rows where none is near; `page up` / `page down`, `gg` / `G`, `home` / `end` as in a list; `h` `l` / `←` `→` to what stands beside it, at the end of the line on to the next column; `enter` does what a click does; `esc` back to the list. in the equalizer `shift` + `↑` `↓` (`shift` + `k` `j`) raise or lower the band stood on by half a decibel, `enter` sets it flat. a click there takes the keys along, and the next step goes on from it. a column all in sight with nothing to click is passed by. the keys that do something to a row — `a`, `d`, `e`, `v` — leave the lists alone meanwhile; on an episode's page they are the episode's |
 | `g` `g` / `shift` + `g` | to the top / the bottom of the column, as in vim |
 | `shift` + `p` | to what is playing, from any view: the track in the library or on the ipod, the station, the episode — the keyboard on it, as a click on it in the header does |
 | `shift` + `s` | the column the keyboard is in, sorted another way — the next order its head has, as a click on the head: the artists, the albums (a–z, z–a, `zuletzt`, then by year either way), the stations kept, the podcasts; in the tracks through all the heads shown, left to right, each down and then up. where a column has no order to change, the status line says so |
 | `shift` + `←` `→` | seek ten seconds |
 | `,` / `.` | seek a minute back / on |
 | `/` | search (`enter` or `tab` back to the list, `esc` to leave); in the field `←` `→` move the caret, `alt` with them a word, `cmd` with them or home / end to either end|
-| on the radio | `j` `k` / `↓` `↑` the station or a row over them, or the line in „gerade gehört"; `h` `l` / `←` `→` / `tab` between the stations, „gerade gehört" and the side; `enter` plays the station, opens the list, or keeps the line heard (or lets it go), or shows who sang a song kept; `d` / `backspace` forgets a song kept; `u` the songs kept, in the place of `informationen`, and away again; `esc` or `←` a step back out of a list|
-| on the podcasts | `j` `k` / `↓` `↑` the next row of the first column — „neueste", „offen", „heruntergeladen", „gemerkt", a podcast — chosen at once, or the next episode looked at; `h` `l` / `←` `→` / `tab` (`shift` + `tab` back) between the podcasts, the episodes, the episode's page and the queue or what stands in its place; `enter` into the episodes, or plays the episode; `shift` + `↓` `↑` picks a run of episodes, `cmd` + `a` all of the list — picked, the right-click menu does to them all, and the page beside them says what can be done, `→` into it; `a` into the queue or out; `d` / `backspace` archives or brings back; `v` on a podcast in the first column (one followed, or one a search found) its menu, `folgen` or `nicht mehr folgen`; `esc` lets the picked go; `gg` / `G` top and foot. in the queue, as in the music's: its played rows, the episode playing and what comes are one list for `j` `k`, arriving there on the one playing — with a cursor of its own, so the episodes and the episode's page stay as they are while it moves; `d` / `backspace` take the row out instead of archiving it, `shift` + `j` `k` carry a row of what comes up or down, `shift` + `d` twice empties it all, `enter` plays (the one playing plays on); `shift` + `↓` `↑` picks a run of rows across played and to come, `cmd` + `a` all of them — `d` takes them all out, `shift` + `j` `k` carries those to come together, `esc` lets them go |
+| on the radio | `j` `k` / `↓` `↑` the station or a row over them, or the line in „gerade gehört"; `h` `l` / `←` `→` / `tab` between the stations, the station's page (on `abspielen` first, `enter` presses it), „gerade gehört" and the side; `enter` plays the station, opens the list, or keeps the line heard (or lets it go), or shows who sang a song kept; `d` / `backspace` forgets a song kept; `u` the songs kept, in the place of `informationen`, and away again; `esc` or `←` a step back out of a list|
+| on the podcasts | `j` `k` / `↓` `↑` the next row of the first column — „neueste", „offen", „heruntergeladen", „gemerkt", a podcast — chosen at once, or the next episode looked at, its page beside the list; `h` `l` / `←` `→` / `tab` (`shift` + `tab` back) between the podcasts, the episodes, the episode's page and the queue or what stands in its place; `enter` into the episodes, or plays the episode; `shift` + `↓` `↑` picks a run of episodes, `cmd` + `a` all of the list — picked, the right-click menu does to them all, and the page beside them says what can be done, `→` into it; `a` into the queue or out; `d` / `backspace` archives or brings back; `v` on a podcast in the first column (one followed, or one a search found) its menu, `folgen` or `nicht mehr folgen`; `esc` lets the picked go, then the episode looked at; `gg` / `G` top and foot. in the queue, as in the music's: its played rows, the episode playing and what comes are one list for `j` `k`, arriving there on the one playing — with a cursor of its own, so the episodes and the episode's page stay as they are while it moves; `d` / `backspace` take the row out instead of archiving it, `shift` + `j` `k` carry a row of what comes up or down, `shift` + `d` twice empties it all, `enter` plays (the one playing plays on); `shift` + `↓` `↑` picks a run of rows across played and to come, `cmd` + `a` all of them — `d` takes them all out, `shift` + `j` `k` carries those to come together, `esc` lets them go |
 | `a` / `shift` + `a` | queue: at the end / next |
 | `d` / `backspace` | in the queue: take the track out |
 | `cmd` + `backspace` | the same, as the finder takes things away (`ctrl` + `backspace` on linux) |
@@ -262,7 +271,7 @@ up, `alt` + `<` `>` the top and the foot, `ctrl` + `s` the search, `ctrl` +
 | `u` | lists instead of the queue |
 | `shift` + `u` | open the next list |
 | `i` | about the artist |
-| `o` | other artists: like yours, not in the library yet; not on the podcasts |
+| `o` | other artists: like yours, not in the library yet; not on the radio or the podcasts |
 | `b` | the screen saver, now |
 | `y` | the lyrics of the song; not on the podcasts |
 | `z` | the equalizer |
@@ -326,16 +335,16 @@ window resized has it measured afresh.
 
 **answers stand side by side**: a row with a few to choose from shows them all at its right, the one in use underlined and in the ink, and a click takes one. where they do not fit beside the name they go on to further lines, flush right, or stand under the name. what is only on or off says `an` or `aus`, and a click turns it over.
 
-**pages**: a row that ends in `→` opens a page in the tab's place, with a picture of what is set there at its top that changes at once: `farbschema`, `bilder`, `schrift`, `icon` and `suchfeld` under `darstellung`, the `einstellungen` of the `leiste oben` there, and those of the `bildschirmschoner` under `allgemein`. the row says what is chosen there. `←` with the page's name, at its top, leads back, as does the open tab's name.
+**pages**: a row that ends in `→` opens a page in the tab's place, with a picture of what is set there at its top that changes at once: `farbschema`, `bilder`, `schrift`, `icon` and `suchfeld` under `darstellung`, the `einstellungen` of the `leiste oben` there, and those of the `bildschirmschoner` under `allgemein`. the row says what is chosen there; `bilder` names the raster after the style, `raster, blaues rauschen`. `←` with the page's name, at its top, leads back, as does the open tab's name.
 
 a section's heading that would only repeat the name of its tab is left out,
 so the first row stands level with the tab beside it; the headings of
-further sections in a tab (`wiedergabe`, `idtags ergänzen`, `leiste unten`, `last.fm`, the three columns under `musik`) stay. those three say only which column —
+further sections in a tab (`wiedergabe`, `idtags ergänzen`, `über künstler:innen`, `leiste unten`, `last.fm`, the three columns under `musik`) stay. those three say only which column —
 `künstler:innen`, `alben`, `titelliste` — the tab says the rest.
 
 `musik`, `radio` and `podcasts` each hold what is that view's alone, as the
 switch at the top names them: under `musik` the library (`bibliothek`,
-`idtags ergänzen`), its three columns in the order they stand —
+`idtags ergänzen`, `über künstler:innen`), its three columns in the order they stand —
 `künstler:innen`, `alben`, `titelliste`. with the music switched off
 (`allgemein` → `funktionen`) its columns leave the tab; the library stays, as
 the ipod is filled from it. `wiedergabe` and `last.fm` stand under
@@ -438,8 +447,8 @@ rise down the track list. a 3g finds a track by its number as if they rose, as
 they do in every database itunes writes; with the list in the artists' order a
 track copied over later would carry a higher number than those after it, and
 the 3g's artists menu would stop at the first such track. a database whose numbers do
-not rise is written again by the next sync, and the report says `titelnummern
-steigen: ja/nein`. every text in the database carries the word
+not rise is written again by the next sync, and the report says `track numbers
+rise: yes/no`. every text in the database carries the word
 apple and libgpod set to 1 beside its length, and a copied track names its
 kind (`mhod` 6, „MPEG audio file" and the like), as itunes does.
 
@@ -447,8 +456,8 @@ a device with an `iPod_Control` folder but no database yet — one
 just restored in the finder, say — counts as an ipod: it reads as an empty
 library, and the first sync makes the folders and the database, as libgpod's
 `itdb_init_ipod` does. to fill an ipod anew from nothing: restore it in the
-finder, then sync it with kessler. the report says `noch keine` under
-`datenbank`.
+finder, then sync it with kessler. the report says `none yet` under
+`database`.
 
 every track goes on ticked (0 at its entry's `checked` byte, as itunes writes
 it; an older ipod passes over an unticked track when it plays a record on) and
@@ -861,7 +870,10 @@ same rounded shape.
 the same. it narrows all three columns at once and says how much is left.
 words are anded, so `eno green` finds *another green world* and nothing
 else, and accents are optional on both sides: `bjork` finds björk and so
-does `björk`. `Esc` clears it. `←` `→` move the caret through what is typed,
+does `björk`. so are signs — `acdc` finds ac/dc, `dont` finds *don't* — and
+*and*, *und*, *the* and *&*. where nothing at all is found, a slip is
+forgiven: `childen of bodom` finds children of bodom (one letter in words of
+five, two from eight on, never in a number). `Esc` clears it. `←` `→` move the caret through what is typed,
 `alt` with them a word at a time, `cmd` with them (or home and end) to
 either end; a letter goes in, `backspace` and `delete` come out, at the
 caret — with `alt` a word at a time, `cmd`+`backspace` everything before the
@@ -937,8 +949,9 @@ and shuffle a little further off) or `wie ios`, the order kessler on the
 iphone (unreleased) sets them in — repeat, back, play, on, shuffle, one row with the same
 air from sign to sign all along it. it goes with any of the three looks above; with
 `zeichen` the row looks as it does on the iphone. while an episode or a
-station plays, and when repeat and shuffle stand over the queue, the header
-holds only back, play and on, and both orders are the same.
+station plays, the header holds only back, play and on, and both orders are
+the same — as they are with `wiederholen, mischen: über der warteschlange`,
+where the row is not there.
 
 **menü → darstellung → leiste oben → einstellungen → fensterknöpfe** (`[ui] window_buttons`,
 mac only): the window's three buttons as plain circles in the scheme's own
@@ -971,8 +984,10 @@ frame, and nothing is stretched. the mac's own zoom holds kessler still
 while it runs, so the window's last picture is stretched to the growing
 frame and everything jumps back to its size at the end.
 
-on a mac, menu → darstellung → `menüleiste` (a section of its own) puts
-kessler in the menu bar. the symbol is the app's icon made small: a rounded
+on a mac, menu → darstellung → `symbol in der menüleiste` (a section of its
+own, with the line `oben rechts in der mac-menüleiste` under it, so it is not
+taken for kessler's own `leiste oben` or `leiste unten`) puts kessler in the
+menu bar. the symbol is the app's icon made small: a rounded
 box 16 points square with the k (the ケ in japanese) cut out of it — a square
 as the icon is one, its corners rounded by 3½ points. `anzeige` (`[ui]
 menubar`) is `an` or `aus`: `aus` (`aus`) puts nothing there and costs
@@ -1031,7 +1046,8 @@ app cannot hide them, but system settings → keyboard → touch bar settings ca
 (the control strip off), which leaves kessler nearly the whole bar.
 
 on linux the same symbol stands in the panel's tray, under menu →
-darstellung → `systemleiste`: as a status notifier item over d-bus, which
+darstellung → `symbol in der systemleiste` (with the line `im panel deines
+desktops, bei den anderen symbolen` under it): as a status notifier item over d-bus, which
 kde, xfce, cinnamon, lxqt and waybar draw themselves, and gnome with the
 appindicator extension (ubuntu brings it). the same `an` and `aus`. a panel
 has no template images, so `zeichenfarbe` (`[ui] menubar_ink`) chooses the
@@ -1139,7 +1155,7 @@ has its artist beside its title at label size, and the first column has a
 `kompilationen` row under `zuletzt hinzugefügt`, as itunes has: every compilation in the
 library, as records under their headings (no one artist named under the
 title), the album column naming them `verschiedene`. menu → musik →
-filter → `kompilationen` (`[ui] show_compilations`, on by
+`navigationselemente` → `kompilationen` (`[ui] show_compilations`, on by
 default) shows or hides it; not on the ipod.
 
 repeat and shuffle stand beside the transport, or — with `wiederholen,
@@ -1184,7 +1200,7 @@ at once — the artist and the
 album of the track playing, the track playing in the queue, the option in
 use in the menu's lists (the color schemes, the cover's halftones and the
 like), the menu's open tab and the playing track in the track list, between
-its number and its title. `alle`, `zuletzt hinzugefügt` and the other filters have it
+its number and its title. `alle alben`, `zuletzt hinzugefügt` and the other navigation items have it
 while they are the row chosen, and no figure beside them — one counted
 tracks, the next artists (the row the window opens on wears no marker until
 the first key or click): they are views rather than names, and chosen, the
@@ -1218,8 +1234,9 @@ head coming up pushes it out of the way. as on the iphone (unreleased). menu →
 → `kleine köpfe` (`[ui] heads_stay`) sets it: `bleiben stehen` (on, the
 default) or `scrollen mit`, where the heads scroll on with their rows.
 
-**the letter bar** (a beta, **menü → musik → künstler:innen →
-buchstabenleiste (beta)**, `[ui] artist_letter_bar`, off): while the pointer
+**the letter bar** (**menü → musik → künstler:innen →
+buchstabenleiste**, `[ui] artist_letter_bar`, on in a new installation; a
+settings file that does not mention it has it off): while the pointer
 is over the artist column, the letters it has stand small in the mono cut in
 the middle of the list's height, flush at the right with the figures — the
 count in the head and at the rows' ends, stopping short of the divider
@@ -1239,7 +1256,9 @@ even where the list cannot bring its names to the top (`andere`, `#`) —
 once the letter has held for a moment, so it does not chase the list while
 it scrolls. a
 click on a letter — or a little to its left —, or the pointer drawn down the
-letters with the button held, brings its names to the top. in a short window
+letters with the button held, brings its names to the top — where the
+register is on, its letter's head lands right where it stays while the
+names go by, so nothing moves on once the jump has ended. in a short window
 every so many letters stand, spread evenly.
 
 ### one artist, one row
@@ -1628,22 +1647,83 @@ dividers cannot be dragged while it is on. it needs the same width as a column
 of its own for the side, and then works in the view with both name columns
 too; in a narrower window everything is as before, one at a time.
 
-**filter in eigener spalte (beta)** (`[ui] filters_apart`, off by default,
-under `alle spalten nebeneinander`): the rows over the artists (`alle`,
+**navigationsdarstellung** (menü → darstellung) says where the navigation items stand,
+as three small windows to choose between: `über den künstler:innen`, as they come,
+between the column's head and the names; `über der überschrift` (`[ui]
+filters_over_head`), over that head; or `als eigene spalte` (a beta, `[ui]
+filters_apart`), in a window wide enough. over the head they scroll away with
+the list, and the head — `künstler:innen`, `stationen` or `abos`, with its order
+and its count — goes up with them until it is level with the heads beside it,
+and stays there while the names go by under it; a letter clicked in the letter
+bar comes to stand right under it. a list on the radio (`länder`, `entdecken`)
+and what a search found have their head on top, as ever.
+as a column of their own the rows over the artists (`alle alben`,
 `zuletzt hinzugefügt`, `genres` and so on), over the stations (`länder`,
 `gemerkte lieder`, `entdecken`) and over the podcasts (`neueste`, `offen`)
-stand in a column of their own, `filter`, before every other. which of them
+stand in a column of their own, `navigation`, before every other. which of them
 there are is set where it always is, under `musik`, `radio` and `podcasts`. on
 the radio the column begins with `alle`, every station kept, and the arrow
-stays at the list one has gone into. a drag on the gap after it makes it wider
-or narrower (`[ui] filters_share`), a double click there gives it its own
-width back. `←` goes from a name, a station or a podcast into the column; `→`
-from there to the column beside it, to a name, a station or a podcast, where
-the filter still holds — the next `→` goes on to what it shows, `←` back to
-it, and only `↑` or `↓` chooses a name or a podcast and lets the filter go
-(`enter` chooses the one stood on, `a` puts its tracks into the queue). `tab`
-takes the same steps. in the filters' column `↑` `↓` run through the filters
-and the names after them as they do in one column. it needs a window about 1220
+stays at the list one has gone into; `gemerkte lieder` opens in the stations'
+place too, under its own head with `zurück` back to the stations, and the
+station a song was kept from stands beside it. over the podcasts the column
+has `alle abos` after `neueste`: it opens the podcasts followed in the column
+beside it, which stand in the episodes' place until one is chosen, half the row each where nothing
+else is open (as every item here is until an episode is chosen); a podcast chosen
+there opens its episodes beside it, sliding in as `informationen` does, and
+another item chosen after it slides the podcasts' column out again. every
+other item, `neueste` among them, opens its episodes right beside the
+column, in the podcasts' place. on the radio `länder` and `genres` open in
+the stations' place, and a land or genre chosen there opens its stations in a
+column beside them, sliding in as `informationen` does (and out again when
+the same or another item is chosen), the lands or genres staying where they are with the one
+chosen marked: `↑` `↓` there choose another, `→` goes to its stations, `←`
+to the navigation items, the land or genre staying chosen, and from the stations `←` comes back to them. so each
+item opens in the column beside it, and what that column holds opens beside
+it in turn. it is one column of the row like the
+others and as wide as each of them, a quarter of it with four, so it grows and
+shrinks with the window as they do. a drag on the gap after it makes it wider
+or narrower (`[ui] filters_share`), a double click there makes it as wide as
+the others again. over the music the column begins with `alle
+künstler:innen`, which opens the names, and `alle alben` after it, every
+record with no names beside it. the names open as `genres` opens theirs: they slide in once it or a name is chosen, and
+away again with any other item, so that what `alle alben`, `zuletzt
+hinzugefügt` and the others show stands right beside them. with `alle
+künstler:innen` the names stand where the records would; the records come
+beside them once a name is chosen (`→` on a name chooses it too). `genres` is
+the same: the genres stand in the column beside the navigation items, and the records
+come once a genre is chosen. an item that only puts something else in that
+column changes it at once. a column that comes or goes — the records beside a
+name or a genre once one is chosen, and the names, genres or records that are
+no longer needed when another item is chosen after them — slides in and
+out as `informationen` does. beside `alle alben`, `alle künstler:innen`,
+`kompilationen` and `genres` stands how many there are (while searching, of
+the records, names and genres what the search finds); the rows by when show a
+part of the library and have no figure. the figures of every navigation item, over the
+music, the stations and the podcasts, are small, a bare count in the figures'
+cut, and in the tone of the navigation items' names; how many episodes are new stands in
+the accent. on opening the window the names are away.
+with `alle alben` switched off there are neither of the two rows, and the names always
+stand. under the navigation items, with a little air between, stand the columns that can be
+opened in the view: `listen`, and how many there are, and `warteschlange`; then
+`informationen`, `liedtext`, `andere künstler:innen`, `equalizer` and `log`.
+a click opens one as its key does, a second click
+closes it; one that takes another's place is there at once. they are not
+among the navigation items: the item chosen stays, and what it shows stays where it is, to be
+dragged from there. while its column stands there a row has an arrow, beside
+that item's own — with `alle spalten nebeneinander` several have. on the radio and with the ipod there are no `listen`
+and no `warteschlange`, on the radio no `andere künstler:innen` either, over the podcasts no `listen`, `liedtext` and `andere
+künstler:innen`. the column stands there whichever navigation items are switched on; on the
+radio once a station is kept. by keyboard `↑` `↓` go through all of its rows, the
+navigation items and the columns to open, and only move the mark: the row marked has the
+darker plate, the one set its arrow. `enter` sets the row marked — chooses the
+navigation item, opens or closes the column — and the keyboard stays there. `→` goes to
+the column beside it; an item marked and not set yet is set on the way, a row
+that opens a column opens none. in the column beside it a name, a land or a podcast is
+only stood on at first, and the item holds — the next `→` goes on to what it
+shows, and only `↑` or `↓` chooses it (`enter` too, `a` puts a name's tracks into the
+queue). `←` from there goes back into the column, onto the item set, a name,
+land or podcast chosen staying chosen; up from the first of them stays on it. `tab`
+takes the same steps. it needs a window about 1220
 points wide; in a narrower one, or with none of the rows switched on, they
 stand over the list as before.
 
@@ -1662,34 +1742,47 @@ language writes them (`24.11.2026  7:00`); what the status says then stands
 left of it. while the queue is put away, the foot's right end (left of the
 clock) says what it plays next — `danach` and the track, at most a third of
 the window — and a click opens the queue; nothing when nothing comes next, or
-while a station, an episode or the ipod's shelf is on. it comes and goes with the status line's fade — in quickly, out slowly — as the queue is put away or opened. the margin can be on with neither.
+while a station, an episode or the ipod's shelf is on. the queue stands only in
+the music: in the radio or the podcasts, `danach` is there even with the queue
+open, and a click goes to the music and opens the queue there. for 20 seconds
+after the queue is put away or the next track changes, and while the pointer
+rests on it, it names the title and the artist; then it draws in to `danach`
+and the title alone, and stays. it comes and goes with the status line's fade — in quickly, out slowly. the margin can be on with neither.
 
 **ansichten überblenden** (`[ui] view_fade`, on): a change of view — the
 music, the radio, the podcasts, the ipod — comes up out of the ground under
 the header, over the twelfth of a second the menu fades in with, rather than
 standing there at once.
 
-the rows over the names are the filters, and the first thing in the menu
-under **musik**, each `an` or `aus`: `alle` (`[ui] show_all_artists`),
+the rows over the names are the navigation items, and the first thing in the menu
+under **musik**, each `an` or `aus`: `alle alben` (`[ui] show_all_artists`),
 `zuletzt hinzugefügt`, `zuletzt gehört` (`[ui] show_heard`), `lange nicht gehört`
 (`show_unheard`), `kompilationen` and `genres` (`show_genres`); the two by
-hearing and the genres are off until switched on, and none but `alle` is there
-on the ipod. under **podcasts** they are `neueste`,
+hearing and the genres are off until switched on, and none but `alle alben` is there on the ipod. under **podcasts** they are `neueste`,
 `offen`, `heruntergeladen` and `gemerkt` (`[ui] podcast_newest`,
 `podcast_open`, `podcast_fetched`, `podcast_starred`), all on; one switched
 off while it is shown gives way to the newest episodes.
 
-menu → musik → filter → `zuletzt hinzugefügt` (`[ui] show_recent`) shows the
+menu → musik → `navigationselemente` → `zuletzt hinzugefügt` (`[ui] show_recent`) shows the
 `zuletzt hinzugefügt` row or hides it; hidden, the lists lose their row of the newest
 tracks too and the window opens on the whole library (the ipod keeps its
 `zuletzt hinzugefügt` list). `zuletzt hinzugefügt` shows 80 tracks at first, and
-scrolled to the end of the track list it fetches 80 more, and again. the row
-after it, `beim öffnen zeigen`, says where the window opens: on `zuletzt hinzugefügt`
-(the default) or on `alle` (`[ui] start_on_recent`). it is set in under
-`zuletzt hinzugefügt`, and stands there only while that row is shown.
+scrolled to the end of the track list it fetches 80 more, and again.
 under `zuletzt hinzugefügt` the list is read as records too: the newest record first,
 each one whole and in its own running order, until there are about as many
 tracks as `zuletzt hinzugefügt` shows.
+
+menu → musik → `beim öffnen zeigen` says what the music opens on: any of the
+rows switched on under `navigationselemente`, `kompilationen` or `genres` as
+much as `zuletzt hinzugefügt` (the default), and with the navigation in a
+column of its own `alle künstler:innen` too. the first column comes back to the
+same row when a search is cleared or the ipod is left. `alle alben` can always
+be chosen, with its row or without. if the row chosen is switched off, the
+window opens on `alle alben` until it is back on. it takes effect the next time
+kessler opens (`[ui] opens_on`: `alben`, `namen`, `neu`, `gehört`, `ungehört`,
+`kompilationen` or `genres`; while it is empty, `start_on_recent` decides
+between `neu` and `alben`). with no row but `alle alben` to choose, the setting
+is not there.
 
 `zuletzt gehört` is the 80 records heard last, the latest first, and `lange
 nicht gehört` the 80 left alone the longest, the longest ago first: those with
@@ -1699,9 +1792,12 @@ it says when each was heard, or `nie`. the list stands as it was when the row
 was chosen, so a record put on from it does not move away under the hand; a
 click on the row asks again.
 
-`genres` opens a column beside the names, between them and the records: `alle`,
-then the genres a to z, and a click on one shows its records. it takes its room
-out of the track list, so nothing else moves while there is enough of it. a
+`genres` opens a column beside the names, in the records' place: `alle`, then
+the genres a to z. the records are away until a genre is chosen; then they
+come beside the genres, sliding in as `informationen` does, and the genres
+narrow to their own width and take their room out of the track list. opening
+the genres changes the columns at once; closing them once a genre is chosen
+slides them out. a
 second click on `genres`, a click on the column's head — `schliessen` under
 the pointer — or any other row of the first column closes it. `→`, `←` and
 `tab` go through it as through every other column, a double click on a genre
@@ -1821,10 +1917,14 @@ short one. and under `funktionen` what kessler does at all, each on or off:
 - `podcasts` (`[ui] podcasts`, off). on, the masthead's switch offers
   `podcasts`.
 
-`über cloud-ordner abgleichen` (under allgemein) and `aufs iphone` (under musik, below the
+`über cloud-ordner abgleichen` (under allgemein) and `musik aufs iphone` (under musik, below the
 library) each stand behind `aktivieren` (`[ui] sync_on`,
-`[ui] to_phone_on`); a line under the sync's heading says what it keeps
-alike. off, only the switch and a line on what it is are shown (for the sync the line stands there either way), and `aufs iphone` leaves the right-click menu. both are off on a
+`[ui] to_phone_on`). a line under `musik aufs iphone` says that it copies, one
+way only. under the sync's rows, on or off, a few short points say what goes
+along (`was`), with which devices (`mit wem`), where it is kept (`wo`), what
+happens when two change the same (`zugleich geändert`), what is not included
+(`nicht dabei`) and what only goes to the iphone (`nur zum iphone`). off, only
+the switch and these words are shown, and `aufs iphone` leaves the right-click menu. both are off on a
 first start; in a config from before the switch, unsaid, both are on where a
 sync folder was chosen already (`aufs iphone` also over wi-fi).
 switched off, the abgleich keeps its folder but looks no more.
@@ -1832,8 +1932,14 @@ switched off, the abgleich keeps its folder but looks no more.
 under `über cloud-ordner abgleichen` (`sync_folder`): the stations kept (with their order), the
 podcasts followed, where their episodes were left and the songs kept, kept alike with kessler
 on the iphone (unreleased) and on other computers — no account, no server. `ordner`
-chooses a folder that keeps itself alike elsewhere (icloud drive, syncthing,
-nextcloud); kessler keeps `kessler-sync.json` in it, and its own book of what
+asks for a place that keeps itself alike elsewhere (icloud drive, syncthing,
+nextcloud) and there takes the folder already in use, whatever it is called, or
+makes `kessler abgleich`; a folder chosen that is empty is taken as it is.
+where another device made its own `kessler abgleich` inside the folder in use
+here, the two would never meet: `zu „kessler abgleich“ wechseln` goes on
+there, and the file left behind stays. a podcast called otherwise on two
+devices takes the name in the file.
+kessler keeps `kessler-sync.json` in it, and its own book of what
 changed when in `sync.toml` beside the settings. each station, podcast,
 episode and song goes by the side that changed it last; one let go of stays gone (for
 180 days the file remembers it). an episode is told by the address of its
@@ -1857,8 +1963,8 @@ stops it; the file stays. the first look takes everything kept here as new,
 so nothing of it goes; the order of the stations is this computer's then. the
 format and the rules: `docs/sync.md`.
 
-when kessler on the iphone (unreleased) asks for it (there: menü → kessler → über cloud-ordner abgleichen →
-künstler:innen → aus kessler desktop), each look also lays what is known here
+when kessler on the iphone (unreleased) asks for it (there: menü → musik →
+künstler:innen → quelle: aus kessler desktop), each look also lays what is known here
 about the artists beside the file, in a folder `künstler`: the texts, facts,
 similar artists, links, your own notes and the square pictures — your own
 collection, copied only to your own devices, the phone shows it and hands
@@ -1874,7 +1980,7 @@ the network — and empties the folder again. what the iphone does not play
 (ogg vorbis, wma) stays behind, and the note at the foot says how much; a
 file already waiting there is not copied twice.
 
-`aufs iphone` → `weg` in the menu chooses how: `ordner`, as above, or `wlan (beta)`; what is written under it is about the one chosen. over wi-fi nothing is copied: the tracks are set out where they are,
+`musik aufs iphone` → `weg` in the menu chooses how: `ordner`, as above, or `wlan (beta)`; what is written under it is about the one chosen. over wi-fi nothing is copied: the tracks are set out where they are,
 and while any wait (and for 20 seconds after), kessler offers them on the
 home network by bonjour (`_kessler._tcp`, `v=3`); kessler on the iphone (unreleased), open
 on the same wi-fi with menu → musik → `im wlan` on, fetches them straight
@@ -1937,7 +2043,8 @@ kessler first opens — appearance, columns and their widths, pictures,
 typeface, the views' settings. the music's folders, last.fm, the ipod, the
 player and the parts switched on above stay, and so does where the window
 stands. the first click says `wirklich?` at the row's end; a second within
-four seconds does it.
+four seconds does it. the window shows it at once: a navigation item, a list or an order
+that is not among the first settings goes, a chosen artist stays chosen.
 
 ### data
 
@@ -2145,7 +2252,7 @@ keyboard does nothing else meanwhile. your own scheme is in it only while it
 is the one in use. the scheme you had comes back after, and the config is
 never touched.
 
-**menü → darstellung** is in parts, each under a heading: `ansicht` (size, colors, light or dark, the pages `bilder`, `schrift` and `icon`), `bewegung` (`alle spalten nebeneinander`, `filter in eigener spalte (beta)`, `ansichten überblenden`, `kleine köpfe`), `leiste oben` (the page `suchfeld`, and with `einstellungen` the page of the line itself), `leiste unten` and, on a mac, `menüleiste`. two rows are the colors: `farbschema` opens the page with every scheme (`[ui]
+**menü → darstellung** is in parts, each under a heading: `ansicht` (size, colors, light or dark, the pages `bilder`, `schrift` and `icon`), `navigationsdarstellung` (where the navigation items stand), `bewegung` (`alle spalten nebeneinander`, `ansichten überblenden`, `kleine köpfe`), `leiste oben` (the page `suchfeld`, and with `einstellungen` the page of the line itself), `leiste unten` and, on a mac, `symbol in der menüleiste` (on linux `symbol in der systemleiste`). two rows are the colors: `farbschema` opens the page with every scheme (`[ui]
 ground`), and `hell, dunkel` whether it is light, dark or `system` (`[ui]
 brightness`) — every scheme comes in a light and a dark half. under `system`
 the half follows the operating system and switches while the window is open
@@ -2568,7 +2675,7 @@ nothing there takes another's place. nor has the ipod's column, nor a head too
 narrow for the word.
 
 **a double-click never empties the queue.** a track, a record (in the album
-column or as a heading in the track list), a name, `alle`, `zuletzt hinzugefügt` or a
+column or as a heading in the track list), a name, `alle alben`, `zuletzt hinzugefügt` or a
 list: whatever is double-clicked — or chosen with `enter` — goes on at the
 end of the queue and plays from its first track, and the column scrolls down
 to it. what was queued before stays where it was, above what is playing;
@@ -2662,9 +2769,11 @@ have nothing to say about a station and wait behind it as they were; `w`
 does nothing while the radio is open, and `u` opens the songs kept. the column of stations stays as the
 artists' does, without `schliessen`; `musik` in the switch gives the library
 back, `ipod` the device. in a narrow window the stations, the station and
-what was heard share one column. `↑` `↓` move among the stations and `enter`
-plays one, as in any column. the tab `radio` is in parts, each under a
-heading: `filter` (the rows over the stations, below), `ansicht`
+what was heard share one column. a click on a station opens its page, as on
+the phone, and plays nothing yet; `abspielen` there plays it, and so do a
+double click and `enter`. `↑` `↓` move among the stations, the page going
+along, and `enter` plays one, as in any column. the tab `radio` is in parts, each under a
+heading: `navigationselemente` (the rows over the stations, below), `ansicht`
 (`register`, `senderseite`), `suche` (`angaben bei
 treffern`, and the directory it searches), `bilder` (`logos der sender laden`,
 `[ui] radio_logos`, on; `cover des titels suchen`, `[ui] radio_song_covers`,
@@ -2684,7 +2793,7 @@ out, and it stays out: `radio.toml` remembers in `offered` which were
 offered already.
 
 **the rows over the stations.** as over the artists, a few rows stand over
-the stations, each switched on or off under menu → radio → `filter`; all but
+the stations, each switched on or off under menu → radio → `navigationselemente`; all but
 `gemerkte lieder` are off to begin with, and one with nothing behind it does
 not stand there. a click or `enter` opens it in the stations' place; its
 head (`zurück` under the pointer), `esc` or `←` goes a step back.
@@ -2708,7 +2817,9 @@ head (`zurück` under the pointer), `esc` or `←` goes a step back.
 while the radio is open the search field looks for stations rather than
 music: once the typing stops, kessler asks [radio
 browser](https://www.radio-browser.info), an open directory that needs no
-key, and the column shows what came back (`radio · suche`). they come best
+key, and the column shows what came back (`radio · suche`). the stations
+kept that the words are said of stand there at once, before all others,
+`gemerkt`. what the directory found comes under them, best
 first: kessler asks for a hundred and ranks them by how well the name
 answers what was typed (all of it, its start, the start of one of its words)
 together with how much the station is liked by the directory's own figures —
@@ -2725,7 +2836,8 @@ users gave the stations, a genre counting a little below a word of the name.
 a land alone lists its best-liked stations. the genres are english, so „ジャズ"
 finds jazz only where a station's name says it. under the pointer a row
 offers `merken` at its end, which keeps the station, or `vergessen` for one
-already kept; a click anywhere else on the row plays it — the pointer turns
+already kept; a click anywhere else on the row opens its page, a double
+click plays it — the pointer turns
 into a hand over the word, as over every word at a row's end that does
 something. stations that send hls are found and played too: the playlist's
 best version of sound alone up to 320 kbit/s is taken (or its audio
@@ -2834,7 +2946,8 @@ the station; a station that names its shows rather than songs shows the
 show. `gerade gehört` lists what the station on the air has said, newest
 first with the time it came (on 24 hours, the hour without a leading nought,
 as every time kessler shows: „9:00“) (forty at most, forgotten when
-another station plays). with the radio open, `informationen` follows the
+another station plays); the artist stands small beside the title, and under it
+where the two do not fit on one line. with the radio open, `informationen` follows the
 artist playing now — when the station names one as „artist - title" — and a
 click on an older line shows that artist instead until the next song comes.
 a station that sends nothing of what it plays — many do not — says so under
@@ -2946,7 +3059,15 @@ without genres, by its language and land alone. the side slides in and out
 as the library's does.
 
 what is known about a station stands in the second column (always): the
-station on the air, else the one under the keyboard. its links — the
+station last clicked or stood on with the keyboard, else the one on the air,
+else the one under the keyboard. under its picture and facts it has two
+groups of words under small heads, as an episode's page: `hören` —
+`abspielen`, or for the station on the air what the play key does, `start`
+or `pause` — and `liste` — `merken`, or `entfernen` for one kept, which asks
+`wirklich?` first. the column beside it gives that station's program where
+kessler can read one, also before it plays; `gerade gehört` belongs to the
+station on the air, and another station's page says `der sender ist nicht
+eingeschaltet` there. its links — the
 wikipedia article and its own page — stand one under the other under `mehr
 lesen`, as an artist's do. the column is headed `sender`, and the station's
 picture is small with its name beside it in the larger, bold face, as a
@@ -2957,7 +3078,8 @@ line under its name in the music. the podcasts set their pages the same way: the
 the bold face, who makes it in the second tone, the facts in the color of
 `flac`. playing another station puts away what was asked about the one before.
 in the narrow window, which has no room for the column, `über den sender`
-shows it at the foot of the stations. under nts's show on now,
+shows it at the foot of the stations, with `abspielen`; where the window
+slides its columns along, a click on a station slides on to its page. under nts's show on now,
 `informationen` also gives the program's sentence about it; it runs as an
 artist's column does — the show's name, its picture under it, the sentence,
 then where else it is to be found (its soundcloud, its youtube, from the
@@ -3042,7 +3164,7 @@ gehört` offers `merken` at its end: the song goes to `gemerkte lieder`, and
 `entfernen` takes it out again. the songs kept open with `u` or with their
 row over the stations, in the place of `informationen` or whatever else
 stands beside the program, so the columns keep their width; the
-same or their head closes them, and `i`, `y`, `t`, `o` or `z` takes their
+same or their head closes them, and `i`, `y`, `t` or `z` takes their
 place, as each of those does with the others. (with a column for everything open, they have one of
 their own.) the column lists them newest first, who and what, and under it the
 station and when it was kept (`nts 1 · 16. dez 21:30`); a click shows who
@@ -3175,14 +3297,19 @@ on, and then follows again.
 
 what it shows: a picture, screened like the covers; under it, as an
 episode's page says its podcast and date, a sentence in the larger type and
-the ink of the paragraph about them — where they are from and their years, as one would say
-them (`geboren 1962 in jacksonville.`, `geboren 1946 in memphis, gestorben
-1994.`, `gruppe aus manchester, 1976–1993.`, `seit 1986` for one still
-going; a person's years are their life, a group's its time, as musicbrainz
-counts them; a person is not called one, a group, an orchestra or a choir
-is), and musicbrainz's short note that tells two of one name apart as a
-sentence after it (`us soul singer.`) — only where no paragraph is shown:
-it is english, and says mostly what the paragraph says — and under it, small in the facts'
+the ink of the paragraph about them — what a person does, where they are from
+and their years, as one would say them (`pianistin, sängerin, geboren 1990 in
+danzig.`, `geboren 1946 in memphis, gestorben 1994.`, `gruppe aus manchester,
+1976–1993.`, `seit 1986` for one still going; a person's years are their
+life, a group's its time, as musicbrainz counts them). what they do is
+wikidata's word: only occupations of music, two at most, what they play or
+sing before composing, producing or conducting, and `musiker:in` only where
+nothing says more; for someone born before 1900, composer first. german says
+it as wikidata has them addressed, `pianist:in` where it does not say. where
+it knows no occupation a person is not called one; a group, an orchestra or a
+choir is. musicbrainz's short note that tells two of one name apart stands as
+a sentence after it (`us soul singer.`) — only where no paragraph and no
+occupation is shown: it is english, and says mostly the same — and under it, small in the facts'
 color, their style: musicbrainz's genres, or where it has none the first
 tags that name a kind of music (not `seen live`, `american`, `female
 vocalists` and the like); a paragraph about them; the members or the groups; then
@@ -3196,20 +3323,36 @@ with a little more air between its lines than a row has (1.32 times its
 size; and there only), and so do a station's facts and the small notes in
 those columns, such as `nichts gefunden — …`.
 
-the first time an artist is shown, the sources are asked, once, on a thread
-of their own: **musicbrainz** for who it is and the links — the artist
-last.fm's page names, where a key is set up and it names one; else the best
+the first time an artist is shown, the sources are asked, once, in the
+background and side by side, and the column fills as they answer — a picture
+and the paragraph mostly within a few seconds, however long the slowest
+takes: **musicbrainz** for who it is and the links — the artist
+last.fm's page names, where a key is set up, the page is under this very name
+(not one last.fm corrected it to) and it names one; else the best
 of musicbrainz's own search whose name or alias matches, and none where two
 of that name score all but alike (five points apart or less: „hiromi" there
-is first a singer who died in 2010, the pianist not among the first five),
-since another's facts are worse than none — **wikipedia** through the wikidata link musicbrainz
-gives — never by name, because „coil" by name is a spring — in the window's
+is first a singer who died in 2010, the pianist not among the first),
+since another's facts are worse than none; among those, the one wikidata
+knows as the only musician of exactly this name, and where musicbrainz finds
+nobody of the name, that one — **wikidata**, by musicbrainz's
+number, for what they do, the articles about them and a picture;
+**wikipedia** through wikidata's link
+— never by name, because „coil" by name is a spring — in the window's
 language first, **deezer** for a square picture when the name is exactly
 theirs, and **last.fm**, when a key is set up, for tags, similar artists and
-a biography where wikipedia has none. what they said is kept in
+a biography where wikipedia has none. until musicbrainz has said who is
+meant, the column shows the only musician wikidata has of exactly this name,
+where there is only one; if it turns out to be another, that takes its place.
+where wikidata or wikipedia does not answer, the words already there stay, and
+the artist is asked again the next time rather than kept without them.
+from wikimedia only pictures at commons are taken, which are free, not those
+a wikipedia keeps for itself. what they said is kept in
 `artists/<key>.toml`, `.jpg` (the square picture) and `-full.jpg` (wikipedia's
 uncut, else the same) beside the library database, and read from there from
-then on — the column works without a network. `aktualisieren` asks again,
+then on — the column works without a network. an artist looked up before
+occupations were asked for is asked for that once, by itself, when shown; so
+is one musicbrainz said nothing about, which may only have been too busy.
+`aktualisieren` asks again,
 replacing what was found and nothing else — after it, small as `flac` after
 a title and in brackets, when it last did (`(aktualisiert vor 3 tagen)`); an artist looked up before there
 was an uncut picture shows the square until then.
@@ -3218,7 +3361,7 @@ at the foot of the column, under `quellen`, as a book lists its sources at
 its end: where the picture shown is from — `wikimedia commons` or
 `wikipedia` with who made it and under which license, as wikimedia says, or
 `deezer`; `bild: eigenes` for one chosen by hand — where the text is from,
-and `eckdaten: musicbrainz`, each a link to the page it is from — a
+`eckdaten: musicbrainz`, and `beruf: wikidata`, each a link to the page it is from — a
 picture with no page of its own to the wikipedia page it was taken from. all
 are set alike, `›` and the words; one with nowhere to go (`bild: eigenes`)
 too, without a plate or a click.
@@ -3239,19 +3382,28 @@ comes back. the source stands over its paragraph, the way every other heading
 in the column does — `aus wikipedia` over the text.
 
 a source that says it is busy — musicbrainz does when it is asked too quickly
-or has too much to do — is asked again after two seconds and after five more;
+or has too much to do — is asked again after two seconds and after five more,
+musicbrainz five times over twenty seconds;
 only then does the column say so, in words: `musicbrainz.org ist gerade
 überlastet — später noch einmal`, or that a source does not answer, or that
-there is no network. the same for covers, years and genres.
+there is no network; any other refusal only names who would not answer
+(`… gibt gerade keine auskunft`). the line stays for six seconds and then
+goes. the same for covers, years and genres. all questions to musicbrainz,
+from the artists, years, genres and covers together, wait their turn at one a
+second, and every request names kessler, its version and its public page, as
+musicbrainz and wikimedia ask. where musicbrainz
+stayed silent, what the others said is shown, and the next time kessler runs
+and shows the artist, it asks again; what was known before stays.
 
 every search says in the **log** what it brought — `boards of canada: text
 (de, en) · bild · 2 mitglieder · 8 ähnliche` — or that nothing was found.
 
-**menu → musik → über künstler:innen → `fehlende suchen…`** does this for every
-artist in the library the sources have not been asked about, in the
+**menu → musik → über künstler:innen → ergänzen → `fehlende suchen…`** does this for every
+artist in the library the sources have not been asked about, or not about
+everything, in the
 background, at musicbrainz's pace (a second or two an artist, some seconds
 for a group with members), so the column already has them when it is
-opened. **`alle neu suchen…`** asks again about everyone — the oldest
+opened. **aktualisieren → `alle neu suchen…`** asks again about everyone — the oldest
 answers first, so a run stopped halfway has renewed what most needed it;
 what you wrote yourself stays. the row and the status line count while a
 run goes; a click stops it, and what was found stays; the log says when it
@@ -3301,7 +3453,8 @@ most named first. on the right, how many of your artists name them; under
 each, which ones, the likest first. it is not a recommendation from outside:
 it is counted from your own library, from what the artist column has kept
 about each artist. someone named by only one of them is that artist's taste,
-not the library's, and is left out.
+not the library's, and is left out. being about your own library, the column
+is there with the music and the ipod, not on the radio or the podcasts.
 
 a click on a name opens their page in the artist column, looked up like anyone
 else, with `← andere künstler:innen` at the top to go back. `o` again, or
@@ -3403,7 +3556,12 @@ columns, so it can go again as easily as it came. choosing `musik` or
   small face's own step: the title, whose it is, the day, then
   `heruntergeladen` and how far it was heard — `noch 18:29`, `noch nicht
   gehört` or `fertig gehört`; the row's picture is always the podcast's, the episode's own
-  stands in the third column). the one playing has the arrow before its
+  stands in the third column). begun and not heard to its end (or playing),
+  a thin line under its picture says how far it was heard — as thick as the
+  timeline at rest, in the rule's tone, what was heard over it in the second
+  tone; picture and line share the square, the picture cut from below, so
+  every row keeps the same height (off with `hörstand: nur die zeile`, see
+  below). the one playing has the arrow before its
   title, an archived one's picture is quieter. in the first column `alle`,
   `offen`, `heruntergeladen` and `gemerkt` are views, set as `alle` and
   `zuletzt hinzugefügt` over the artists: in the second tone, the one chosen with the
@@ -3491,7 +3649,15 @@ nothing is new. the head offers `folgen` / `nicht mehr folgen` for the
 podcast chosen. a click picks an episode, a double click plays it; until it
 plays, `lädt` stands where the row says how far it was heard, its dots
 going.
-- **the episode** — the third, headed by what it is: its place and its
+- **the episode** — the third. with the navigation items over the podcasts
+  (`über den künstler:innen`) it always stands, and says `ein klick wählt
+  eine folge, ein doppelklick spielt sie` until one is chosen. with the
+  navigation in a column of its own it is there only while an episode is
+  chosen: until then the other two share the row, half each, and it slides in
+  with the first one clicked or stepped to and out again once none is. `esc`
+  in the episodes lets the episode go. a view or podcast chosen after it
+  keeps the episode where its list holds it too, and lets it go where it does
+  not; `alle abos` always lets it go. headed by what it is: its place and its
   podcast, `folge 233 von the vergecast` (`staffel 2, folge 5 von …` where
   the feed counts seasons, `folge von …` where it counts nothing) — where
   the column is too narrow for that, the podcast
@@ -3508,8 +3674,9 @@ going.
   image's `media:content`, with its size or without — one without is taken
   once it is seen to be wider than tall), as the square is often cut from
   it; a picture that is
-  not square stands in its own proportions, as wide as the column and at most
-  four fifths as tall as wide (a taller one narrower, never squeezed) — then
+  not square stands in its own proportions, as tall as the square would be
+  (176 points at most, so every episode's page has its picture at one height),
+  narrower where the column has no room for that, never cut or squeezed —, then
   under it, side by side in the small face, the day it came out (`heute`,
   `gestern`, else `16. dez`, the year after the month only when it is
   another, `3. dez 2025`), how long it plays in minutes (`50 min`,
@@ -3522,12 +3689,14 @@ going.
   words one under another, the groups side by side where the column has room
   for them (all three equally wide, so none moves when a word in another
   changes), else in two columns — the first two one under the other, the last
-  beside them — and only where two do not fit either one under another: `hören` — `abspielen` (or `weiter bei 12:30`) and `in die
+  beside them — and only where two do not fit either one under another: `hören` — `abspielen` (begun, `weiter` with where it goes on small beside it, `bei 12:30`) and `in die
   warteschlange` / `aus der warteschlange`, while it plays `pause` (or `play`
   while it is held, as the header's key says it) and the sleep timer,
   while it is fetched to play how far —; `datei` — `datei löschen` for one
   fetched, to have the room back (playing, it stops first), for one not
-  fetched `herunterladen`, to have it without playing it (see below), and
+  fetched `herunterladen`, to have it without playing it (see below), each
+  with how large the file is small beside it (`48 mb`; on the disk, or as
+  the feed says), and
   while it downloads `abbrechen` with how far small after it, `9 %` —; `liste` —
   `merken`, `archivieren` (an episode archived is grayed in the lists, or
   left out of them — see below), `als gehört markieren`, `teilen`. its
@@ -3558,7 +3727,8 @@ going.
   its number away; a click on a number goes there. they stand over the
   timeline, and under it in the super compact header and in a narrow window.
   where chapters are too close for that, some of the marks are left out,
-  never the one playing. without chapters all three are the same line; and what it is
+  never the one playing. without chapters all three are the same line, so with
+  the podcasts off the row is not there; and what it is
   about, at content size as a station's text and an artist's are (a
   podcast's own description too); an episode reached through `heruntergeladen`
   or `gemerkt` shows its page as its feed has it, notes and wide picture and
@@ -3675,7 +3845,7 @@ einblenden` at its end under the pointer (`[ui] podcast_show_archived`).
 its name says what it holds and which list, as on the iphone (unreleased): `folgen
 (neueste)`, `folgen (offen)`, `folgen (heruntergeladen)`, `folgen
 (gemerkt)`, or the podcast's own name. the music's records' column likewise:
-`alben (alle)`, `alben (zuletzt hinzugefügt)`, `alben (kompilationen)`, `alben (techno)`,
+`alle alben`, `alben (zuletzt hinzugefügt)`, `alben (kompilationen)`, `alben (techno)`,
 under an artist
 plain `alben`.
 
@@ -3741,6 +3911,10 @@ under a heading: `ansicht` (`register`, `archivierte folgen`), `springen`,
   and stand among the answers while they are set.
 - `archivierte folgen`: `ausgegraut` or `ausgeblendet` in the lists, as the
   second column's head switches it.
+- `hörstand` (`[ui] podcast_heard_line`): `linie` — how far an episode was
+  heard as a line under its picture in the lists, besides
+  the words under its title — or `nur die zeile`, the words alone. `linie`
+  to begin with.
 - `archivierte löschen`: archiving an episode lets go of its file
   too; switched on, the files of those archived already go at once. never
   the one playing. under these rows the tab says in a few words what is what: archiving takes an episode out of the lists, `datei löschen` only frees the room, and `löschen nach` leaves alone what was fetched by hand.
@@ -3763,7 +3937,7 @@ under a heading: `ansicht` (`register`, `archivierte folgen`), `springen`,
   podcast in it followed that is not yet.
 
 in a narrow window (under 640 wide) the columns slide as the library's and
-the radio's do, one at a time: `podcasts`, `folgen`, `folge`, and
+the radio's do, one at a time: `podcasts`, `folgen`, `folge` once an episode is chosen, and
 `warteschlange` or `log` where it is open, the neighbors named at the foot
 with an arrow — a click there, or `h` and `l`, slides on, the keys always
 those of the column in sight. choosing a podcast
@@ -3888,12 +4062,13 @@ a track, years written into files by a run through musicbrainz, a transfer to
 the ipod — and the status line says each of those once, for a few seconds. the
 log is the rest of the time: every such thing with when it happened, newest
 first, in the fourth column. `t` opens and closes it, and so does a click on
-the status line (what it says now is one entry of the log); `w` swaps the
-queue back.
+the status line; `w` swaps the queue back.
 
-what goes in: scrobbles and anything else last.fm says, tags edited by hand
-(which tracks, which fields), years and genres from musicbrainz, covers put
-on records, music sent to the ipod, ejecting and pulling it out, a scan that
+what goes in: every scrobble by artist and title, those sent late too, and
+anything else last.fm says, tags edited by hand (which tracks, which fields),
+years and genres from musicbrainz and how the run ended, covers put on
+records, the ipod plugged in, ejected and pulled out and what was sent to it,
+what a search about an artist brought or why it could not be asked, a scan that
 found new or changed tracks — and, under its line each track it read again,
 with what came out different („aktualisiert: artist – title: jahr 1999 →
 2001, genre leer → jazz") or, where nothing did, why it was read at all: the
@@ -3903,10 +4078,15 @@ such lines a scan) —, music added, a folder taken out, lists made, renamed,
 deleted and added to — and, the podcasts: followed and let go of, episodes
 fetched, files deleted by hand or after so many days, episodes archived, new
 episodes come in (which podcast, how many), a feed or an episode that could
-not be had, the podcasts saved or read in. in the podcasts' view, `t` shows
+not be had, the podcasts saved or read in. `iphone` has titles made ready for
+the phone and fetched by it, and a phone paired; `abgleich` the stations and
+podcasts that came from another device or were removed there, and why a look
+went wrong. a feed, last.fm or the sync file that cannot be had is said once,
+until it works again. in the podcasts' view, `t` shows
 the log in the queue's place. the last 1000 entries are kept in `log.txt`
 beside the library's database, one line each — so what was scrobbled
-yesterday is still there today. with the pointer on the column's head, its
+yesterday is still there today. the head counts the entries shown, without the
+kinds left out in the menu. with the pointer on it, the
 count turns into `leeren`, which empties the log and the file.
 
 ### lists
@@ -3920,6 +4100,8 @@ nobody made, the library's newest tracks — the same ones as the `zuletzt hinzu
 row, and the same ones the ipod keeps as a playlist. a click puts the first
 column on `zuletzt hinzugefügt`, a double-click plays it; it cannot be edited, and the
 keyboard's walk through the lists passes it by.
+with the column `navigation`, the row `listen` under the navigation items opens
+and closes them here as well.
 a click on a name opens it there; the three columns to the left go on being
 the whole library, so putting a list together is browsing with one hand and
 dragging with the other. a double-click plays the list.
@@ -3962,25 +4144,30 @@ the database is backed up first, as for a sync. the volume keeps its own
 label: that one you rename in the finder or the file manager. a device whose
 master playlist has no name is shown by its volume's.
 
-**tidying up.** `aufräumen` — there only while ⌥ (alt) is held — takes off
+**tidying up.** `aufräumen` — menü → ipod, where it asks before it does it, or
+in the ipod's column while ⌥ (alt) is held — takes off
 the files in the ipod's music folders that its database does not list: what a
 sync broken off before its database was written left there, taking room and
 showing nowhere (`12 unbekannte dateien entfernt (340 mb)`). never while a
 sync runs, and nothing on an ipod without a database.
 
-**a report.** `bericht speichern` — there only while ⌥ (alt) is held — writes `kessler-ipod-bericht-<date>.txt` to the desktop (the home
-folder where there is none) and shows it in the file manager. it says what the
+**a report.** menü → ipod → `bericht`: `speichern`, or `bericht speichern` in the
+ipod's column while ⌥ (alt) is held — some linux desktops keep alt and a click
+for themselves, and there only the menu's works — writes `kessler-ipod-report-<date>.txt` to the desktop (the home
+folder where there is none) and shows it in the file manager; the menu says where
+it went. it is there for an ipod kessler does not write to as well. it says what the
 device will make of its database: whether the master playlist carries the five
 indices the menus are built from, which artists and albums would stand more
 than once without them, names that differ only in case, accents or spaces,
 tracks without a file and files without a track, play counts waiting, backups,
 and what the next sync of the whole library would do. a spelling
-only tracks the library does not have use is marked `(nur auf dem ipod)`, the
+only tracks the library does not have use is marked `(only on the ipod)`, the
 menus say when the indices make the order of the master playlist beside the
 point, and each track whose tags the next sync would change is listed with the
 fields, as the ipod has them and as they will be. it names artists and albums
 and nothing else of the library — made to be sent along when something on the
-ipod looks wrong. `kessler ipod report` prints the same.
+ipod looks wrong, in english whatever language the window speaks.
+`kessler ipod report` prints the same.
 
 **the track list in the master playlist's order**. the menus are built from
 indices that name each track by its place, and a place in the track list and
@@ -3988,15 +4175,15 @@ in the master playlist are the same on every ipod itunes writes. kessler wrote
 the master playlist in the artists' order and the track list in the order
 tracks came, and a 3g read the places the other way: artists twice and out of
 order. now both lists go out in one order; a device written before is written
-again by the next sync (`menüs · neu ordnen`), and the report says `titelliste
-wie die hauptliste geordnet: ja` or `nein`.
+again by the next sync (`menüs · neu ordnen`), and the report says `track list
+in the master playlist's order: yes` or `no`.
 
 **laid out as libgpod lays it out**. the master playlist carries, after its
 name, the long column mhod (type 100) itunes and libgpod write, then the five
 indices in libgpod's order — title, artist, album, genre, composer — each with
 its jump table, whose letters are worked out as libgpod does. a device written
-otherwise is written again by the next sync, and the report says `nicht in
-libgpods reihenfolge`.
+otherwise is written again by the next sync, and the report says `not in
+libgpod's order`.
 
 **sorted as itunes sorts**. the indices put names beginning with a letter
 first, then those beginning with a digit, numbers compared as numbers, marks

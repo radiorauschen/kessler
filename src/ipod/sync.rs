@@ -370,10 +370,10 @@ pub fn tag_changes(device: &IpodTrack, library: &Track) -> Vec<(&'static str, St
     let (title, artist, album, album_artist, genre, year, number, disc) = device_tags(library);
     let mut changes = Vec::new();
     for (field, mine, theirs) in [
-        ("titel", title, &device.title),
-        ("künstler:in", artist, &device.artist),
+        ("title", title, &device.title),
+        ("artist", artist, &device.artist),
         ("album", album, &device.album),
-        ("albumkünstler:in", album_artist, &device.album_artist),
+        ("album artist", album_artist, &device.album_artist),
         ("genre", genre, &device.genre),
     ] {
         let same = mine == *theirs || {
@@ -385,9 +385,9 @@ pub fn tag_changes(device: &IpodTrack, library: &Track) -> Vec<(&'static str, St
         }
     }
     for (field, mine, theirs) in [
-        ("jahr", year, device.year),
-        ("nummer", number, device.track_number),
-        ("cd", disc, device.disc_number),
+        ("year", year, device.year),
+        ("number", number, device.track_number),
+        ("disc", disc, device.disc_number),
     ] {
         if mine != 0 && mine != theirs {
             changes.push((field, theirs.to_string(), mine.to_string()));
@@ -2589,9 +2589,9 @@ mod tests {
         device.year = library.year.unwrap_or(0) as u32;
         device.track_number = library.track_number.unwrap_or(0);
         device.disc_number = library.disc_number.unwrap_or(0);
-        assert!(tag_changes(&device, &library).iter().all(|(field, ..)| *field != "titel"));
+        assert!(tag_changes(&device, &library).iter().all(|(field, ..)| *field != "title"));
         device.title = together.into();
-        assert!(tag_changes(&device, &library).iter().all(|(field, ..)| *field != "titel"));
+        assert!(tag_changes(&device, &library).iter().all(|(field, ..)| *field != "title"));
     }
 
     /// What a file becomes is what was chosen, as far as the device plays it

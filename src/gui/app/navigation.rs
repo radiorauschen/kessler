@@ -130,8 +130,8 @@ impl GuiApp {
         let turned = if beside {
             false
         } else if self.showing_radio() {
-            let kept = self.query().is_none() && self.radio.as_ref().is_some_and(|r| r.similar.is_none() && r.list.is_none());
-            let stations = kept && self.stations_in_hand();
+            let kept = self.query().is_none() && !self.songs_in_place() && self.radio.as_ref().is_some_and(|r| r.similar.is_none() && r.list.is_none());
+            let stations = kept && (self.stations_in_hand() || self.nav_row().is_some());
             if stations {
                 self.turn_radio_order();
             }
@@ -185,11 +185,11 @@ impl GuiApp {
             self.podcasts_typed();
             return Ok(());
         }
-        self.artist_index = if self.query().is_some() {
-            ArtistRow::All.index()
+        if self.query().is_some() {
+            self.artist_index = ArtistRow::All.index();
         } else {
-            self.home_row()
-        };
+            self.go_home();
+        }
         self.album_index = 0;
         self.track_index = 0;
         self.scroll_to = Some(self.focus);
@@ -246,23 +246,12 @@ impl GuiApp {
         }
     }
 
-    /// Where the first column comes back to when a choice has to start over:
-    /// „zuletzt", when that is where the window opens, and „alle" otherwise —
-    /// and always on the device, which has no „zuletzt".
-    pub(in crate::gui) fn home_row(&self) -> usize {
-        if self.config.ui.start_on_recent && self.config.ui.show_recent && !self.showing_ipod() {
-            ArtistRow::Recent.index()
-        } else {
-            ArtistRow::All.index()
-        }
-    }
-
     /// The records' column named by the list in the first column it shows, as
-    /// the phone names it: „alben (alle)", „alben (zuletzt)", „alben
-    /// (kompilationen)"; under an artist plain „alben".
+    /// the phone names it: „alle alben", „alben (zuletzt hinzugefügt)",
+    /// „alben (kompilationen)"; under an artist plain „alben".
     pub(in crate::gui) fn albums_head(&self) -> String {
         let list = match ArtistRow::at(self.artist_index) {
-            ArtistRow::All => tr!("alle"),
+            ArtistRow::All => return tr!("alle alben").to_string(),
             ArtistRow::Recent => tr!("zuletzt hinzugefügt"),
             ArtistRow::Heard => tr!("zuletzt gehört"),
             ArtistRow::Unheard => tr!("lange nicht gehört"),
@@ -320,8 +309,24 @@ impl GuiApp {
     /// key having done nothing at all. Landing on a column means landing on a
     /// row of it.
     pub fn focus_column(&mut self, column: Column) -> Result<()> {
+        if self.after_the_names_away() {
+            match column {
+                Column::Genres if self.genres_open() => {}
+                Column::Genres | Column::Albums | Column::Tracks => {
+                    if self.focus == Column::Genres && self.genres_open() {
+                        self.select(Column::Genres, self.genre_index)?;
+                        self.scroll_to = Some(Column::Genres);
+                    } else {
+                        self.choose_the_name_beside(0)?;
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
         self.unmarked = false;
         self.doorstep.standing = false;
+        self.nav_hand = None;
         if self.showing_radio() && column != Column::Artists {
             return Ok(());
         }
@@ -425,6 +430,7 @@ impl GuiApp {
     /// Selecting further left invalidates everything to the right.
     pub fn select(&mut self, column: Column, index: usize) -> Result<()> {
         self.unmarked = false;
+        self.nav_hand = None;
         let len = self.column_len(column);
         if len == 0 {
             return Ok(());
@@ -448,15 +454,18 @@ impl GuiApp {
         match column {
             Column::Artists => {
                 self.forget_hearing();
+                self.names_follow();
                 self.doorstep.standing = false;
                 if let Some(name) = self.selected_artist() {
                     self.doorstep.last = Some(name);
                 }
                 self.genre_index = 0;
+                self.genre_picked = false;
                 self.album_index = 0;
                 self.track_index = 0;
             }
             Column::Genres => {
+                self.genre_picked = true;
                 self.album_index = 0;
                 self.track_index = 0;
             }
@@ -508,7 +517,7 @@ impl GuiApp {
             return Ok(());
         }
         let current = self.index(column) as i32;
-        let first = self.first_index(column) as i32;
+        let first = if column == Column::Artists && self.filters_at.is_some() { ArtistRow::Named(0).index() } else { self.first_index(column) } as i32;
         let mut next = (current + delta).clamp(first, len as i32 - 1);
         let step = if delta >= 0 { 1 } else { -1 };
         while !self.drawn(column, next as usize) {

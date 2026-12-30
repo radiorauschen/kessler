@@ -26,6 +26,80 @@ use crate::radio::{Song, Station};
 /// The file in the folder chosen.
 pub const FILE: &str = "kessler-sync.json";
 
+/// The folder made for it where a place was chosen that has none yet.
+pub const FOLDER: &str = "kessler abgleich";
+
+/// iCloud Drive itself, as its folder is called on the disk.
+const ICLOUD_DRIVE: &str = "com~apple~CloudDocs";
+
+/// The folder of the sync in `place`, made if there is none: only the place
+/// is chosen — iCloud Drive, say — so the folder need not be named by hand
+/// and is found again from every device. The rules are in `docs/sync.md`,
+/// the same on the iPhone.
+pub fn settle(place: &Path) -> std::io::Result<PathBuf> {
+    let folder = folder_in(place)?;
+    std::fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+/// Whether the file lies in `dir`, also one iCloud has not brought yet.
+fn holds(dir: &Path) -> bool {
+    dir.join(FILE).exists() || dir.join(format!(".{FILE}.icloud")).exists()
+}
+
+/// Whether `dir` is called what kessler calls the folder it makes.
+fn named(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == FOLDER)
+}
+
+/// The folder kessler made in `folder`, in use by another device, where
+/// `folder` itself is not the one: a kessler that takes the folder chosen as
+/// it is writes its file right into the place, and one that makes the folder
+/// there then never meets it.
+pub fn beside(folder: &Path) -> Option<PathBuf> {
+    if named(folder) {
+        return None;
+    }
+    let mut found: Vec<PathBuf> = std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|dir| named(dir) && holds(dir))
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// The same, only looked for: it may not be there yet.
+fn folder_in(place: &Path) -> std::io::Result<PathBuf> {
+    if named(place) {
+        return Ok(place.to_path_buf());
+    }
+    if let Some(dir) = beside(place) {
+        return Ok(dir);
+    }
+    if holds(place) {
+        return Ok(place.to_path_buf());
+    }
+    let mut empty = true;
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(place)?.flatten() {
+        empty &= entry.file_name().to_string_lossy().starts_with('.');
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            folders.push(entry.path());
+        }
+    }
+    folders.sort();
+    if let Some(dir) = folders.iter().find(|dir| holds(dir)).or_else(|| folders.iter().find(|dir| named(dir))) {
+        return Ok(dir.clone());
+    }
+    if empty && place.file_name().is_none_or(|n| n != ICLOUD_DRIVE) {
+        return Ok(place.to_path_buf());
+    }
+    Ok(place.join(FOLDER))
+}
+
 /// The format written and understood.
 const FORMAT: f64 = 1.0;
 
@@ -609,7 +683,8 @@ pub fn merge(ours: &Book, theirs: &Book, now: i64) -> Book {
         let b = theirs.shows.iter().find(|s| s.feed == show.feed);
         let entry = match (a, b) {
             (Some(a), Some(b)) => {
-                if wins(a.changed, a.gone, b.changed, b.gone) {
+                let as_the_file = a.changed == b.changed && !a.gone && !b.gone;
+                if as_the_file || wins(a.changed, a.gone, b.changed, b.gone) {
                     a.taking(b)
                 } else {
                     a.clone()
@@ -692,12 +767,13 @@ pub fn parse(text: &str, now: i64) -> Result<Book, Problem> {
     if let Some(podcasts) = json.get("podcasts") {
         for s in podcasts.list("followed").iter().take(MOST_SHOWS) {
             let (Some(feed), Some(title)) = (s.text("feed"), s.text("title")) else { continue };
+            let name = |text: &str| clipped(&crate::podcast::feed::name_of(text));
             book.shows.push(ShowEntry {
                 feed: feed.to_string(),
-                title: clipped(title),
+                title: name(title),
                 changed: number(s, "changed") as i64,
                 gone: false,
-                author: text(s, "author"),
+                author: name(s.text("author").unwrap_or("")),
                 artwork: text(s, "artwork"),
             });
         }
@@ -1040,7 +1116,9 @@ fn apply(result: &Book, kept: &mut Kept, by_audio: &HashMap<String, String>) -> 
         kept.followed_at.remove(&feed);
     }
     for entry in follow {
-        if !kept.follows(&entry.feed) {
+        if kept.follows(&entry.feed) {
+            kept.call(&entry.show());
+        } else {
             kept.follow(&entry.show());
         }
     }
@@ -1191,6 +1269,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn the_folder_is_found_or_made() {
+        let root = std::env::temp_dir().join(format!("kessler-sync-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make = |path: &str, file: Option<&str>| {
+            let dir = root.join(path);
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(file) = file {
+                std::fs::write(dir.join(file), b"{}").unwrap();
+            }
+            dir
+        };
+        let empty = make("leer", None);
+        assert_eq!(folder_in(&empty).unwrap(), empty);
+        let icloud = make(ICLOUD_DRIVE, None);
+        assert_eq!(folder_in(&icloud).unwrap(), icloud.join(FOLDER));
+        let drive = make("drive", None);
+        make("drive/briefe", Some("a.txt"));
+        assert_eq!(folder_in(&drive).unwrap(), drive.join(FOLDER));
+        let used = make("drive/kessler", Some(".kessler-sync.json.icloud"));
+        assert_eq!(folder_in(&drive).unwrap(), used);
+        let ours = make("drive/Kessler Abgleich", None);
+        assert_eq!(folder_in(&drive).unwrap(), used);
+        make("drive/Kessler Abgleich", Some(FILE));
+        assert_eq!(folder_in(&drive).unwrap(), ours);
+        assert_eq!(folder_in(&ours).unwrap(), ours);
+        assert_eq!(beside(&drive), Some(ours.clone()));
+        make("drive", Some(FILE));
+        assert_eq!(folder_in(&drive).unwrap(), ours);
+        assert_eq!(beside(&drive), Some(ours.clone()));
+        assert_eq!(beside(&ours), None);
+        let alone = make("allein", Some(FILE));
+        assert_eq!((folder_in(&alone).unwrap(), beside(&alone)), (alone.clone(), None));
+        assert!(folder_in(&root.join("nirgends")).is_err());
+        let new = make("neu", Some("a.txt"));
+        assert_eq!(settle(&new).unwrap(), new.join(FOLDER));
+        assert!(new.join(FOLDER).is_dir());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A sync file iCloud Drive took off the Mac is waited for, not written
     /// over: only its stand-in is there, and it stays the only thing there.
     #[test]
@@ -1260,6 +1378,30 @@ mod tests {
         assert_eq!(noted.episodes[0], EpisodeEntry { audio: "e".into(), place: 0, heard: false, changed: 200 });
         local.known.clear();
         assert_eq!(note_local(&book, &local, 300).episodes, book.episodes);
+    }
+
+    /// Two sides that call a podcast otherwise since the same moment settle
+    /// on one name, whoever looks first, instead of writing in turns.
+    #[test]
+    fn a_podcast_called_two_ways_settles_on_one() {
+        let entry = |title: &str, author: &str| Book {
+            shows: vec![ShowEntry { feed: "https://f".into(), title: title.into(), author: author.into(), changed: 100, ..Default::default() }],
+            ..Default::default()
+        };
+        let (one, two) = (entry("eins", ""), entry("zwei", "wer"));
+        let at_two = merge(&two, &one, 200);
+        assert_eq!((at_two.shows[0].title.as_str(), at_two.shows[0].author.as_str()), ("eins", "wer"));
+        let at_one = merge(&one, &at_two, 200);
+        assert_eq!(at_one, at_two);
+        assert_eq!(merge(&at_two, &at_one, 200), at_one);
+    }
+
+    /// A name an older kessler wrote escaped is read plain.
+    #[test]
+    fn escaped_names_in_the_file_are_read_plain() {
+        let file = r#"{"format":1,"written":5,"by":"mac","stations":{"order":0,"kept":[],"gone":[]},"podcasts":{"followed":[{"feed":"https://f","title":"Kunst &amp; Krempel","author":"A &amp; B","changed":5}],"gone":[]}}"#;
+        let book = parse(file, NOW).unwrap();
+        assert_eq!((book.shows[0].title.as_str(), book.shows[0].author.as_str()), ("Kunst & Krempel", "A & B"));
     }
 
     #[test]

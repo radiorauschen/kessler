@@ -94,6 +94,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let mut command = crate::net::curl();
     command
         .args(["--silent", "--location", "--fail", "--connect-timeout", "10", "--max-time", "30"])
+        .args(["--max-filesize", "50000000"])
         .args(["--user-agent", concat!("kessler/", env!("CARGO_PKG_VERSION"))]);
     let out = crate::net::address(&mut command, url)
         .stdin(Stdio::null())

@@ -144,6 +144,8 @@ pub fn call(params: Vec<(String, String)>, secret: &str) -> Result<String> {
     params.push(("api_sig".to_string(), api_sig(&params, secret)));
     let body = form_body(&params);
 
+    let endpoint = endpoint();
+    crate::library::coverart::wait_for_turn(&endpoint);
     let mut child = crate::net::curl()
         .args([
             "--silent",
@@ -151,13 +153,18 @@ pub fn call(params: Vec<(String, String)>, secret: &str) -> Result<String> {
             "--fail-with-body",
             "--max-time",
             &TIMEOUT_SECS.to_string(),
+            "--max-filesize",
+            "1000000",
+            "--user-agent",
+            &crate::library::coverart::agent(),
             "--request",
             "POST",
             "--header",
             "Content-Type: application/x-www-form-urlencoded",
             "--data-binary",
             "@-",
-            &endpoint(),
+            "--",
+            &endpoint,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

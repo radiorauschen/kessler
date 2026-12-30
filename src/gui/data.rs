@@ -5,6 +5,7 @@
 //! a station's row). Weighed on a thread of its own, since a library's
 //! covers can be many thousands of files.
 
+use crate::db::sought::Sought;
 use std::path::{Path, PathBuf};
 
 /// Files counted and weighed together.
@@ -107,7 +108,7 @@ fn known_in(dir: &Path) -> Vec<Known> {
         .filter_map(|text| toml::from_str::<crate::library::artistinfo::ArtistInfo>(&text).ok())
         .filter(|info| !info.name.trim().is_empty())
         .map(|info| Known {
-            kind: info.found.kind.clone(),
+            kind: info.what(),
             origin: info.origin().to_string(),
             active: info.active().to_string(),
             style: info.style(),
@@ -158,18 +159,9 @@ pub struct Line {
 impl Line {
     /// Whether it answers what was typed: every word of it in the title or
     /// the small line, letters folded, so „aan" finds „äänipää".
-    pub fn answers(&self, words: &[String]) -> bool {
-        if words.is_empty() {
-            return true;
-        }
-        let said = crate::db::sort_key(&format!("{} {}", self.title, self.small));
-        words.iter().all(|w| said.contains(w.as_str()))
+    pub fn answers(&self, sought: &Sought) -> bool {
+        sought.is_in(&[&self.title, &self.small])
     }
-}
-
-/// The words typed, folded as the lines are.
-pub fn asked_words(asked: &str) -> Vec<String> {
-    asked.split_whitespace().map(crate::db::sort_key).filter(|w| !w.is_empty()).collect()
 }
 
 /// The songs kept, as lines: the title, under it who sings it, the station
@@ -394,8 +386,8 @@ mod tests {
             at: "2026-12-19 21:04".into(),
         }];
         let lines = song_lines(&songs, today);
-        assert!(lines[0].answers(&asked_words("aanipaa nts")));
-        assert!(!lines[0].answers(&asked_words("fip")));
+        assert!(lines[0].answers(&Sought::new("aanipaa nts")));
+        assert!(!lines[0].answers(&Sought::new("fip")));
         assert_eq!(lines[0].opens, Some(Opens::Artist("Äänipää".into())));
         let known = vec![
             Known { name: "Coil".into(), kind: "gruppe".into(), ..Known::default() },
@@ -404,6 +396,6 @@ mod tests {
         let lines = known_lines(&known);
         assert_eq!(lines[0].head, "c");
         assert_eq!(lines[1].head, "m", "what comes before the first letter is left aside");
-        assert!(lines[0].answers(&asked_words("")));
+        assert!(lines[0].answers(&Sought::new("")));
     }
 }

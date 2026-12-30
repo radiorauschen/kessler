@@ -443,6 +443,13 @@ pub fn prose_parts(ui: &egui::Ui, parts: &[(&str, Color32)], role: Role, max_wid
     (ui.ctx().fonts_mut(|f| f.layout_job(job)), ranges)
 }
 
+/// One line at a `size` of its own, set solid: the words in the menu's small
+/// windows.
+pub fn line_sized(ui: &egui::Ui, text: &str, role: Role, size: f32, color: Color32) -> Arc<Galley> {
+    let font_id = egui::FontId { size, ..role.font() };
+    ui.painter().layout_no_wrap(styled(&lower(text), role).into_owned(), font_id, color)
+}
+
 /// Words in a role's face at a size of their own, wrapped — the screen
 /// saver's lyrics, as big as the window allows. `size` is taken in whole
 /// steps of four points: each size is a set of glyphs of its own for egui to

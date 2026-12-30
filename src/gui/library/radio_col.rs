@@ -11,6 +11,9 @@ use crate::radio::lists::{Find, List};
 /// The scrolling of the stations' column, kept for each list apart: a step
 /// back finds the list where it was left.
 fn stations_scroll(app: &GuiApp) -> String {
+    if app.songs_in_place() {
+        return "radio-songs-here".to_string();
+    }
     match app.radio.as_ref().filter(|_| app.query().is_none()).and_then(|r| r.list.as_ref().filter(|_| r.similar.is_none())) {
         Some(list) => format!("radio-{list:?}"),
         None => "radio".to_string(),
@@ -23,11 +26,15 @@ pub(super) fn radio_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &
     let width = m.artists_width;
     let taken = ui.allocate_ui(Vec2::new(width, ui.available_height()), |ui| {
         ui.vertical(|ui| {
-            stations_head(app, ui, m, palette);
+            if !stations_head_inside(app) {
+                stations_head(app, ui, m, palette);
+            }
             without_a_bar(ui, &stations_scroll(app)).auto_shrink([false, false]).show(ui, |ui| {
-                station_rows(app, ui, m, palette, width);
-                station_brief(app, ui, m, palette, width);
-                heard_rows(app, ui, m, palette, width, true);
+                list_with_a_head(ui, |ui| {
+                    station_rows(app, ui, m, palette, width);
+                    station_brief(app, ui, m, palette, width);
+                    heard_rows(app, ui, m, palette, width, true);
+                });
             });
         });
     });
@@ -47,6 +54,53 @@ fn let_go_elsewhere(app: &mut GuiApp, ui: &Ui, column: Rect) {
     }
 }
 
+/// How far the column before the stations has slid in, from 0 to 1.
+///
+/// A land or genre chosen from the lands or genres beside the filters opens
+/// its stations in a column beside them, and the column comes as the side
+/// does; going back up to the list, or to another filter, closes it the same
+/// way. A search typed, the similar stations asked for or the radio just come
+/// back changes it at once.
+fn list_before_slid(app: &GuiApp, ctx: &egui::Context) -> f32 {
+    #[derive(Clone, Copy, PartialEq)]
+    struct Stood {
+        searched: bool,
+        similar: bool,
+    }
+    let radio = app.radio.as_ref();
+    let now = Stood { searched: app.query().is_some(), similar: radio.is_some_and(|r| r.similar.is_some()) };
+    let pass = ctx.cumulative_pass_nr();
+    let id = egui::Id::unique("radio-list-before-stood");
+    let before: Option<(Stood, u64, bool)> = ctx.data(|d| d.get_temp(id));
+    let snap = match before {
+        Some((was, at, snap)) if at == pass => snap || was != now,
+        Some((was, at, _)) => at + 1 < pass || was != now,
+        None => true,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (now, pass, snap)));
+    slide(ctx, egui::Id::unique("radio-list-before-open"), app.radio_list_before().is_some(), snap)
+}
+
+/// How many columns of the radio's row stand right of the filters, as far as
+/// each has slid in: the stations, the station, the programme, and what of the
+/// side is open. The same slides as [`radio_row`] asks for, with the same ends,
+/// so asking first changes none of them.
+pub(super) fn radio_columns_after(app: &GuiApp, ctx: &egui::Context) -> f32 {
+    let many = app.all_sides();
+    let side = app.beside_the_programme();
+    let before = list_before_slid(app, ctx);
+    if !many {
+        return 3.0 + before + slide(ctx, egui::Id::unique("radio-side-open"), side.is_some(), false);
+    }
+    let songs = slide(ctx, egui::Id::unique("radio-songs-open"), app.radio_songs_open && many, false);
+    let sides: f32 = crate::gui::Fourth::SIDES
+        .into_iter()
+        .filter(|side| !matches!(side, crate::gui::Fourth::Device))
+        .map(|side| slide(ctx, egui::Id::unique(("radio-side-open", side.key())), app.side_is_open(side), false))
+        .sum();
+    3.0 + before + songs + sides
+}
+
 /// The radio across the window: the stations where the artists stand; what is
 /// known about the station beside them; the programme and what was heard; and
 /// whatever of the side is open — „informationen" about whom the station names,
@@ -56,10 +110,19 @@ fn let_go_elsewhere(app: &mut GuiApp, ui: &Ui, column: Rect) {
 /// `reach`: how far down a column `n` this wide goes — into the foot's band
 /// where nothing is written under it, as the library's columns go.
 pub(super) fn radio_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, full_width: f32, reach: &dyn Fn(&Ui, usize, f32) -> f32) {
+    ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(STRIP_TO_PAGE)));
     let gap = m.column_gap;
     let min = crate::gui::theme::MIN_NAME_COLUMN;
     let many = app.all_sides();
     let side = app.beside_the_programme();
+    let before_now = app.radio_list_before();
+    let e = list_before_slid(app, ui.ctx());
+    let before_last = egui::Id::unique("radio-list-before-last");
+    if let Some(list) = &before_now {
+        ui.data_mut(|d| d.insert_temp(before_last, list.clone()));
+    }
+    let before = before_now.clone().or_else(|| ui.data(|d| d.get_temp::<List>(before_last))).filter(|_| e > 0.0);
+    let extra = usize::from(before_now.is_some() && before.is_some());
     let last_id = egui::Id::unique("radio-side-last");
     if let Some(side) = side {
         ui.data_mut(|d| d.insert_temp(last_id, side));
@@ -68,13 +131,14 @@ pub(super) fn radio_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
     let songs_open = slide(ui.ctx(), egui::Id::unique("radio-songs-open"), app.radio_songs_open && many, false);
     let drawn = side.or_else(|| ui.data(|d| d.get_temp::<Beside>(last_id))).filter(|_| open > 0.0);
     let even = |columns| crate::gui::theme::even_columns(columns, full_width, gap);
+    let even_with = |columns: usize| even(columns) + (even(columns + 1) - even(columns)) * e;
     let stations = app
         .config
         .ui
         .radio_stations_share
-        .map_or_else(|| even(3) + (even(4) - even(3)) * open, |share| share * full_width)
-        .clamp(min, (full_width - gap * 3.0 - min * 3.0).max(min));
-    let rest = (full_width - stations - gap).max(160.0);
+        .map_or_else(|| even_with(3) + (even_with(4) - even_with(3)) * open, |share| share * full_width)
+        .clamp(min, ((full_width - gap * (3.0 + e) - min * 3.0) / (1.0 + e)).max(min));
+    let rest = (full_width - (stations + gap) * (1.0 + e)).max(160.0);
     let side_full = app
         .config
         .ui
@@ -101,7 +165,7 @@ pub(super) fn radio_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
             })
             .filter(|(_, t)| *t > 0.0)
             .collect();
-        let count: f32 = slid.iter().map(|(_, t)| t).sum::<f32>() + songs_open;
+        let count: f32 = slid.iter().map(|(_, t)| t).sum::<f32>() + songs_open + e;
         let unit = ((full_width - gap * (2.0 + count)) / (3.0 + count)).max(80.0);
         sides = slid.into_iter().map(|(side, t)| (Beside::Side(side), t, unit)).collect();
         songs_full = unit;
@@ -129,7 +193,40 @@ pub(super) fn radio_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
         .inner
     };
     ui.horizontal_top(|ui| {
-        taken.push(column(ui, 0, stations, &mut |ui| stations_column(app, ui, m, palette, stations)));
+        let sliding_part = |ui: &mut Ui, n: usize, body: &mut dyn FnMut(&mut Ui)| -> Rect {
+            let width = stations * e;
+            let height = reach(ui, n, width);
+            let (slot, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+            if width > 0.5 {
+                let whole = Rect::from_min_size(slot.min, Vec2::new(stations, slot.height()));
+                let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(whole).layout(egui::Layout::top_down(egui::Align::Min)));
+                inside.set_clip_rect(slot.intersect(ui.clip_rect()));
+                inside.set_width(stations);
+                inside.set_height(height);
+                body(&mut inside);
+                paint_side_fade(ui, slot, 1.0 - e, palette);
+            }
+            slot
+        };
+        match (&before, before_now.is_some()) {
+            (Some(list), true) => {
+                taken.push(column(ui, 90, stations, &mut |ui| list_before_column(app, ui, m, palette, stations, list)));
+                ui.add_space(gap * e);
+                if e >= 1.0 {
+                    taken.push(column(ui, 0, stations, &mut |ui| stations_column(app, ui, m, palette, stations)));
+                } else {
+                    taken.push(sliding_part(ui, 0, &mut |ui| {
+                        stations_column(app, ui, m, palette, stations);
+                    }));
+                }
+            }
+            (Some(_), false) => {
+                taken.push(column(ui, 0, stations, &mut |ui| stations_column(app, ui, m, palette, stations)));
+                ui.add_space(gap * e);
+                sliding_part(ui, 90, &mut |_| {});
+            }
+            (None, _) => taken.push(column(ui, 0, stations, &mut |ui| stations_column(app, ui, m, palette, stations))),
+        }
         ui.add_space(gap);
         let station = column(ui, 1, page, &mut |ui| {
             ui.allocate_ui(Vec2::new(page, ui.available_height()), |ui| station_page(app, ui, m, palette, page)).response.rect
@@ -181,6 +278,12 @@ pub(super) fn radio_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
         }
     });
 
+    if let Some(stations_at) = taken.get(extra).copied().filter(|_| extra > 0) {
+        if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|at| stations_at.contains(at))) {
+            app.radio_on_the_list = false;
+        }
+    }
+    let taken = &taken[extra..];
     let mut settled = false;
     let handles = if many { 0 } else { taken.len().saturating_sub(1) };
     for index in 0..handles {
@@ -215,7 +318,7 @@ pub(super) fn radio_row(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pal
 /// The programme's head: „programm" when the station publishes one, „gerade
 /// gehört" else — what was heard then has a head of its own under it.
 fn programme_head(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette) {
-    let head = if app.programme.is_some() { tr!("programm") } else { tr!("gerade gehört") };
+    let head = if app.programme_shown().is_some() { tr!("programm") } else { tr!("gerade gehört") };
     still_heading(ui, head, "", m, palette);
     ui.add_space(HEAD_AIR);
 }
@@ -247,6 +350,10 @@ fn side_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wid
 /// Where the radio's strip stands in the narrow window, kept between frames.
 const RADIO_STRIP_AT: &str = "radio-strip-at";
 
+/// That a station was just clicked, for the narrow window's strip to go on
+/// to its page.
+const STRIP_TO_PAGE: &str = "radio-strip-to-page";
+
 /// The narrow window's strips of the radio and the podcasts gone to their last
 /// column, the side.
 pub fn strips_to_their_side(ctx: &egui::Context) {
@@ -258,8 +365,10 @@ pub fn strips_to_their_side(ctx: &egui::Context) {
 
 /// Which column of the radio's strip the keyboard is in.
 fn strip_in_hand(app: &GuiApp) -> usize {
-    if app.page_in_hand().is_some() {
-        return 3;
+    match app.page_in_hand() {
+        Some(crate::gui::app::STATION_PAGE) => return 1,
+        Some(_) => return 3,
+        None => {}
     }
     match app.radio_heard_keys {
         None => 0,
@@ -275,7 +384,7 @@ fn strip_in_hand(app: &GuiApp) -> usize {
 pub(super) fn radio_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, room: f32, height: f32) {
     let gap = crate::gui::theme::SLIDE_GAP;
     let side = app.beside_the_programme();
-    let programme = if app.programme.is_some() { tr!("programm") } else { tr!("gerade gehört") };
+    let programme = if app.programme_shown().is_some() { tr!("programm") } else { tr!("gerade gehört") };
     let mut names: Vec<&'static str> = vec![tr!("stationen"), tr!("sender"), programme];
     if let Some(side) = side {
         names.push(side.name());
@@ -294,6 +403,9 @@ pub(super) fn radio_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
         }
     } else if was_hand.is_some_and(|was| was != strip_in_hand(app)) {
         index = strip_in_hand(app);
+    }
+    if ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(STRIP_TO_PAGE))).unwrap_or(false) {
+        index = 1;
     }
     let index = index.min(count - 1);
     let hand = strip_in_hand(app);
@@ -340,6 +452,7 @@ pub(super) fn radio_strip(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
     if let Some(to) = strip_steps(ui, line, &names, index, m, palette, "radio") {
         match to {
             0 => app.stations_take_the_keys(),
+            1 if app.enter_the_station_page() => {}
             2 => app.heard_takes_the_keys(),
             3 if app.enter_the_side(false) => {}
             _ => {}
@@ -364,15 +477,28 @@ fn stations_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette,
     let height = ui.available_height();
     let taken = ui.allocate_ui(Vec2::new(width, height), |ui| {
         ui.vertical(|ui| {
-            stations_head(app, ui, m, palette);
+            if app.songs_in_place() {
+                songs_in_the_stations_column(app, ui, m, palette, width);
+                return;
+            }
+            if !stations_head_inside(app) {
+                stations_head(app, ui, m, palette);
+            }
             without_a_bar(ui, &stations_scroll(app)).auto_shrink([false, false]).show(ui, |ui| {
-                station_rows(app, ui, m, palette, width);
+                list_with_a_head(ui, |ui| station_rows(app, ui, m, palette, width));
             });
         });
     });
     let rect = taken.response.rect;
     let_go_elsewhere(app, ui, rect);
     rect
+}
+
+/// Whether the stations' head stands in the list, after the rows over the
+/// stations kept: where that is chosen, and not over a list one has gone into,
+/// whose rows are what its head names.
+fn stations_head_inside(app: &GuiApp) -> bool {
+    app.config.ui.filters_over_head && app.filters_at.is_none() && open_list(app).is_none() && !app.radio_doors().is_empty()
 }
 
 /// The stations' head: „stationen", or „stationen · suche" while the field asks
@@ -454,29 +580,74 @@ fn door_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width
     let resting = app.radio.as_ref().is_some_and(|r| r.resting);
     let focused = app.stations_in_hand();
     let mut opened: Option<Opens> = None;
+    let (over, under) = if stations_head_inside(app) { over_head_air(ui, ui.clip_rect().top(), m) } else { (0.0, BLOCK_AIR) };
+    ui.add_space(over);
     let mut last_head: Option<String> = None;
     for (at, door) in doors.iter().enumerate() {
         super::names::register_head(ui, width, &door.head, &mut last_head, m, palette);
         last_head.get_or_insert_default();
         let shown = door.opens == Opens::Songs && app.radio_songs_open;
         let chosen = here == Some(at) && focused && !resting;
-        let state = RowState { selected: chosen, focused: chosen, arrow: shown, muted: list.is_none(), ..RowState::default() };
+        let state = RowState { selected: chosen, focused: chosen, arrow: shown, muted: list.is_none(), counted: true, ..RowState::default() };
         let id = egui::Id::unique(("radio-door", format!("{:?}", door.opens)));
         let count = door.count.map(text::count).unwrap_or_default();
-        let response = name_row(ui, id, width, &door.name, &count, Role::Figures, state, m, palette);
+        let response = name_row(ui, id, width, &door.name, &count, super::filter_col::figure_role(&count, Role::Label), state, m, palette);
         keep_visible(ui, response.rect, m, chosen && app.radio_follow);
         if response.clicked() {
             opened = Some(door.opens.clone());
         }
     }
     if list.is_none() {
-        ui.add_space(BLOCK_AIR);
+        ui.add_space(under);
     }
     match opened {
         Some(Opens::Songs) => app.toggle_radio_songs(),
+        Some(Opens::List(list)) if app.filters_at.is_some() && matches!(list.behind(), Some(List::Lands | List::Genres)) => app.choose_on_the_list(list),
         Some(Opens::List(list)) => app.open_radio_list(list, false),
         Some(Opens::All) | None => {}
     }
+}
+
+/// The lands or genres a land or genre was chosen from, in a column before its
+/// stations: the one chosen with the arrow, on the darker plate while the
+/// keyboard is here. Headed as their row among the filters, with „zurück" to
+/// the filters.
+fn list_before_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, before: &List) -> Rect {
+    let doors = app.doors_of(before);
+    let now = app.radio.as_ref().and_then(|r| r.list.clone()).map(Opens::List);
+    let here = app.radio_on_the_list && app.stations_in_hand();
+    let follow = app.radio_follow;
+    let mut opened: Option<List> = None;
+    let mut back = false;
+    let taken = ui.allocate_ui(Vec2::new(width, ui.available_height()), |ui| {
+        ui.vertical(|ui| {
+            if heading(ui, &before.title(), &text::count(doors.len() as u64), None, Some(tr!("zurück")), m, palette).clicked() {
+                back = true;
+            }
+            ui.add_space(HEAD_AIR);
+            without_a_bar(ui, &format!("radio-before-{before:?}")).auto_shrink([false, false]).show(ui, |ui| {
+                for door in &doors {
+                    let chosen = now.as_ref() == Some(&door.opens);
+                    let state = RowState { selected: chosen, focused: chosen && here, arrow: chosen, muted: true, counted: true, ..RowState::default() };
+                    let id = egui::Id::unique(("radio-before", format!("{:?}", door.opens)));
+                    let count = door.count.map(text::count).unwrap_or_default();
+                    let response = name_row(ui, id, width, &door.name, &count, super::filter_col::figure_role(&count, Role::Label), state, m, palette);
+                    keep_visible(ui, response.rect, m, chosen && follow);
+                    if response.clicked() {
+                        if let Opens::List(list) = &door.opens {
+                            opened = Some(list.clone());
+                        }
+                    }
+                }
+            });
+        });
+    });
+    if back {
+        app.leave_the_list_before(before.clone());
+    } else if let Some(list) = opened {
+        app.choose_on_the_list(list);
+    }
+    taken.response.rect
 }
 
 /// How a found station's genre, land and bitrate are set beside its name —
@@ -557,6 +728,9 @@ fn station_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
     if app.filters_at.is_none() || list.is_some() {
         door_rows(app, ui, m, palette, width);
     }
+    if stations_head_inside(app) {
+        head_in_list(ui, m, |ui| stations_head(app, ui, m, palette));
+    }
     let doors = !app.radio_doors().is_empty();
     let on_a_door = app.radio_door().is_some();
     let follow = std::mem::take(&mut app.radio_follow);
@@ -587,6 +761,7 @@ fn station_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
         return;
     }
     let mut play: Option<usize> = None;
+    let mut look: Option<usize> = None;
     let mut keep: Option<usize> = None;
     let carried_id = egui::Id::unique("radio-station-carried");
     let by_hand = list.is_none() && !searching && app.radio_by_hand();
@@ -622,7 +797,7 @@ fn station_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
         };
         let state = RowState {
             playing: on_air.as_deref() == Some(station.url.as_str()),
-            selected: at == cursor && !on_a_door && (focused || app.radio_heard_keys.is_some() || app.page_in_hand().is_some()) && !radio.resting,
+            selected: at == cursor && !on_a_door && (focused || app.radio_heard_keys.is_some() || app.page_in_hand().is_some() || app.nav_row().is_some()) && !radio.resting,
             focused: focused && !radio.resting,
             offering: over,
             spent: searching && station.silent,
@@ -679,8 +854,10 @@ fn station_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
                 if !kept[at] || really(ui, id) {
                     keep = Some(at);
                 }
-            } else {
+            } else if response.double_clicked() {
                 play = Some(at);
+            } else {
+                look = Some(at);
             }
         }
     }
@@ -713,13 +890,18 @@ fn station_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
         if let Some(radio) = app.radio.as_mut() {
             radio.toggle_kept(&shown[at]);
         }
-    } else if let Some(at) = play {
+    } else if let Some(at) = play.or(look) {
         if let Some(radio) = app.radio.as_mut() {
             radio.cursor = at;
             radio.door = None;
             radio.resting = false;
         }
-        app.play_station(shown[at].clone());
+        if play.is_some() {
+            app.play_station(shown[at].clone());
+        } else {
+            app.look_at_station(shown[at].clone());
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(STRIP_TO_PAGE), true));
+        }
     }
 }
 
@@ -766,13 +948,14 @@ fn heard_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
     let Some(radio) = app.radio.as_ref() else { return };
     let one_column = headed;
     let hidden = searching && one_column;
-    let aired: Vec<crate::radio::Aired> = if hidden { Vec::new() } else { app.aired.clone() };
+    let on_air_shown = app.shown_on_air();
+    let aired: Vec<crate::radio::Aired> = if hidden || !on_air_shown { Vec::new() } else { app.aired.clone() };
     let songs_kept: Vec<bool> = aired.iter().map(|a| radio.keeps_song(a)).collect();
     let twelve = false;
-    let programme = app.programme.as_ref().map(|p| (p.past.clone(), p.coming.clone(), p.waiting())).filter(|_| !hidden);
-    let picture = app.show_picture();
+    let programme = app.programme_shown().map(|p| (p.past.clone(), p.coming.clone(), p.waiting())).filter(|_| !hidden);
+    let picture = app.programme_shown().and_then(|p| p.picture_now());
     let wide = app.config.ui.info_picture_wide;
-    let heard_now = app.on_air.is_some() && app.player.state() == crate::player::PlaybackState::Playing;
+    let heard_now = on_air_shown && app.player.state() == crate::player::PlaybackState::Playing;
     let mut asked: Option<Heard> = None;
     let mut open_url: Option<String> = None;
 
@@ -790,6 +973,7 @@ fn heard_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
     let indent = time_width + TIME_GAP;
     let silent = app.player.on_air_introduced().is_some_and(|i| !i.titles);
     let why = match (app.on_air.is_some(), silent) {
+        _ if !on_air_shown && app.station_shown().is_some() => tr!("der sender ist nicht eingeschaltet"),
         (true, true) => tr!("der sender sagt nicht, was läuft"),
         (true, false) => tr!("der sender hat noch nicht gesagt, was läuft"),
         (false, _) => tr!("es läuft gerade kein sender"),
@@ -809,13 +993,13 @@ fn heard_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
         for show in past {
             let state = RowState { spent: true, still: true, ..RowState::default() };
             let id = egui::Id::unique(("radio-show", show.start.timestamp(), &show.title));
-            timed_row(ui, id, width, &at(show.start), None, time_width, &show.title, "", state, m, palette);
+            timed_row(ui, id, width, &at(show.start), None, time_width, &show.title, &[], "", state, m, palette);
         }
         for (i, show) in coming.iter().take(PROGRAMME_AHEAD).enumerate() {
             let on = i == 0 && show.start <= now;
             let state = RowState { playing: on && heard_now, selected: on && !heard_now, still: true, ..RowState::default() };
             let id = egui::Id::unique(("radio-show", show.start.timestamp(), &show.title));
-            timed_row(ui, id, width, &at(show.start), None, time_width, &show.title, "", state, m, palette);
+            timed_row(ui, id, width, &at(show.start), None, time_width, &show.title, &[], "", state, m, palette);
             if on {
                 let left = if show.end > now { tr!("noch {}", super::podcast_col::spoken((show.end - now).num_seconds() as f64)) } else { String::new() };
                 if let Some(url) = show_under(app, ui, width, indent, picture.as_deref(), wide, &left, &show.about, &show.links, &show.title, m, palette) {
@@ -866,7 +1050,9 @@ fn heard_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, widt
         let count = app.radio.as_ref().map_or(0, |r| r.songs.len());
         still_heading(ui, tr!("gemerkte lieder"), &text::count(count as u64), m, palette);
         ui.add_space(HEAD_AIR);
-        song_rows(app, ui, m, palette, width);
+        let keys_at = app.heard_in_hand().filter(|_| app.radio_songs_open).and_then(|at| at.checked_sub(app.aired.len()));
+        let follow = ui.data_mut(|d| d.remove_temp::<bool>(songs_follow_id())).unwrap_or(false);
+        song_rows(app, ui, m, palette, width, keys_at, follow);
     }
 }
 
@@ -938,8 +1124,9 @@ fn show_under(
 /// One line of the programme or of what was heard, as the phone sets it: the
 /// time at the left in the mono figures, flush right in a column `time_width`
 /// wide — or a word in its place, in `time_colour` —, then the title, with
-/// the arrow before it while it plays; at the end, under the pointer, a word
-/// that does something, as in [`name_row`].
+/// the arrow before it while it plays, and small after the title what stands
+/// `beside` it, where there is anything (see [`fits_beside`]); at the end,
+/// under the pointer, a word that does something, as in [`name_row`].
 #[allow(clippy::too_many_arguments)]
 fn timed_row(
     ui: &mut Ui,
@@ -949,6 +1136,7 @@ fn timed_row(
     time_colour: Option<Color32>,
     time_width: f32,
     title: &str,
+    beside: &[(&str, Color32)],
     end: &str,
     state: RowState,
     m: Metrics,
@@ -987,7 +1175,8 @@ fn timed_row(
 
     let cell = Rect::from_min_max(egui::pos2(left, content.top()), egui::pos2(right.max(left + 1.0), content.bottom()));
     let ink = eased_colour(ui, response.id, state.primary(palette));
-    let lead = lead_arrow(ui, id, cell, text::row_line(ui, m.row, Role::Content), state.playing, ink);
+    let line = text::row_line(ui, m.row, Role::Content);
+    let lead = lead_arrow(ui, id, cell, line, state.playing, ink);
     chosen_cell_text(
         ui,
         Rect::from_min_max(egui::pos2(cell.left() + lead, cell.top()), cell.max),
@@ -1000,13 +1189,38 @@ fn timed_row(
         ground,
         m,
     );
+    if !beside.is_empty() {
+        let after = cell.left() + lead + text::full_line(ui, title, state.role(), ink).size().x + MARK_GAP;
+        let room = cell.right() - after;
+        if room >= BESIDE_LEAST {
+            let g = text::runs_within(ui, beside, Role::Label, room);
+            let at = egui::pos2(after, text::on_line(&g, rect.top(), line));
+            ui.painter().galley(at, g, Color32::PLACEHOLDER);
+        }
+    }
     response
+}
+
+/// Less room than this beside a title says nothing: a letter and the dots.
+const BESIDE_LEAST: f32 = 30.0;
+
+/// Whether `beside` fits whole after the title of a [`timed_row`]. Asked of
+/// the row at rest: a word that comes up at its end under the pointer must
+/// not move the rows under it.
+fn fits_beside(ui: &Ui, width: f32, time_width: f32, title: &str, beside: &[(&str, Color32)], state: RowState, m: Metrics) -> bool {
+    let line = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, m.row));
+    let room = content_rect(line, m).width() - time_width - TIME_GAP;
+    let arrow = if state.playing { text::line(ui, "→", Role::Content, Color32::PLACEHOLDER).size().x + PLAYING_ARROW_GAP } else { 0.0 };
+    let title = text::full_line(ui, title, state.role(), Color32::PLACEHOLDER).size().x;
+    let beside = text::runs_within(ui, beside, Role::Label, f32::INFINITY).size().x;
+    arrow + title + MARK_GAP + beside <= room
 }
 
 /// One line heard, as the phone sets it: the time it came at the left —
 /// „jetzt" for the newest (`at` 0), what plays, in the accent with the arrow
-/// —, the title, and under it who sings, with „gemerkt" in the accent for one
-/// kept. Under the pointer „merken" at the end, or „entfernen" for one kept.
+/// —, the title, and small beside it who sings, with „gemerkt" in the accent
+/// for one kept; where the two do not fit on one line, that stands whole
+/// under the title. Under the pointer „merken" at the end, or „entfernen" for one kept.
 /// What a click on it asked for.
 #[allow(clippy::too_many_arguments)]
 fn aired_row(
@@ -1039,21 +1253,30 @@ fn aired_row(
         (clock_words(line.at.naive_local(), twelve, false, crate::lang::current()), None)
     };
     let state = RowState { playing: at == 0, offering: over, selected: keyed, focused: keyed, ..RowState::default() };
-    let response = timed_row(ui, id, width, &time, time_colour, time_width, &line.title, end, state, m, palette);
+    let artist = line.artist.as_deref().map(crate::gui::theme::lower).unwrap_or_default();
+    let mark = if artist.is_empty() { tr!("gemerkt").to_string() } else { format!("{}{}", text::dot(), tr!("gemerkt")) };
+    let runs = |on_plate: bool| {
+        let tone = |colour| if on_plate { Palette::legible_on(colour, palette.marked(), crate::gui::theme::ON_PLATE_LEAST) } else { colour };
+        let mut runs: Vec<(&str, Color32)> = Vec::new();
+        if !artist.is_empty() {
+            runs.push((artist.as_str(), tone(palette.faint)));
+        }
+        if kept {
+            runs.push((mark.as_str(), tone(palette.accent)));
+        }
+        runs
+    };
+    let said = runs(state.plated());
+    let one_line = !said.is_empty() && fits_beside(ui, width, time_width, &line.title, &said, state, m);
+    let response = timed_row(ui, id, width, &time, time_colour, time_width, &line.title, if one_line { &said } else { &[] }, end, state, m, palette);
     if keyed && follow {
         response.scroll_to_me(None);
     }
     point_at_word(ui, &response, end, over, m, palette);
-    let artist = line.artist.as_deref().map(crate::gui::theme::lower).unwrap_or_default();
-    if !artist.is_empty() || kept {
-        let mark = if artist.is_empty() { tr!("gemerkt").to_string() } else { format!("{}{}", text::dot(), tr!("gemerkt")) };
-        let mut runs: Vec<(&str, Color32)> = vec![(artist.as_str(), palette.faint)];
-        if kept {
-            runs.push((mark.as_str(), palette.accent));
-        }
+    if !one_line && !said.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(time_width + TIME_GAP);
-            say_runs(ui, (width - time_width - TIME_GAP).max(60.0), &runs, Role::Label, m);
+            say_runs(ui, (width - time_width - TIME_GAP).max(60.0), &runs(false), Role::Label, m);
         });
     }
     if response.clicked() {
@@ -1084,7 +1307,10 @@ fn songs_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
             }
             ui.add_space(HEAD_AIR);
             without_a_bar(ui, "radio-songs").auto_shrink([false, false]).show(ui, |ui| {
-                song_rows(app, ui, m, palette, width);
+                let aired = app.aired.len();
+                let keys_at = app.heard_in_hand().filter(|_| app.radio_songs_open).and_then(|at| at.checked_sub(aired));
+                let follow = ui.data_mut(|d| d.remove_temp::<bool>(songs_follow_id())).unwrap_or(false);
+                song_rows(app, ui, m, palette, width, keys_at, follow);
             });
         });
     });
@@ -1093,19 +1319,40 @@ fn songs_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
     }
 }
 
+/// The songs kept in the stations' place, where their filter in the filters'
+/// own column opens them, as every other filter opens in the column beside
+/// it. Headed „gemerkte lieder" with how many, „zurück" to the stations.
+fn songs_in_the_stations_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32) {
+    let count = app.radio.as_ref().map_or(0, |r| r.songs.len());
+    let trailing = if count == 0 { String::new() } else { text::count(count as u64) };
+    if heading(ui, tr!("gemerkte lieder"), &trailing, None, Some(tr!("zurück")), m, palette).clicked() {
+        app.step_back_in_radio();
+    }
+    ui.add_space(HEAD_AIR);
+    let keys_at = app.radio.as_ref().filter(|r| !r.resting && app.stations_in_hand() && app.radio_door().is_none()).map(|r| r.cursor);
+    let follow = std::mem::take(&mut app.radio_follow);
+    let clicked = without_a_bar(ui, &stations_scroll(app)).auto_shrink([false, false]).show(ui, |ui| song_rows(app, ui, m, palette, width, keys_at, follow)).inner;
+    if let (Some(at), Some(radio)) = (clicked, app.radio.as_mut()) {
+        radio.cursor = at;
+        radio.door = None;
+        radio.resting = false;
+        app.radio_heard_keys = None;
+    }
+}
+
 /// The songs kept, one under the other: who and what — a click shows who
 /// sings it under „informationen", „entfernen" at the end lets go of it —
 /// and under it, small, the station and when it was kept.
-fn song_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32) {
-    let Some(radio) = app.radio.as_ref() else { return };
+/// `keys_at`: the song the keyboard stands on; `follow` brings it into sight.
+/// The song clicked, if one was.
+fn song_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32, keys_at: Option<usize>, follow: bool) -> Option<usize> {
+    let radio = app.radio.as_ref()?;
     let songs: Vec<crate::radio::Song> = radio.songs.clone();
     if songs.is_empty() {
         prose(ui, width, tr!("noch keine lieder — spielt ein sender, unter „gerade gehört“ bei einem lied auf „merken“ klicken"), Role::Label, palette.faint, m);
-        return;
+        return None;
     }
-    let aired = app.aired.len();
-    let keys_at = app.heard_in_hand();
-    let follow = ui.data_mut(|d| d.remove_temp::<bool>(songs_follow_id())).unwrap_or(false);
+    let mut clicked = None;
     let mut about: Option<String> = None;
     let mut forget: Option<usize> = None;
     for (at, song) in songs.iter().enumerate() {
@@ -1117,7 +1364,7 @@ fn song_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width
         let ahead = row_ahead(ui, width, m);
         let id = egui::Id::unique(("radio-song", at, &song.title));
         let end = removal_word(ui, id, super::pointer_rests_on(ui, ahead));
-        let here = app.radio_songs_open && keys_at == Some(aired + at);
+        let here = keys_at == Some(at);
         let state = RowState { offering: !end.is_empty(), selected: here, focused: here, ..RowState::default() };
         let response = name_row(ui, id, width, &words, end, Role::Label, state, m, palette);
         if here && follow {
@@ -1129,8 +1376,11 @@ fn song_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width
                 if really(ui, id) {
                     forget = Some(at);
                 }
-            } else if !song.artist.is_empty() {
-                about = Some(song.artist.clone());
+            } else {
+                clicked = Some(at);
+                if !song.artist.is_empty() {
+                    about = Some(song.artist.clone());
+                }
             }
         }
         let facts = song_facts(song);
@@ -1146,6 +1396,7 @@ fn song_rows(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width
             radio.forget_song(&songs[at]);
         }
     }
+    clicked
 }
 
 /// Where and when a song was kept: „fip · 27. nov 21:30".
@@ -1275,11 +1526,15 @@ impl Known {
 
 /// What is known about a station, in the second column: the one on the air,
 /// else the one under the keyboard. Its picture, the facts, the whole article
-/// and the links.
+/// and the links. A page the keyboard can be in, as an episode's is.
 fn station_page(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32) {
-    let listed = app.radio_listed();
-    let at = app.radio.as_ref().map_or(0, |r| r.cursor);
-    let Some(station) = app.on_air.clone().or_else(|| listed.get(at).cloned()) else {
+    let key = crate::gui::app::STATION_PAGE;
+    let hand = app.hand_on(key);
+    in_page(ui, key, hand, width, m.row, |ui| station_column(app, ui, m, palette, width));
+}
+
+fn station_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32) {
+    let Some(station) = app.station_shown() else {
         ui.vertical(|ui| {
             still_heading(ui, tr!("sender"), "", m, palette);
             ui.add_space(HEAD_AIR);
@@ -1289,6 +1544,7 @@ fn station_page(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
     };
     let known = Known::of(app, station.clone());
     let mut open_url = None;
+    let mut asked: Option<Doing> = None;
     ui.allocate_ui(Vec2::new(width, ui.available_height()), |ui| {
         ui.set_width(width);
         ui.vertical(|ui| {
@@ -1299,7 +1555,8 @@ fn station_page(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
                 super::artist_col::head_paragraph(ui, width, &station.name, Role::Content, palette.ink, m);
                 ui.add_space(BLOCK_AIR);
             }
-            without_a_bar(ui, "radio-station-page").auto_shrink([false, false]).show(ui, |ui| {
+            let output = without_a_bar(ui, "radio-station-page").auto_shrink([false, false]).show(ui, |ui| {
+                scrolling_begins(ui);
                 let inner = (width - m.marker_pad_x * 2.0).max(40.0);
                 let rect = if facts_below {
                     let side = inner.clamp(40.0, super::podcast_col::PAGE_PICTURE_MOST);
@@ -1347,16 +1604,79 @@ fn station_page(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
                         ui.painter().galley(egui::pos2(content_rect(rect, m).left(), rect.top() + down), g, palette.faint);
                     }
                 }
+                ui.add_space(BLOCK_AIR * 2.0);
+                doings(app, ui, width, &station, m, palette, &mut asked);
                 known.words(ui, width, usize::MAX, m, palette);
                 open_url = known.links(ui, width, m, palette);
             });
+            let above = output.state.clamped_offset().y;
+            let below = (output.content_size.y - above - output.inner_rect.height()).max(0.0);
+            scrolling_ends(ui, output.inner_rect, above, below);
         });
     });
+    if let Some(doing) = asked {
+        doing.done(app, &station);
+    }
     if let Some(url) = open_url {
         if !crate::lastfm::open_in_browser(&url) {
             app.set_status(tr!("der browser liess sich nicht öffnen"));
         }
     }
+}
+
+/// What a word on a station's page asked for.
+#[derive(Clone, Copy)]
+enum Doing {
+    /// Play it, in place of whatever plays.
+    Play,
+    /// Hold it, or go on: it is the one on the air.
+    Toggle,
+    /// Keep it among the stations, or let it go.
+    Keep,
+}
+
+impl Doing {
+    fn done(self, app: &mut GuiApp, station: &crate::radio::Station) {
+        match self {
+            Doing::Play => app.play_station(station.clone()),
+            Doing::Toggle => app.toggle_pause(),
+            Doing::Keep => {
+                if let Some(radio) = app.radio.as_mut() {
+                    radio.toggle_kept(station);
+                }
+            }
+        }
+    }
+}
+
+/// The words on a station's page, in two groups as on the phone: „hören" —
+/// „abspielen", or on the air what a press of the play key does —, and
+/// „liste" — keeping it, or letting it go, which asks first as a kept row's
+/// „entfernen" does.
+fn doings(app: &GuiApp, ui: &mut Ui, width: f32, station: &crate::radio::Station, m: Metrics, palette: &Palette, asked: &mut Option<Doing>) {
+    use super::podcast_col::Entry;
+    let hearing = if app.on_air.as_ref().is_some_and(|on| on.url == station.url) {
+        let (word, _) = super::controls::play_word(app.player.state());
+        Entry::Action(word.to_string(), Box::new(Doing::Toggle))
+    } else {
+        Entry::Action(tr!("abspielen").to_string(), Box::new(Doing::Play))
+    };
+    let kept = app.radio.as_ref().is_some_and(|r| r.keeps(station));
+    let key = egui::Id::unique(("station-page-keep", &station.url));
+    let keeping = if kept { removal_word(ui, key, true) } else { tr!("merken") };
+    let mut chosen = None;
+    super::podcast_col::action_groups(
+        ui,
+        width,
+        vec![(tr!("hören"), vec![hearing]), (tr!("liste"), vec![Entry::Action(keeping.to_string(), Box::new(Doing::Keep))])],
+        m,
+        palette,
+        &mut chosen,
+    );
+    *asked = match chosen {
+        Some(Doing::Keep) if kept && !really(ui, key) => None,
+        other => other,
+    };
 }
 
 /// How many of those heard on the station the column names.
@@ -1429,7 +1749,7 @@ fn nobody_named(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, wi
 /// window: its picture with the facts beside it, a few sentences from Wikipedia
 /// or its own, then its links.
 fn station_brief(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, width: f32) {
-    let Some(station) = app.on_air.clone() else {
+    let Some(station) = app.station_looked_at().or_else(|| app.on_air.clone()) else {
         return;
     };
     let known = Known::of(app, station.clone());
@@ -1456,6 +1776,12 @@ fn station_brief(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Palette, w
         ui.painter().galley(at, show, palette.ink);
     }
     ui.painter().galley(at + Vec2::new(0.0, above), facts, palette.faint);
+    let mut asked = None;
+    ui.add_space(BLOCK_AIR * 2.0);
+    doings(app, ui, width, &station, m, palette, &mut asked);
+    if let Some(doing) = asked {
+        doing.done(app, &station);
+    }
 
     known.words(ui, width, BRIEF_CHARS, m, palette);
     if let Some(url) = known.links(ui, width, m, palette) {
@@ -1528,6 +1854,16 @@ fn station_picture(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, station
 /// another — or the blank tile with `name`'s initial until it can
 /// be read.
 pub(super) fn picture_at(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, path: &std::path::Path, name: &str) {
+    picture_top(app, ui, rect, rect.height(), palette, path, name);
+}
+
+/// As [`picture_at`], cut from below to `tall`: the square `rect` screened
+/// as it would be whole, and only its top that high painted — what stands
+/// under it takes the rest, the picture's top where it would be.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn picture_top(app: &GuiApp, ui: &Ui, rect: Rect, tall: f32, palette: &Palette, path: &std::path::Path, name: &str) {
+    let shown = (tall / rect.height().max(1.0)).clamp(0.0, 1.0);
+    let cut = Rect::from_min_size(rect.min, Vec2::new(rect.width(), rect.height() * shown));
     let dithered = app.config.ui.cover_dither;
     let grain = crate::gui::dither::grain_for(rect.width(), ui.ctx().pixels_per_point(), app.config.ui.picture_fineness());
     let pixels = (rect.width() * ui.ctx().pixels_per_point()).round() as u32;
@@ -1556,12 +1892,12 @@ pub(super) fn picture_at(app: &GuiApp, ui: &Ui, rect: Rect, palette: &Palette, p
         Some(handle) => {
             let tint = if dithered { palette.dots() } else { Color32::WHITE };
             if dithered {
-                crate::gui::covers::halftone_ground(ui, rect, palette);
+                crate::gui::covers::halftone_ground(ui, cut, palette);
             }
             let under = if dithered { palette.tones_under(tint, method.tones) } else { Vec::new() };
-            crate::gui::covers::paint_screened(ui, rect, MARKER_RADIUS, handle.id(), &under, tint);
+            crate::gui::covers::paint_screened_top(ui, cut, shown, MARKER_RADIUS, handle.id(), &under, tint);
         }
-        None => crate::gui::covers::blank(ui, rect, name, palette, false),
+        None => crate::gui::covers::blank(ui, cut, name, palette, false),
     }
 }
 
@@ -1987,7 +2323,7 @@ pub(super) fn on_the_word(ui: &Ui, response: &Response, word: &str, m: Metrics, 
 
 #[cfg(test)]
 mod tests {
-    use super::brief;
+    use super::*;
 
     #[test]
     fn a_brief_keeps_whole_sentences() {
@@ -1995,5 +2331,26 @@ mod tests {
         assert_eq!(brief(text, 200), text);
         assert_eq!(brief(text, 60), "NTS is a radio station. It broadcasts from London.");
         assert_eq!(brief(text, 10), "NTS is a…");
+    }
+
+    /// Who sings stands beside a short title and under a long one, and the
+    /// arrow of the row that plays counts as part of the title.
+    #[test]
+    fn who_sings_stands_beside_the_title_where_both_fit() {
+        let ctx = egui::Context::default();
+        crate::gui::theme::install_fonts(&ctx, None, None, None, None, 1.0);
+        ctx.run_ui(Default::default(), |ui| {
+            let m = Metrics::for_size(1440.0, 900.0);
+            let who = [("guster", Color32::WHITE)];
+            let fits = |width: f32, title: &str, playing: bool| {
+                fits_beside(ui, width, 40.0, title, &who, RowState { playing, ..RowState::default() }, m)
+            };
+            assert!(fits(380.0, "the elevator", true));
+            assert!(!fits(380.0, "concerto for piano and orchestra no. 2 in c minor, op. 18", false));
+            let least = |playing| (1..400).find(|w| fits(*w as f32, "the elevator", playing)).expect("it fits somewhere");
+            assert!(least(true) > least(false));
+        })
+        .textures_delta
+        .clear();
     }
 }

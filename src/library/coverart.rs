@@ -29,14 +29,15 @@ use crate::json::Json;
 
 /// What every request says it is.
 ///
-/// MusicBrainz asks clients to name themselves, and a generic agent is what
-/// gets one blocked. It asks for a contact address too; this program has none
-/// to give that would not be somebody's private one, so it gives its name and
-/// its version and nothing else. `KESSLER_COVERART_AGENT` replaces the lot for
-/// anyone who wants to identify themselves properly.
+/// MusicBrainz and Wikimedia ask clients to name themselves, with a version
+/// and a way to reach whoever makes them; a generic agent, or one without a
+/// contact, is what gets turned away (Wikimedia answers 403). The contact
+/// given is the project's public page, never anybody's private address.
+/// `KESSLER_COVERART_AGENT` replaces the lot for anyone who wants to
+/// identify themselves otherwise.
 pub(crate) fn agent() -> String {
     std::env::var("KESSLER_COVERART_AGENT").unwrap_or_else(|_| {
-        concat!("kessler/", env!("CARGO_PKG_VERSION"), " ( music library )").to_string()
+        concat!("kessler/", env!("CARGO_PKG_VERSION"), " ( https://github.com/radiorauschen/kessler )").to_string()
     })
 }
 
@@ -106,13 +107,89 @@ pub(crate) fn encode(value: &str) -> String {
 /// release has no picture — arrives as an error rather than as an HTML page
 /// that would go into a file as if it were a JPEG.
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
-    for wait in BUSY_WAITS {
+    fetch_waiting(url, &BUSY_WAITS)
+}
+
+/// The same, asking a busy service again after each of these waits, in
+/// seconds.
+pub(crate) fn fetch_waiting(url: &str, waits: &[u64]) -> Result<Vec<u8>> {
+    for &wait in waits {
         match fetch_once(url) {
-            Err(Fetched::Busy) => std::thread::sleep(std::time::Duration::from_secs(wait)),
+            Err(Fetched::Busy(why)) => {
+                if !wait_out(url, &why, wait) {
+                    return Err(Fetched::Busy(why).into_error(url));
+                }
+            }
             done => return done.map_err(|e| e.into_error(url)),
         }
     }
     fetch_once(url).map_err(|e| e.into_error(url))
+}
+
+/// The longest a busy service's own word on when to ask again is waited
+/// for, in seconds, before the answer is that it is busy.
+const LONGEST_WAIT: u64 = 60;
+
+/// After a service turned a question away as busy: whether to ask again,
+/// after `wait` seconds or as long as it said, whichever is longer. A
+/// service asked in turns is asked more slowly for a while besides, by every
+/// part of the program — questions asked at the full pace into a service
+/// already turning them away only add to what it turns away.
+fn wait_out(url: &str, why: &Busy, wait: u64) -> bool {
+    let wait = why.after.map_or(wait, |after| after.max(wait));
+    if wait > LONGEST_WAIT {
+        return false;
+    }
+    let pause = std::time::Duration::from_secs(wait);
+    match turns_for(url) {
+        Some(turns) => turns.ease(pause),
+        None => std::thread::sleep(pause),
+    }
+    true
+}
+
+/// What a busy service said of itself: who turned the question away and
+/// when to ask again, where it said.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Busy {
+    /// 429: too many questions from here, not the service full.
+    too_many: bool,
+    /// Its `X-RateLimit-Who`, as MusicBrainz names the limit it applied:
+    /// „global" or „search-shed" where it is full for everyone.
+    who: String,
+    /// Its `Retry-After`, in seconds.
+    after: Option<u64>,
+}
+
+impl Busy {
+    /// Whether the service says it is full for everyone, not only for this
+    /// machine.
+    fn for_everyone(&self) -> bool {
+        matches!(self.who.as_str(), "global" | "search-shed")
+    }
+}
+
+/// What curl writes after an answer, to stderr, for [`busy_in`] to read:
+/// the headers a busy service names itself and its wait in.
+const BUSY_HEADS: &str = "%{stderr}\nkessler-who: %header{x-ratelimit-who}\nkessler-after: %header{retry-after}\n";
+
+/// A busy answer's [`Busy`], out of what curl wrote to stderr. A curl too
+/// old to know `%header{…}` writes the words themselves, which read as
+/// nothing.
+fn busy_in(said: &str, too_many: bool) -> Busy {
+    let field = |name: &str| {
+        said.lines()
+            .filter_map(|line| line.strip_prefix(name))
+            .map(str::trim)
+            .next_back()
+            .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            .map(str::to_ascii_lowercase)
+    };
+    Busy {
+        too_many,
+        who: field("kessler-who:").unwrap_or_default(),
+        after: field("kessler-after:").and_then(|v| v.parse().ok()),
+    }
 }
 
 /// The most a search's answer or a picture may weigh: a large cover or a
@@ -126,29 +203,149 @@ const BUSY_WAITS: [u64; 2] = [2, 5];
 /// Why a fetch came back with nothing.
 enum Fetched {
     /// The service said it is busy: 503 or 429.
-    Busy,
+    Busy(Busy),
     /// It did not answer in time.
     Slow,
     /// The name of the host could not be found: no network.
     Offline,
-    /// Anything else, as curl said it.
+    /// It answered, but with an error of its own: it turned the question
+    /// away (403) or had nothing under the address (404), or failed in
+    /// itself.
+    Refused,
+    /// The connection broke some other way.
+    Unreachable,
+    /// curl itself could not be started.
     Said(String),
 }
 
 impl Fetched {
     /// As the window says it: which service, and what, in words.
     fn into_error(self, url: &str) -> KesslerError {
-        let host = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or(url).trim_start_matches("www.");
+        let host = host_of(url);
         KesslerError::Metadata(match self {
-            Self::Busy => tr!("{} ist gerade überlastet — später noch einmal", host),
+            Self::Busy(why) if why.for_everyone() => tr!("{} ist gerade für alle überlastet, nicht nur hier — später noch einmal", host),
+            Self::Busy(why) if why.too_many => tr!("{} bekommt gerade zu viele fragen von diesem anschluss — später noch einmal", host),
+            Self::Busy(_) => tr!("{} ist gerade überlastet — später noch einmal", host),
             Self::Slow => tr!("{} antwortet nicht", host),
             Self::Offline => tr!("kein netz — {} ist nicht zu erreichen", host),
+            Self::Refused => tr!("{} gibt gerade keine auskunft", host),
+            Self::Unreachable => tr!("{} ist gerade nicht zu erreichen", host),
             Self::Said(said) => said,
         })
     }
 }
 
+/// A service asked in turns, however many threads ask: each question gets
+/// the next free moment, `apart` from the one before.
+pub(crate) struct Turns {
+    /// The next free moment, and until when the service is asked more
+    /// slowly ([`Turns::ease`]).
+    next: std::sync::Mutex<(Option<std::time::Instant>, Option<std::time::Instant>)>,
+    apart: std::time::Duration,
+}
+
+/// How much further apart a service is asked after it turned a question
+/// away as busy, and for how long after.
+const EASED_BY: u32 = 3;
+const EASED_FOR: std::time::Duration = std::time::Duration::from_secs(300);
+
+impl Turns {
+    pub(crate) const fn new(apart: u64) -> Turns {
+        Turns { next: std::sync::Mutex::new((None, None)), apart: std::time::Duration::from_millis(apart) }
+    }
+
+    pub(crate) fn wait(&self) {
+        let now = std::time::Instant::now();
+        let mine = {
+            let mut held = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            let (next, eased) = &mut *held;
+            let mine = next.map_or(now, |n| n.max(now));
+            let apart = if eased.is_some_and(|until| mine < until) { self.apart * EASED_BY } else { self.apart };
+            *next = Some(mine + apart);
+            mine
+        };
+        std::thread::sleep(mine.saturating_duration_since(now));
+    }
+
+    /// The service turned a question away as busy: no question before
+    /// `pause` from now, and for a while after, each further apart.
+    fn ease(&self, pause: std::time::Duration) {
+        let now = std::time::Instant::now();
+        let mut held = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let (next, eased) = &mut *held;
+        *next = Some(next.map_or(now + pause, |n| n.max(now + pause)));
+        *eased = Some(now + pause + EASED_FOR);
+    }
+}
+
+/// MusicBrainz asks for one request a second from each client — from the
+/// whole program, not from each part of it: artists, years, genres and
+/// covers are all asked through here, so every question to it, a repeated
+/// one included, waits for this one turn.
+static MUSICBRAINZ: Turns = Turns::new(1100);
+
+/// The host of an address, without a leading „www.".
+fn host_of(url: &str) -> &str {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    host.trim_start_matches("www.")
+}
+
+/// Apple's search answers some twenty questions a minute from one address
+/// and then turns every question away for a while: asked in turns three
+/// seconds apart, the podcast search, the covers and the radio's song
+/// pictures together stay under that. Its pictures, on another host, are
+/// not counted.
+static ITUNES: Turns = Turns::new(3000);
+
+/// LRCLIB names no number, but is run by volunteers; a list run through
+/// with the arrow keys asks for every song's words, and those questions go
+/// one after the other rather than all at once.
+static LRCLIB: Turns = Turns::new(300);
+
+/// Last.fm asks for no more than five calls a second, averaged over five
+/// minutes: the artists' words, the covers and the scrobbles all wait for
+/// this turn.
+static LASTFM: Turns = Turns::new(250);
+
+/// Whether an address is on `host` or one of its own subdomains.
+fn on_host(url: &str, host: &str) -> bool {
+    let at = host_of(url).to_ascii_lowercase();
+    at == host || at.strip_suffix(host).is_some_and(|sub| sub.ends_with('.'))
+}
+
+/// The turn a question to `url` waits for, where its service sets a pace.
+fn turns_for(url: &str) -> Option<&'static Turns> {
+    if on_host(url, "musicbrainz.org") {
+        Some(&MUSICBRAINZ)
+    } else if on_host(url, "itunes.apple.com") {
+        Some(&ITUNES)
+    } else if on_host(url, "lrclib.net") {
+        Some(&LRCLIB)
+    } else if on_host(url, "ws.audioscrobbler.com") {
+        Some(&LASTFM)
+    } else {
+        None
+    }
+}
+
+/// Wait for the turn of `url`'s service, where it sets a pace — for
+/// whatever asks it otherwise than through [`fetch`].
+pub(crate) fn wait_for_turn(url: &str) {
+    if let Some(turns) = turns_for(url) {
+        turns.wait();
+    }
+}
+
 fn fetch_once(url: &str) -> std::result::Result<Vec<u8>, Fetched> {
+    wait_for_turn(url);
+    fetch_now(url)
+}
+
+/// Asked at once, the turn waited for already.
+fn fetch_now(url: &str) -> std::result::Result<Vec<u8>, Fetched> {
     let mut command = crate::net::curl();
     command.args([
         "--silent",
@@ -161,6 +358,8 @@ fn fetch_once(url: &str) -> std::result::Result<Vec<u8>, Fetched> {
         &MOST_BYTES.to_string(),
         "--user-agent",
         &agent(),
+        "--write-out",
+        BUSY_HEADS,
     ]);
     if url.starts_with("https://") {
         command.args(["--proto-redir", "=https"]);
@@ -172,17 +371,33 @@ fn fetch_once(url: &str) -> std::result::Result<Vec<u8>, Fetched> {
         .map_err(|e| Fetched::Said(tr!("curl lässt sich nicht starten: {}", e)))?;
 
     if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
+        let all = String::from_utf8_lossy(&output.stderr);
+        let said: String = all.lines().filter(|l| !l.starts_with("kessler-")).collect::<Vec<_>>().join("\n");
         let said = said.trim();
         return Err(match output.status.code() {
             Some(6) => Fetched::Offline,
             Some(7 | 28) => Fetched::Slow,
-            Some(22) if said.contains(" 503") || said.contains(" 429") => Fetched::Busy,
+            Some(22) if said.contains(" 503") || said.contains(" 429") => Fetched::Busy(busy_in(&all, said.contains(" 429"))),
+            Some(22) => Fetched::Refused,
             _ if said.is_empty() => Fetched::Slow,
-            _ => Fetched::Said(said.to_string()),
+            _ => Fetched::Unreachable,
         });
     }
     Ok(output.stdout)
+}
+
+/// [`fetch_text`], by one who has waited for the service's turn already
+/// ([`wait_for_turn`]).
+pub(crate) fn fetch_text_in_turn(url: &str) -> Result<String> {
+    match fetch_now(url) {
+        Err(Fetched::Busy(why)) => {
+            if !wait_out(url, &why, BUSY_WAITS[0]) {
+                return Err(Fetched::Busy(why).into_error(url));
+            }
+            fetch_text(url)
+        }
+        done => done.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).map_err(|e| e.into_error(url)),
+    }
 }
 
 pub(crate) fn fetch_text(url: &str) -> Result<String> {
@@ -474,6 +689,90 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn the_services_that_set_a_pace_wait_their_turn() {
+        let paced = |url: &str| turns_for(url).map(|t| t as *const Turns);
+        let mb = Some(&MUSICBRAINZ as *const Turns);
+        assert_eq!(paced("https://musicbrainz.org/ws/2/artist?query=x"), mb);
+        assert_eq!(paced("https://beta.musicbrainz.org/ws/2/artist"), mb);
+        assert_eq!(paced("https://www.MusicBrainz.org/ws/2/"), mb);
+        assert_eq!(paced("https://itunes.apple.com/search?term=x"), Some(&ITUNES as *const Turns));
+        assert_eq!(paced("https://lrclib.net/api/search?x=1"), Some(&LRCLIB as *const Turns));
+        assert_eq!(paced("https://ws.audioscrobbler.com/2.0/?method=x"), Some(&LASTFM as *const Turns));
+        assert_eq!(paced("https://coverartarchive.org/release-group/x"), None);
+        assert_eq!(paced("https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"), None, "apple's pictures are not its search");
+        assert_eq!(paced("https://musicbrainz.org.example.com/ws/2/"), None);
+        assert_eq!(paced("https://notlrclib.net/api"), None);
+        assert_eq!(paced("http://127.0.0.1:9/ws/2/artist"), None);
+        assert_eq!(host_of("https://www.wikidata.org:443/w/api.php?x=1"), "wikidata.org");
+    }
+
+    /// A server that answers every question with `head` and no body.
+    fn refusing(head: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/ws/2/artist", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut asked = [0u8; 2048];
+                let _ = stream.read(&mut asked);
+                let _ = stream.write_all(head.as_bytes());
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn a_busy_answer_says_who_turned_it_away_and_when_to_ask_again() {
+        let full = refusing("HTTP/1.1 503 Service Unavailable\r\nX-RateLimit-Who: global\r\nRetry-After: 7\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        match fetch_now(&full) {
+            Err(Fetched::Busy(why)) => {
+                assert_eq!(why, Busy { too_many: false, who: "global".into(), after: Some(7) });
+                assert!(why.for_everyone());
+            }
+            _ => panic!("a 503 is busy"),
+        }
+        let mine = refusing("HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        match fetch_now(&mine) {
+            Err(Fetched::Busy(why)) => assert_eq!(why, Busy { too_many: true, who: String::new(), after: None }),
+            _ => panic!("a 429 is busy"),
+        }
+        let gone = refusing("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert!(matches!(fetch_now(&gone), Err(Fetched::Refused)), "a 404 is no busy service, written heads or not");
+    }
+
+    #[test]
+    fn heads_a_curl_cannot_write_read_as_nothing() {
+        let old = "curl: (22) The requested URL returned error: 503\nkessler-who: %header{x-ratelimit-who}\nkessler-after: %header{retry-after}\n";
+        assert_eq!(busy_in(old, false), Busy::default());
+        let date = "kessler-who: search-shed\nkessler-after: Wed, 21 Oct 2026 07:28:00 GMT\n";
+        assert_eq!(busy_in(date, false), Busy { too_many: false, who: "search-shed".into(), after: None });
+    }
+
+    #[test]
+    fn a_service_that_said_it_is_busy_is_asked_more_slowly_for_a_while() {
+        let turns = Turns::new(20);
+        turns.wait();
+        turns.ease(std::time::Duration::from_millis(30));
+        let began = std::time::Instant::now();
+        turns.wait();
+        turns.wait();
+        assert!(began.elapsed() >= std::time::Duration::from_millis(30 + 20 * EASED_BY as u64));
+    }
+
+    #[test]
+    fn a_wait_longer_than_a_minute_is_not_waited_for() {
+        let why = Busy { too_many: false, who: "global".into(), after: Some(LONGEST_WAIT + 1) };
+        assert!(!wait_out("http://127.0.0.1:9/x", &why, 1));
+    }
+
+    #[test]
+    fn the_agent_names_a_contact() {
+        if std::env::var("KESSLER_COVERART_AGENT").is_err() {
+            assert!(agent().contains("( https://"));
+        }
+    }
 
     /// A stand-in for the service: answers one request with this body, then
     /// stops. Returns the address to point the code at.

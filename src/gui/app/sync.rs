@@ -4,6 +4,7 @@
 //! itself runs on a thread of its own: it reads the feeds kept, which can take
 //! longer than a frame.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::gui::folder;
+use crate::gui::log::Kind;
 use crate::gui::GuiApp;
 use crate::sync::{Outcome, Problem};
 
@@ -28,15 +30,53 @@ const SETTLED: Duration = Duration::from_secs(5);
 /// The longest a change waits for that.
 const AT_MOST: Duration = Duration::from_secs(60);
 
+/// How many stations and podcasts a line of the log names.
+const NAMED: usize = 8;
+
+/// What a look came back with: how it went, the folder of another device's
+/// file beside the one chosen, and what it brought and took away.
+type Looked = (Outcome, Option<PathBuf>, Moved);
+
+/// The stations and podcasts followed, by address, with their names.
+type Followed = BTreeMap<String, String>;
+
+/// The names of the stations and podcasts a look brought, and of those it
+/// took away.
+type Moved = (Vec<String>, Vec<String>);
+
+fn followed() -> Followed {
+    let stations = crate::radio::kept_stations().into_iter().map(|s| (s.url, s.name));
+    let shows = crate::podcast::Kept::read().show.into_iter().map(|s| (s.feed, s.title));
+    stations.chain(shows).collect()
+}
+
+fn moved(before: &Followed, after: &Followed) -> Moved {
+    let only_in = |a: &Followed, b: &Followed| a.iter().filter(|(url, _)| !b.contains_key(*url)).map(|(_, name)| name.clone()).collect();
+    (only_in(after, before), only_in(before, after))
+}
+
+/// The names in a row, the rest counted.
+fn in_a_row(names: &[String]) -> String {
+    let mut said = names[..names.len().min(NAMED)].join(", ");
+    if names.len() > NAMED {
+        said.push(' ');
+        said.push_str(&tr!("… und {} weitere", names.len() - NAMED));
+    }
+    said
+}
+
 type Fingerprint = Vec<Option<(std::time::SystemTime, u64)>>;
 
 /// What the window holds of the abgleich.
 #[derive(Default)]
 pub struct SyncWatch {
     /// The look under way.
-    running: Option<Receiver<Outcome>>,
+    running: Option<Receiver<Looked>>,
+    /// A folder in the one chosen where another device keeps its own file,
+    /// as the last look found it ([`crate::sync::beside`]).
+    pub beside: Option<PathBuf>,
     /// The folder picker, while it is open.
-    picking: Option<Receiver<Option<PathBuf>>>,
+    picking: Option<Receiver<Option<std::io::Result<PathBuf>>>>,
     /// When the files were last looked at, and what they were after the
     /// last look.
     checked_at: Option<Instant>,
@@ -46,6 +86,8 @@ pub struct SyncWatch {
     last_run: Option<Instant>,
     /// How the last look went, and when (local time).
     pub said: Option<(Outcome, chrono::DateTime<chrono::Local>)>,
+    /// The trouble last written in the log, until a look goes well again.
+    trouble: Option<String>,
     focused: bool,
     /// A look asked for by hand.
     asked: bool,
@@ -70,14 +112,16 @@ impl GuiApp {
         let Some(folder) = self.sync_folder() else { return };
         if let Some(rx) = &self.sync.running {
             match rx.try_recv() {
-                Ok(outcome) => {
+                Ok((outcome, beside, moved)) => {
                     self.sync.running = None;
+                    self.sync.beside = beside;
                     if outcome == Ok(true) {
                         self.take_up_sync();
                     }
                     if let Err(problem) = &outcome {
                         tracing::warn!("abgleich: {problem:?}");
                     }
+                    self.note_the_look(&outcome, &moved);
                     self.sync.said = Some((outcome, chrono::Local::now()));
                     self.sync.seen = Some(crate::sync::fingerprint(&folder));
                     self.sync.pending = None;
@@ -133,14 +177,44 @@ impl GuiApp {
         let (tx, rx) = mpsc::channel();
         let artists = self.config.artists_dir();
         std::thread::spawn(move || {
+            let before = followed();
             let outcome = crate::sync::run(&folder);
+            let moved = if outcome == Ok(true) { moved(&before, &followed()) } else { Moved::default() };
             if outcome.is_ok() {
                 crate::sync_artists::tend(&folder, &artists);
             }
-            let _ = tx.send(outcome);
+            let _ = tx.send((outcome, crate::sync::beside(&folder), moved));
         });
         self.sync.running = Some(rx);
         self.sync.last_run = Some(Instant::now());
+    }
+
+    /// The log's share of a look: stations and podcasts that came or went by
+    /// it — not the places in episodes, which move all day — and trouble,
+    /// once until it is over. Waiting for iCloud is no trouble.
+    fn note_the_look(&mut self, outcome: &Outcome, (came, went): &Moved) {
+        if !came.is_empty() {
+            self.note(Kind::Sync, tr!("neu vom anderen gerät: {}", in_a_row(came)));
+        }
+        if !went.is_empty() {
+            self.note(Kind::Sync, tr!("auf dem anderen gerät entfernt: {}", in_a_row(went)));
+        }
+        let said = match outcome {
+            Ok(_) => {
+                if self.sync.trouble.take().is_some() {
+                    self.note(Kind::Sync, tr!("geht wieder"));
+                }
+                return;
+            }
+            Err(Problem::InTheCloud) => return,
+            Err(Problem::Unreadable) => tr!("datei nicht lesbar").to_string(),
+            Err(Problem::Newer) => tr!("neuere version nötig").to_string(),
+            Err(Problem::Failed(why)) => format!("{} ({why})", tr!("ging nicht")),
+        };
+        if self.sync.trouble.as_ref() != Some(&said) {
+            self.note(Kind::Sync, said.clone());
+            self.sync.trouble = Some(said);
+        }
     }
 
     /// What the look wrote taken up by what the window holds: the stations
@@ -202,9 +276,9 @@ impl GuiApp {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let prompt = tr!("ordner für den abgleich wählen");
+        let prompt = tr!("ort für den abgleich wählen");
         std::thread::spawn(move || {
-            let _ = tx.send(folder::ask(prompt));
+            let _ = tx.send(folder::ask(prompt).map(|place| crate::sync::settle(&place)));
         });
         self.sync.picking = Some(rx);
         self.set_status(tr!("ordner wählen…"));
@@ -223,6 +297,14 @@ impl GuiApp {
                     self.set_status(tr!("kein ordner gewählt"));
                     return;
                 };
+                let dir = match dir {
+                    Ok(dir) => dir,
+                    Err(e) => {
+                        tracing::warn!("abgleich, ordner: {e}");
+                        self.set_status(tr!("ordner nicht erreichbar"));
+                        return;
+                    }
+                };
                 self.config.sync_folder = Some(dir);
                 self.save_config();
                 self.sync = SyncWatch { asked: true, ..SyncWatch::default() };
@@ -233,6 +315,15 @@ impl GuiApp {
                 self.set_status(tr!("der ordnerdialog ließ sich nicht öffnen"));
             }
         }
+    }
+
+    /// Go on in the folder the other device uses: what is known here goes
+    /// into its file with the next look, and the file left behind stays.
+    pub fn take_sync_beside(&mut self) {
+        let Some(dir) = self.sync.beside.take() else { return };
+        self.config.sync_folder = Some(dir);
+        self.save_config();
+        self.sync = SyncWatch { asked: true, ..SyncWatch::default() };
     }
 
     /// No abgleich any more; the file in the folder stays.
@@ -255,5 +346,23 @@ impl GuiApp {
             Some((Err(Problem::Failed(_)), _)) => tr!("ging nicht").to_string(),
             Some((Err(Problem::InTheCloud), _)) => tr!("wartet auf icloud").to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_names_what_came_and_what_went() {
+        let of = |names: &[&str]| -> Followed { names.iter().map(|n| (format!("https://{n}"), n.to_string())).collect() };
+        let (came, went) = moved(&of(&["nts 1", "dlf"]), &of(&["nts 1", "freak show"]));
+        assert_eq!(came, ["freak show"]);
+        assert_eq!(went, ["dlf"]);
+        assert_eq!(moved(&of(&["dlf"]), &of(&["dlf"])), Moved::default());
+
+        let many: Vec<String> = (0..NAMED + 3).map(|n| n.to_string()).collect();
+        assert_eq!(in_a_row(&many[..2]), "0, 1");
+        assert!(in_a_row(&many).ends_with("7 … und 3 weitere"));
     }
 }

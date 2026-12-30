@@ -111,6 +111,12 @@ impl Attached {
         self.left_after(query).count()
     }
 
+    /// Every track as the search looks through it, for
+    /// [`crate::db::sought::meant`].
+    pub fn search_lines(&self) -> impl Iterator<Item = String> + '_ {
+        self.tracks.iter().map(|t| crate::db::sought::line(&[&t.title, &t.artist, &t.album_artist, &t.album]))
+    }
+
     /// Every artist on the device — see [`super::shelf`], which does the work
     /// for this shelf and for a list alike.
     pub fn artists(&self, query: Option<&str>) -> Vec<Artist> {

@@ -266,7 +266,7 @@ and from emacs (linux), with `extras/kessler.el` in your config:
 kessler checks which model is plugged in before it writes anything. if it
 doesn't recognize the model, it refuses. it has been run against a real 3g;
 the other models only against their formats. its column renames it (`name`) and writes a
-report to send along (`bericht speichern`, with ⌥ held).
+report to send along (menu → ipod → `report`).
 
 ## more
 

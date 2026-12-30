@@ -266,11 +266,13 @@ impl GuiApp {
         if let Some(hunt) = self.tag_hunt.take() {
             hunt.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             let _ = self.reload_all();
-            self.set_status(tr!("{}: angehalten — {} von {} gefunden",
+            let said = tr!("{}: angehalten — {} von {} gefunden",
                 crate::lang::t(hunt.what.word()),
                 text::count(hunt.found as u64),
                 text::count(hunt.asked as u64)
-            ));
+            );
+            self.note(hunt.what.kind(), said.clone());
+            self.set_status(said);
         }
     }
 
@@ -311,12 +313,12 @@ impl GuiApp {
         for (artist, album, found) in arrived {
             match self.write_found(&artist, &album, &found) {
                 Ok(written) if written > 0 => {
-                    let (kind, value) = match &found {
-                        Found::Year(year) => (log::Kind::Year, year.to_string()),
-                        Found::Genre(genre) => (log::Kind::Genre, genre.clone()),
+                    let value = match &found {
+                        Found::Year(year) => year.to_string(),
+                        Found::Genre(genre) => genre.clone(),
                     };
                     self.note(
-                        kind,
+                        what.kind(),
                         tr!("{} · {} → {} ({} titel)", artist, album, value, text::count(written as u64)),
                     );
                     if let Some(hunt) = self.tag_hunt.as_mut() {
@@ -325,7 +327,11 @@ impl GuiApp {
                     }
                 }
                 Ok(_) => {}
-                Err(e) => self.set_status(tr!("{} für {}: {}", crate::lang::t(what.word()), album, e)),
+                Err(e) => {
+                    let said = tr!("{} für {}: {}", crate::lang::t(what.word()), album, e);
+                    self.note(what.kind(), said.clone());
+                    self.set_status(said);
+                }
             }
         }
 
@@ -341,15 +347,19 @@ impl GuiApp {
         match ended {
             Some(Some(why)) => {
                 self.tag_hunt = None;
-                self.set_status(tr!("{}: musicbrainz antwortet nicht — {}", word, why));
+                let said = tr!("{}: musicbrainz antwortet nicht — {}", word, why);
+                self.note(what.kind(), said.clone());
+                self.set_status(said);
             }
             Some(None) => {
                 self.tag_hunt = None;
-                self.set_status(tr!("{}: {} von {} alben gefunden und geschrieben",
+                let said = tr!("{}: {} von {} alben gefunden und geschrieben",
                     word,
                     text::count(found as u64),
                     text::count(total as u64)
-                ));
+                );
+                self.note(what.kind(), said.clone());
+                self.set_status(said);
             }
             None if moved => self.set_status(tr!("{}: {} / {}, {} gefunden",
                 word,
@@ -491,7 +501,11 @@ impl GuiApp {
             );
         }
         match trouble {
-            Some(e) => self.set_status(tr!("cover nur teilweise gesetzt: {}", e)),
+            Some(e) => {
+                let said = tr!("cover nur teilweise gesetzt: {}", e);
+                self.note(log::Kind::Cover, said.clone());
+                self.set_status(said);
+            }
             None => self.set_status(tr!("cover gesetzt, {} titel",
                 text::count(written as u64)
             )),
@@ -612,12 +626,19 @@ impl GuiApp {
         }
 
         match trouble {
-            Some(e) if written == 0 => self.set_status(tr!("nicht geschrieben: {}", e)),
-            Some(e) => self.set_status(tr!("{} von {} geändert, dann: {}",
-                text::count(written as u64),
-                text::count(editor.tracks.len() as u64),
-                e
-            )),
+            Some(e) => {
+                let said = if written == 0 {
+                    tr!("nicht geschrieben: {}", e)
+                } else {
+                    tr!("{} von {} geändert, dann: {}",
+                        text::count(written as u64),
+                        text::count(editor.tracks.len() as u64),
+                        e
+                    )
+                };
+                self.note(log::Kind::Tag, said.clone());
+                self.set_status(said);
+            }
             None if written == 1 => self.set_status(tr!("1 titel geändert")),
             None => self.set_status(tr!("{} titel geändert",
                 text::count(written as u64)

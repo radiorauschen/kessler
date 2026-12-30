@@ -123,6 +123,15 @@ fn chosen_or_top(ui: &Ui, top: Option<String>) -> Option<String> {
     }
 }
 
+/// Where the letter bar's room begins: at `docked`, where the names do once
+/// their head stands at the top of the list; or by `at_rest` further down,
+/// clear of the head and its count while the filters over it are in sight, as
+/// long as every letter, `tall` together, has room down to `bottom`. Not by how
+/// far the list has gone: the bar would move away under the hand on it.
+fn letter_bar_top(docked: f32, at_rest: f32, bottom: f32, tall: f32) -> f32 {
+    if bottom - docked - at_rest >= tall { docked + at_rest } else { docked }
+}
+
 /// Where the bar asks the names to go: read by the column on the next frame.
 fn letter_jump_id() -> egui::Id {
     egui::Id::unique("artist-letter-jump")
@@ -474,34 +483,45 @@ pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette:
 
     let alphabetical = matches!(app.artist_sort, crate::gui::ListSort::Ascending | crate::gui::ListSort::Descending);
     let mut list_top = 0.0;
+    let mut at_rest = 0.0;
     let bar_on = app.config.ui.artist_letter_bar && alphabetical;
     let mut top_letter: Option<String> = None;
 
     let taken = ui.allocate_ui(Vec2::new(m.artists_width, ui.available_height()), |ui| {
         ui.vertical(|ui| {
+            let filters = if app.filters_at.is_none() { music_filters(app) } else { Vec::new() };
+            let inside = app.config.ui.filters_over_head && !filters.is_empty();
+            let (over, under) = if inside { over_head_air(ui, ui.cursor().top(), m) } else { (0.0, BLOCK_AIR) };
             let total = app.config.ui.artist_total.then(|| text::count(app.artists.len() as u64));
             let trailing = match &total {
                 Some(total) => total.as_str(),
                 None if counts => tr!("titel"),
                 None => "",
             };
-            let head = match total {
+            let head = |ui: &mut Ui| match total {
                 Some(_) => heading_counted(ui, tr!("künstler:innen"), trailing, Some(mark), m, palette),
                 None => heading(ui, tr!("künstler:innen"), trailing, Some(mark), None, m, palette),
             };
-            if head.clicked() {
-                turn = true;
+            if inside {
+                list_top = ui.cursor().top() + m.row + HEAD_AIR;
+                at_rest = over + m.row * filters.len() as f32 + under;
+            } else {
+                turn = head(ui).clicked();
+                ui.add_space(HEAD_AIR);
+                list_top = ui.cursor().top();
             }
-            ui.add_space(HEAD_AIR);
-            list_top = ui.cursor().top();
             scrolled(ui, "artists", palette, |ui| {
                 if app.filters_at.is_none() {
-                    match filter_rows(ui, music_filters(app), m.artists_width, follow, m, palette) {
+                    ui.add_space(over);
+                    match filter_rows(ui, filters, m.artists_width, follow, m, palette) {
                         Some((index, Taken::Once)) => clicked = Some(index),
                         Some((index, Taken::Twice)) => opened = Some(index),
                         None => {}
                     }
-                    ui.add_space(BLOCK_AIR);
+                    ui.add_space(under);
+                }
+                if inside {
+                    turn = head_in_list(ui, m, head).clicked();
                 }
 
                 let register = app.config.ui.artist_letters && alphabetical;
@@ -515,8 +535,13 @@ pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette:
                         landing = register_head(ui, m.artists_width, &letter, &mut last_letter, m, palette);
                     }
                     if jump.as_deref() == Some(letter.as_str()) {
-                        let rect = landing.unwrap_or_else(|| Rect::from_min_size(ui.cursor().min, Vec2::new(m.artists_width, m.row)));
-                        ui.scroll_to_rect(rect.with_min_y(rect.top() - BLOCK_AIR), Some(egui::Align::TOP));
+                        match landing {
+                            Some(head) => scroll_to_dock(ui, head),
+                            None => {
+                                let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(m.artists_width, m.row));
+                                ui.scroll_to_rect(rect.with_min_y(rect.top() - BLOCK_AIR - dock_below(ui)), Some(egui::Align::TOP));
+                            }
+                        }
                         jump = None;
                     }
                     let state = RowState {
@@ -571,7 +596,10 @@ pub(super) fn artists_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette:
             }
         }
         let now = chosen_or_top(ui, top_letter);
-        letter_bar(ui, &letters, now.as_deref(), taken.response.rect, list_top, m, palette);
+        let column = taken.response.rect;
+        let least = text::line(ui, "m", Role::Label, palette.heading()).size().y;
+        let list_top = letter_bar_top(list_top, at_rest, column.bottom(), least * letters.len() as f32);
+        letter_bar(ui, &letters, now.as_deref(), column, list_top, m, palette);
     }
 
     if let Some((index, i, at)) = menu {

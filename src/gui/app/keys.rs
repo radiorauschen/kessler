@@ -327,6 +327,10 @@ impl GuiApp {
 
         let page = self.handle_page_keys(ctx)?;
 
+        if page.is_none() {
+            self.handle_nav_keys(ctx)?;
+        }
+
         if self.showing_podcasts() && page.is_none_or(|page| page == super::EPISODE_PAGE) {
             self.handle_podcast_keys(ctx);
         }
@@ -1149,7 +1153,7 @@ impl GuiApp {
     fn open_row_menu_by_key(&mut self, ctx: &egui::Context) {
         use crate::gui::library::cursor_row;
         use crate::gui::{About, RowMenu};
-        let asked: Option<(About, &'static str)> = if self.page_in_hand().is_some_and(|page| page != super::EPISODE_PAGE) {
+        let asked: Option<(About, &'static str)> = if self.nav_row().is_some() || self.page_in_hand().is_some_and(|page| page != super::EPISODE_PAGE) {
             None
         } else if self.showing_podcasts() {
             let (list, _) = self.podcasts.episodes(self.config.ui.podcast_show_archived);
@@ -1167,7 +1171,7 @@ impl GuiApp {
         } else if self.showing_radio() {
             let cursor = self.radio.as_ref().filter(|_| self.radio_door().is_none()).map(|r| r.cursor);
             match (self.radio_heard_keys, cursor) {
-                (None, Some(at)) if at < self.radio_listed().len() => Some((About::Station(at), "station")),
+                (None, Some(at)) if !self.songs_in_place() && at < self.radio_listed().len() => Some((About::Station(at), "station")),
                 _ => None,
             }
         } else {
@@ -1209,7 +1213,7 @@ impl GuiApp {
 
 /// How many rows a page is, for `bild ab` and `bild auf` (and Emacs's
 /// ctrl + v, alt + v).
-const PAGE_ROWS: i32 = 10;
+pub(super) const PAGE_ROWS: i32 = 10;
 
 /// Emacs's keys as the keys this window answers: ctrl + n p f b the arrows,
 /// ctrl + v and alt + v a page down and up, alt + < and > pos1 and ende,

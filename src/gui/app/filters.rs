@@ -5,6 +5,7 @@ use crate::db::filters::RecordKey;
 use crate::db::models::Album;
 use crate::db::sort_key;
 use crate::error::Result;
+use crate::gui::app::opens_on::OpensOn;
 use crate::gui::{ArtistRow, Column, GuiApp, SortField, SortOrder};
 
 /// How long a record has to have been left alone to stand under „lange nicht
@@ -32,7 +33,10 @@ impl GuiApp {
 
     /// Put the genres' column away: the first column is back where it opens.
     pub(in crate::gui) fn close_the_genres(&mut self) -> Result<()> {
-        self.select(Column::Artists, self.home_row())
+        let home = Some(self.home()).filter(|home| *home != OpensOn::Genres).unwrap_or(OpensOn::Albums);
+        self.select(Column::Artists, home.row().index())?;
+        self.names_open = home == OpensOn::Names;
+        Ok(())
     }
 
     /// Whether one of the two rows by hearing is the one selected.
@@ -57,9 +61,33 @@ impl GuiApp {
         };
         self.genre_index = self.genres.iter().position(|g| Some(&g.name) == kept.as_ref()).map_or(0, |at| at + 1);
         if on_genres && self.genres.is_empty() {
-            self.artist_index = self.home_row();
+            self.go_home();
+            if self.home() == OpensOn::Genres {
+                self.artist_index = ArtistRow::All.index();
+            }
         }
         Ok(())
+    }
+
+    /// The columns read anew after rows over the artists were switched on or
+    /// off, from home where the row shown is one that went — they would go on
+    /// showing a row nobody can see.
+    pub(in crate::gui) fn leave_hidden_music_row(&mut self) -> Result<()> {
+        let ui = &self.config.ui;
+        let gone = match ArtistRow::at(self.artist_index) {
+            ArtistRow::Recent => !ui.show_recent,
+            ArtistRow::Heard => !ui.show_heard,
+            ArtistRow::Unheard => !ui.show_unheard,
+            ArtistRow::Compilations => !ui.show_compilations,
+            ArtistRow::Genres => !ui.show_genres,
+            ArtistRow::All | ArtistRow::Named(_) => false,
+        };
+        if gone {
+            self.go_home();
+            self.album_index = 0;
+            self.track_index = 0;
+        }
+        self.reload_all()
     }
 
     /// Forget how the rows by hearing stood, so choosing one asks again.

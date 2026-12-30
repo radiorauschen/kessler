@@ -473,6 +473,13 @@ fn html_entity(name: &str) -> Option<char> {
     })
 }
 
+/// A name or a title as the feed gives it. Some feeds escape it twice, or
+/// once within CDATA: read as XML, „a &amp; b" is left, so its entities are
+/// read once more.
+pub fn name_of(text: &str) -> String {
+    unescape(text).trim().to_string()
+}
+
 /// The entities XML names, the numbered ones, and HTML's named ones (see
 /// [`html_entity`]).
 pub fn unescape(text: &str) -> String {
@@ -625,7 +632,7 @@ pub fn read(xml: &str) -> Option<Feed> {
                     }
                     "psc:chapter" => {
                         if let (Some(e), Some(start)) = (episode.as_mut(), time_of(&attr("start"))) {
-                            let title = attr("title").trim().to_string();
+                            let title = name_of(&attr("title"));
                             if !title.is_empty() {
                                 e.chapters.push(Chapter { start, title });
                             }
@@ -668,7 +675,7 @@ pub fn read(xml: &str) -> Option<Feed> {
                 let parent = open.len().checked_sub(2).and_then(|i| open.get(i)).map(String::as_str).unwrap_or("");
                 match episode.as_mut() {
                     Some(e) => match here {
-                        "title" if e.title.is_empty() => e.title = text.trim().to_string(),
+                        "title" if e.title.is_empty() => e.title = name_of(&text),
                         "link" if e.link.is_empty() => e.link = text.trim().to_string(),
                         "guid" => guid.push_str(&text),
                         "pubDate" => e.published = text.trim().to_string(),
@@ -679,9 +686,9 @@ pub fn read(xml: &str) -> Option<Feed> {
                         _ => {}
                     },
                     None => match (parent, here) {
-                        ("channel", "title") if feed.title.is_empty() => feed.title = text.trim().to_string(),
-                        ("channel", "itunes:author") if feed.author.is_empty() => feed.author = text.trim().to_string(),
-                        ("itunes:owner", "itunes:name") if feed.owner.is_empty() => feed.owner = text.trim().to_string(),
+                        ("channel", "title") if feed.title.is_empty() => feed.title = name_of(&text),
+                        ("channel", "itunes:author") if feed.author.is_empty() => feed.author = name_of(&text),
+                        ("itunes:owner", "itunes:name") if feed.owner.is_empty() => feed.owner = name_of(&text),
                         ("channel", "description" | "itunes:summary") if feed.about.is_empty() => {
                             feed.about = plain(&text);
                             feed.about_links = links_in(&text);
@@ -692,11 +699,11 @@ pub fn read(xml: &str) -> Option<Feed> {
                         ("channel", "itunes:type") => feed.serial = text.trim().eq_ignore_ascii_case("serial"),
                         (_, "podcast:funding") => {
                             if let Some((words, _)) = feed.funding.last_mut().filter(|(w, _)| w.is_empty()) {
-                                *words = text.trim().to_string();
+                                *words = name_of(&text);
                             }
                         }
                         ("channel", "podcast:person") => {
-                            let name = text.trim().to_string();
+                            let name = name_of(&text);
                             if !name.is_empty() && !feed.people.contains(&name) {
                                 feed.people.push(name);
                             }
@@ -910,6 +917,17 @@ mod tests {
         assert_eq!(alone.publisher(), None);
         let npr = Feed { title: "Machine Gods".into(), author: "Some Host".into(), owner: "NPR".into(), ..Feed::default() };
         assert_eq!(npr.publisher().as_deref(), Some("NPR"));
+    }
+
+    #[test]
+    fn names_escaped_twice_are_read_whole() {
+        let feed = read(
+            r#"<rss><channel><title><![CDATA[A &amp; B]]></title><itunes:author>Christian &amp;amp; Stephan</itunes:author>
+            <item><title>Q&amp;amp;A &amp; mehr</title><enclosure url="https://example.org/1.mp3"/></item></channel></rss>"#,
+        )
+        .unwrap();
+        assert_eq!((feed.title.as_str(), feed.author.as_str()), ("A & B", "Christian & Stephan"));
+        assert_eq!(feed.episodes[0].title, "Q&A & mehr");
     }
 
     #[test]

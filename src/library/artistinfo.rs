@@ -10,16 +10,19 @@
 //! person fills in: those fields are theirs, and a new search never touches
 //! them.
 //!
-//! The sources, asked in this order, none of which wants anything but the
+//! The sources, asked side by side, none of which wants anything but the
 //! last.fm key the program already has for scrobbling:
 //!
 //! * **MusicBrainz** — who it is: person or group, origin, years, genres,
-//!   and the links to everywhere else (Wikidata, Discogs, Bandcamp, the
-//!   artist's own site). Its name match decides whether the rest is asked
-//!   about the right person at all.
+//!   and the links to everywhere else (Discogs, Bandcamp, the artist's own
+//!   site). Its name match decides whom the rest is about. It is the slow
+//!   one, and often too busy to answer.
+//! * **Wikidata** — what a person does ([`super::artistjob`]), the articles
+//!   about them and a free picture, found by MusicBrainz's number. Until
+//!   that is known, the only musician it has of exactly this name is shown.
 //! * **Wikipedia**, reached through Wikidata's link rather than by name —
-//!   „Coil" by name is a spring — in the window's language first, then
-//!   English: the paragraph, and a picture when there is one.
+//!   „Coil" by name is a spring — in every language the window speaks: the
+//!   paragraph, and a picture when there is a free one.
 //! * **Deezer** — a square picture, the likeliest source of one; taken only
 //!   when the name is exactly the same. Wikipedia's is kept beside it, uncut,
 //!   for showing a picture in its own shape.
@@ -28,6 +31,9 @@
 //! * **last.fm**, when a key is set up — tags, similar artists, and its
 //!   biography where Wikipedia has none.
 //!
+//! What has come in so far is handed on at once ([`Early`]), so the column
+//! fills in a second or two instead of waiting for the slowest.
+//!
 //! Through `curl`, like every other request this program makes. Nothing is
 //! asked unless the artist is looked at, or a new search is asked for.
 
@@ -35,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::coverart::{encode, fetch, fetch_text};
+use super::coverart::{encode, fetch, fetch_text, fetch_waiting, Turns};
 use crate::error::{KesslerError, Result};
 use crate::json::Json;
 
@@ -122,6 +128,14 @@ pub struct Found {
     pub members: Vec<Tie>,
     /// For a person, the groups they are or were in.
     pub groups: Vec<Tie>,
+    /// Wikidata's number for them, where it knows them.
+    pub item: String,
+    /// What a person does, by Wikidata's numbers, as it lists them — said
+    /// through [`super::artistjob`]. `None`: not asked, or no answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<Vec<String>>,
+    /// How they are addressed, for the German word: `f`, `m` or nothing.
+    pub form: String,
 }
 
 /// A paragraph about them in one language, and where it came from.
@@ -247,6 +261,11 @@ pub struct ArtistInfo {
     pub looked_up: String,
     /// Whether they recognised the name at all.
     pub recognised: bool,
+    /// Whether the words were asked for by a search that keeps asking until
+    /// their source has answered. Older files may lack a paragraph only
+    /// because a source was busy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub words_sought: bool,
     pub found: Found,
     pub own: Own,
 }
@@ -261,6 +280,43 @@ impl ArtistInfo {
         pick(&self.own.active, &self.found.active)
     }
 
+    /// What they do, in the window's language: „pianistin". Nothing for a
+    /// group, or where Wikidata names no occupation of music.
+    pub fn jobs(&self) -> Vec<String> {
+        if !self.found.kind.is_empty() && self.found.kind != "person" {
+            return Vec::new();
+        }
+        let born = self.active().get(..4).and_then(|y| y.parse().ok());
+        super::artistjob::said(self.found.jobs.as_deref().unwrap_or_default(), &self.found.form, born, crate::lang::current())
+    }
+
+    /// What they are, best said by what they do: „pianistin", else „person",
+    /// „gruppe" — in the window's language.
+    pub fn what(&self) -> String {
+        let jobs = self.jobs();
+        if jobs.is_empty() { crate::lang::t(&self.found.kind).to_string() } else { jobs.join(tr!(", ")) }
+    }
+
+    /// What the sources are still to be asked. Files from before occupations
+    /// were asked for hold no word on them; of those, one MusicBrainz said
+    /// nothing about may only have met it at a busy moment, and one whose
+    /// picture names nobody is owed the credit.
+    pub fn wants(&self) -> Wants {
+        let found = &self.found;
+        let words_lost = !self.words_sought && !found.mbid.is_empty() && found.about.is_empty();
+        if self.looked_up.is_empty() || words_lost {
+            Wants::All
+        } else if found.jobs.is_some() {
+            Wants::Nothing
+        } else if found.mbid.is_empty() || (found.full_credit.from == "wikipedia" && found.full_credit.page.is_empty()) {
+            Wants::All
+        } else if found.kind == "person" {
+            Wants::Jobs
+        } else {
+            Wants::Nothing
+        }
+    }
+
     /// Their own description of the style, else MusicBrainz's genres, else
     /// the first few tags that name a style.
     pub fn style(&self) -> String {
@@ -270,6 +326,15 @@ impl ArtistInfo {
         let from = if self.found.genres.is_empty() { &self.found.tags } else { &self.found.genres };
         from.iter().filter(|tag| names_a_style(tag)).take(4).cloned().collect::<Vec<_>>().join(", ")
     }
+}
+
+/// See [`ArtistInfo::wants`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wants {
+    Nothing,
+    /// Only what they do.
+    Jobs,
+    All,
 }
 
 /// Whether a tag names a style rather than something about the listener, the
@@ -381,7 +446,9 @@ const FULL_PICTURE_LONGEST: u32 = 800;
 
 /// Write down what a search found: in place of what was found before, beside
 /// what the person wrote, with the picture unless theirs is one they chose.
-/// Returns what is now on disk, and whether the picture changed.
+/// Returns what is now on disk, and whether the picture changed. Not `whole`
+/// — some of it is still out — it does not count as looked up, and is asked
+/// for again another time.
 pub fn take_in(
     dir: &Path,
     key: u64,
@@ -389,12 +456,16 @@ pub fn take_in(
     found: Found,
     recognised: bool,
     picture: Pictures,
+    whole: bool,
 ) -> Result<(ArtistInfo, bool)> {
     let mut info = load(dir, key).unwrap_or_default();
     info.name = name.to_string();
     info.found = found;
     info.recognised = recognised;
-    info.looked_up = chrono::Local::now().format("%Y-%m-%d").to_string();
+    if whole {
+        info.looked_up = chrono::Local::now().format("%Y-%m-%d").to_string();
+        info.words_sought = true;
+    }
     let mut pictured = false;
     if !info.own.picture {
         if let Some(bytes) = &picture.square {
@@ -408,9 +479,9 @@ pub fn take_in(
     Ok((info, pictured))
 }
 
-/// Whether the sources have been asked about this artist at all.
-pub fn looked_up(dir: &Path, key: u64) -> bool {
-    load(dir, key).is_some_and(|i| !i.looked_up.is_empty())
+/// What the sources are still to be asked about this artist.
+pub fn wants(dir: &Path, key: u64) -> Wants {
+    load(dir, key).map_or(Wants::All, |i| i.wants())
 }
 
 /// One artist as a Markdown page: the facts in front matter, so another
@@ -446,7 +517,7 @@ pub fn to_markdown(info: &ArtistInfo, picture: Option<&str>) -> String {
         out.push_str(&format!("![]({})\n\n", picture.replace(' ', "%20")));
     }
     let facts = [
-        (crate::lang::t("art"), crate::lang::t(&info.found.kind).to_string()),
+        (crate::lang::t("art"), info.what()),
         (crate::lang::t("herkunft"), info.origin().to_string()),
         (crate::lang::t("aktiv"), info.active().to_string()),
         (crate::lang::t("stil"), style.clone()),
@@ -599,236 +670,611 @@ fn lastfm_endpoint() -> String {
         .unwrap_or_else(|_| "https://ws.audioscrobbler.com/2.0/".to_string())
 }
 
-/// MusicBrainz asks for one request a second from each client.
-fn musicbrainz_pause() {
-    if std::env::var("KESSLER_MB_ARTIST_ENDPOINT").is_err() {
-        std::thread::sleep(std::time::Duration::from_millis(1100));
+/// Wikimedia names no number, but turns away who asks too much at once.
+static WIKIMEDIA: Turns = Turns::new(120);
+
+/// How long a busy MusicBrainz is waited for, in seconds. Longer than others:
+/// it turns questions away for a moment even at one a second, and by then the
+/// rest is shown already.
+const MUSICBRAINZ_WAITS: [u64; 5] = [1, 2, 3, 5, 8];
+
+fn musicbrainz(url: &str) -> Result<Json> {
+    let text = fetch_waiting(url, &MUSICBRAINZ_WAITS)?;
+    Json::parse(&String::from_utf8_lossy(&text)).ok_or_else(|| KesslerError::Metadata("musicbrainz: unreadable".into()))
+}
+
+/// An answer of Wikidata's, Wikipedia's or Commons'.
+fn wikimedia(url: &str) -> Result<Json> {
+    WIKIMEDIA.wait();
+    Json::parse(&fetch_text(url)?).ok_or_else(|| KesslerError::Metadata("wikimedia: unreadable".into()))
+}
+
+/// A name as names are compared here, and on the iPhone: lower case and
+/// without accents, letters and figures only, a leading „the" let go of. A
+/// name of signs alone — „!!!" — is its signs, or every such name would be
+/// the same one.
+pub fn plain(name: &str) -> String {
+    let folded = crate::db::sort_key(name);
+    let words: String = folded.chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    let words = words.trim();
+    let words = words.strip_prefix("the ").unwrap_or(words);
+    let bare: String = words.chars().filter(|c| c.is_alphanumeric()).collect();
+    if bare.is_empty() { folded.chars().filter(|c| !c.is_whitespace()).collect() } else { bare }
+}
+
+/// Told what is known so far, as it comes in, before the search is done: the
+/// facts and words put together, and the pictures where there are new ones.
+pub type Early<'a> = &'a (dyn Fn(Found, Pictures) + Sync);
+
+/// What a search brought.
+pub struct Looked {
+    pub found: Found,
+    /// Whether any source knew the name.
+    pub recognised: bool,
+    pub pictures: Pictures,
+    /// MusicBrainz, which decides who is meant, did not answer, and why:
+    /// what is here is a part, to be asked for again.
+    pub missing: Option<String>,
+}
+
+/// The answers as they come in, each in its place, until
+/// [`Parts::together`] makes one of them.
+#[derive(Default)]
+struct Parts {
+    /// MusicBrainz's facts, links and ties.
+    facts: Option<Found>,
+    words: Option<Words>,
+    /// The square picture, and its page.
+    square: Option<(Vec<u8>, String)>,
+    lastfm: Option<LastfmInfo>,
+    kin: Vec<Kin>,
+}
+
+/// What Wikidata and Wikipedia say about one item.
+#[derive(Clone, Default)]
+struct Words {
+    item: String,
+    /// By language, the window's first.
+    told: Vec<(String, Summary)>,
+    picture: Option<(Vec<u8>, Credit)>,
+    /// `None` where Wikidata did not answer.
+    claims: Option<Claims>,
+    /// Why there are no words where a source did not answer: then they may
+    /// be missing for that alone, and are asked for again.
+    failed: Option<String>,
+}
+
+/// What Wikidata says of someone beyond the articles about them.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Claims {
+    /// The file name of a picture at Wikimedia Commons, which takes only
+    /// free ones.
+    picture: String,
+    jobs: Vec<String>,
+    form: String,
+    /// Who it is at MusicBrainz (P434).
+    brainz: Vec<String>,
+}
+
+/// The languages asked in, the window's first.
+fn languages(lang: &str) -> [&'static str; 3] {
+    match lang {
+        "de" => ["de", "en", "ja"],
+        "ja" => ["ja", "en", "de"],
+        _ => ["en", "de", "ja"],
     }
 }
 
-/// A name as names are compared here: lower case, letters and figures only,
-/// a leading „the" let go of.
-pub fn plain(name: &str) -> String {
-    let lower: String = name
-        .chars()
-        .flat_map(char::to_lowercase)
-        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
-        .collect();
-    let lower = lower.trim();
-    let lower = lower.strip_prefix("the ").unwrap_or(lower);
-    lower.chars().filter(|c| c.is_alphanumeric()).collect()
+impl Parts {
+    /// One answer out of what is there, for a window speaking `lang`.
+    fn together(&self, name: &str, lang: &str) -> (Found, bool, Pictures) {
+        let recognised = self.facts.is_some() || self.words.is_some() || self.square.is_some() || self.lastfm.is_some();
+        let mut found = self.facts.clone().unwrap_or_default();
+        found.asked = WIKIPEDIA_LANGS.iter().map(|l| l.to_string()).collect();
+        let mut pictures = Pictures::default();
+
+        if let Some(words) = &self.words {
+            found.item = words.item.clone();
+            if let Some(claims) = &words.claims {
+                found.jobs = Some(claims.jobs.clone());
+                found.form = claims.form.clone();
+            }
+            for (lang, summary) in &words.told {
+                found.told.push(Told { lang: lang.clone(), text: summary.extract.clone(), from: "wikipedia".into() });
+            }
+            if let Some((_, first)) = words.told.first() {
+                found.about = first.extract.clone();
+                found.about_from = "wikipedia".into();
+                found.links.retain(|l| l.label != "wikipedia");
+                found.links.insert(0, Link { label: "wikipedia".into(), url: first.page.clone() });
+            }
+            if let Some((bytes, credit)) = &words.picture {
+                pictures = Pictures { square: Some(bytes.clone()), full: Some(bytes.clone()) };
+                found.picture_credit = credit.clone();
+                found.full_credit = credit.clone();
+            }
+        }
+        if let Some((bytes, page)) = &self.square {
+            found.picture_credit = Credit { from: "deezer".into(), page: page.clone(), ..Credit::default() };
+            pictures.square = Some(bytes.clone());
+            if pictures.full.is_none() {
+                pictures.full = Some(bytes.clone());
+                found.full_credit = found.picture_credit.clone();
+            }
+        }
+        if let Some(info) = &self.lastfm {
+            if !info.bio.is_empty() && !found.told.iter().any(|t| t.lang == lang) {
+                found.told.push(Told { lang: lang.to_string(), text: info.bio.clone(), from: "last.fm".into() });
+            }
+            if found.about.is_empty() && !info.bio.is_empty() {
+                found.about = info.bio.clone();
+                found.about_from = "last.fm".into();
+            }
+            for tag in &info.tags {
+                if !found.tags.iter().any(|t| plain(t) == plain(tag)) {
+                    found.tags.push(tag.clone());
+                }
+            }
+            found.similar = info.similar.clone();
+        }
+        found.kin = self.kin.clone();
+        found.tags.truncate(8);
+
+        found.links.push(Link {
+            label: "last.fm".into(),
+            url: format!("https://www.last.fm/music/{}", encode(name).replace("%20", "+")),
+        });
+        if !found.mbid.is_empty() {
+            found.links.push(Link {
+                label: "musicbrainz".into(),
+                url: format!("https://musicbrainz.org/artist/{}", found.mbid),
+            });
+        }
+        (found, recognised, pictures)
+    }
+}
+
+/// Where the threads of one search put their answers.
+struct Board<'a> {
+    name: &'a str,
+    lang: &'a str,
+    early: Option<Early<'a>>,
+    parts: std::sync::Mutex<Parts>,
+    trouble: std::sync::Mutex<Option<String>>,
+}
+
+impl Board<'_> {
+    /// Put an answer in its place, and hand on what is known now — with the
+    /// pictures only where this brought one (`pictured`). Told under the
+    /// lock, so what was known later is never overtaken by what was known
+    /// before.
+    fn put(&self, pictured: bool, place: impl FnOnce(&mut Parts)) {
+        let mut parts = self.parts.lock().unwrap_or_else(|e| e.into_inner());
+        place(&mut parts);
+        if let Some(early) = self.early {
+            let (found, recognised, pictures) = parts.together(self.name, self.lang);
+            if recognised {
+                early(found, if pictured { pictures } else { Pictures::default() });
+            }
+        }
+    }
+
+    /// Keep the first thing that went wrong, in its words alone: wrapped
+    /// again later, the kind of error stood twice in front of them.
+    fn note(&self, e: KesslerError) -> String {
+        let said = match e {
+            KesslerError::Metadata(said) => said,
+            other => other.to_string(),
+        };
+        self.trouble.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(said.clone());
+        said
+    }
+
+    /// Words that did not come never take the place of those already there
+    /// about the same one.
+    fn put_words(&self, words: Words) {
+        self.put(words.picture.is_some(), |p| {
+            let keeps = words.failed.is_some() && p.words.as_ref().is_some_and(|w| w.item == words.item && !w.told.is_empty());
+            if !keeps {
+                p.words = Some(words);
+            }
+        });
+    }
 }
 
 /// Everything the sources say about `name`, and a picture if one turned up.
 ///
-/// `lang` is the window's language, `de` or `en`; `lastfm_key` the key the
-/// program scrobbles with, if it has one. A source that fails or knows
-/// nothing adds nothing and stops nothing; only when all of them fail is
-/// the answer an error.
-pub fn look_up(name: &str, lang: &str, lastfm_key: Option<&str>) -> Result<(Found, bool, Pictures)> {
-    let mut found = Found { asked: WIKIPEDIA_LANGS.iter().map(|l| l.to_string()).collect(), ..Found::default() };
-    let mut recognised = false;
-    let mut picture: Option<Vec<u8>> = None;
-    let mut full: Option<Vec<u8>> = None;
-    let mut trouble: Option<String> = None;
-    fn note(e: KesslerError, trouble: &mut Option<String>) {
-        if trouble.is_none() {
-            *trouble = Some(match e {
-                KesslerError::Metadata(said) => said,
-                other => other.to_string(),
-            });
-        }
-    }
-
-    let lastfm = lastfm_key.filter(|k| !k.is_empty()).map(|key| lastfm_info(name, lang, key));
-    let lastfm_mbid = match &lastfm {
-        Some(Ok(Some(info))) if !info.mbid.is_empty() => Some(info.mbid.clone()),
-        _ => None,
-    };
-
-    let mut wikidata: Option<String> = None;
-    let searched = match lastfm_mbid {
-        Some(mbid) => Ok(Some(mbid)),
-        None => musicbrainz_search(name),
-    };
-    match searched {
-        Ok(Some(mbid)) => {
-            musicbrainz_pause();
-            match fetch_text(&format!(
-                "{}/{}?inc=url-rels+genres+tags+artist-rels&fmt=json",
-                musicbrainz_artist_endpoint(),
-                mbid
-            ))
-            .and_then(|text| {
-                Json::parse(&text)
-                    .ok_or_else(|| KesslerError::Metadata("musicbrainz: unreadable".into()))
-            }) {
-                Ok(doc) => {
-                    recognised = true;
-                    wikidata = read_musicbrainz(&doc, &mut found);
-                    let group = doc.text("type").is_some_and(|t| t != "Person");
-                    let ties = read_ties(&doc, group);
-                    if group {
-                        found.members = ties;
-                        for member in found.members.iter_mut().take(MEMBERS_FOLLOWED) {
-                            if member.mbid.is_empty() {
-                                continue;
-                            }
-                            musicbrainz_pause();
-                            let other = fetch_text(&format!(
-                                "{}/{}?inc=artist-rels&fmt=json",
-                                musicbrainz_artist_endpoint(),
-                                member.mbid
-                            ))
-                            .ok()
-                            .and_then(|text| Json::parse(&text));
-                            if let Some(other) = other {
-                                member.also = read_ties(&other, false)
-                                    .into_iter()
-                                    .filter(|g| g.mbid != mbid && plain(&g.name) != plain(name))
-                                    .map(|g| g.name)
-                                    .collect();
-                            }
-                        }
-                    } else {
-                        found.groups = ties;
-                    }
-                    found.mbid = mbid;
+/// `lang` is the window's language; `lastfm_key` the key the program
+/// scrobbles with, if it has one; `early` is told what is known before all
+/// of it is. A source that fails or knows nothing adds nothing and stops
+/// nothing; only when nobody knew the name and one failed is the answer an
+/// error.
+pub fn look_up(name: &str, lang: &str, lastfm_key: Option<&str>, early: Option<Early>) -> Result<Looked> {
+    let board = &Board { name, lang, early, parts: Default::default(), trouble: Default::default() };
+    let key = lastfm_key.filter(|k| !k.is_empty());
+    let missing = std::thread::scope(|s| {
+        s.spawn(|| match deezer_picture(name) {
+            Ok(Some((url, page))) => {
+                if let Ok(bytes) = fetch(&url) {
+                    board.put(true, |p| p.square = Some((bytes, page)));
                 }
-                Err(e) => note(e, &mut trouble),
-            }
-        }
-        Ok(None) => {}
-        Err(e) => note(e, &mut trouble),
-    }
-
-    if let Some(item) = &wikidata {
-        let preferred = match lang {
-            "de" => ["de", "en", "ja"],
-            "ja" => ["ja", "en", "de"],
-            _ => ["en", "de", "ja"],
-        };
-        match wikipedia_titles(item) {
-            Ok(titles) => {
-                for lang in preferred {
-                    let Some(title) = titles.iter().find(|(l, _)| l == lang).map(|(_, t)| t) else {
-                        continue;
-                    };
-                    match wikipedia_summary(lang, title) {
-                        Ok(Some(summary)) => {
-                            found.told.push(Told {
-                                lang: lang.to_string(),
-                                text: summary.extract.clone(),
-                                from: "wikipedia".into(),
-                            });
-                            if !found.about.is_empty() {
-                                continue;
-                            }
-                            found.about = summary.extract;
-                            found.about_from = "wikipedia".into();
-                            found.links.retain(|l| l.label != "wikipedia");
-                            found.links.insert(
-                                0,
-                                Link { label: "wikipedia".into(), url: summary.page },
-                            );
-                            if let Some(url) = summary.picture {
-                                picture = fetch(&url).ok();
-                                if picture.is_some() {
-                                    found.picture_credit = wikimedia_credit(&url);
-                                    found.full_credit = found.picture_credit.clone();
-                                    full = picture.clone();
-                                }
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(e) => note(e, &mut trouble),
-                    }
-                }
-            }
-            Err(e) => note(e, &mut trouble),
-        }
-    }
-
-    match deezer_picture(name) {
-        Ok(Some((url, page))) => {
-            if let Ok(bytes) = fetch(&url) {
-                picture = Some(bytes);
-                found.picture_credit = Credit { from: "deezer".into(), page, ..Credit::default() };
-                recognised = true;
-            }
-        }
-        Ok(None) => {}
-        Err(e) => note(e, &mut trouble),
-    }
-
-    if let Some(answer) = lastfm {
-        match answer {
-            Ok(Some(info)) => {
-                recognised = true;
-                if !info.bio.is_empty() && !found.told.iter().any(|t| t.lang == lang) {
-                    found.told.push(Told {
-                        lang: lang.to_string(),
-                        text: info.bio.clone(),
-                        from: "last.fm".into(),
-                    });
-                }
-                if found.about.is_empty() && !info.bio.is_empty() {
-                    found.about = info.bio;
-                    found.about_from = "last.fm".into();
-                }
-                if found.tags.is_empty() {
-                    found.tags = info.tags;
-                } else {
-                    for tag in info.tags {
-                        if !found.tags.iter().any(|t| plain(t) == plain(&tag)) {
-                            found.tags.push(tag);
-                        }
-                    }
-                }
-                found.similar = info.similar;
             }
             Ok(None) => {}
-            Err(e) => note(e, &mut trouble),
+            Err(e) => {
+                board.note(e);
+            }
+        });
+        if let Some(key) = key {
+            s.spawn(move || {
+                if let Ok(kin) = lastfm_similar(name, key) {
+                    board.put(false, |p| p.kin = kin);
+                }
+            });
         }
-        if let Some(key) = lastfm_key.filter(|k| !k.is_empty()) {
-            if let Ok(kin) = lastfm_similar(name, key) {
-                found.kin = kin;
+        let mut guess = early.map(|_| {
+            s.spawn(|| {
+                let words = words(&guessed(name)?, board);
+                board.put_words(words.clone());
+                Some(words)
+            })
+        });
+
+        let mut mbid = None;
+        if let Some(key) = key {
+            match lastfm_info(name, lang, key) {
+                Ok(Some(info)) if is_named(&info, name) => {
+                    mbid = Some(info.mbid.clone()).filter(|m| !m.is_empty());
+                    board.put(false, |p| p.lastfm = Some(info));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    board.note(e);
+                }
             }
         }
-    }
-    found.tags.truncate(8);
+        let searched = match mbid {
+            Some(mbid) => Ok(Searched::One(mbid)),
+            None => musicbrainz_search(name),
+        };
+        let mut joined = None;
+        let mbid = match searched {
+            Ok(Searched::One(mbid)) => mbid,
+            Ok(Searched::Several(alike)) => {
+                let guessed = match guess.take() {
+                    Some(g) => g.join().ok().flatten(),
+                    None => guessed(name).map(|item| {
+                        let words = words(&item, board);
+                        board.put_words(words.clone());
+                        words
+                    }),
+                };
+                let named = guessed.as_ref().and_then(|g| g.claims.as_ref()).map(|c| c.brainz.as_slice()).unwrap_or_default();
+                match meant(&alike, named) {
+                    Some(mbid) => {
+                        joined = Some(guessed);
+                        mbid
+                    }
+                    None => {
+                        board.put(false, |p| p.words = None);
+                        return None;
+                    }
+                }
+            }
+            Err(e) => return Some(board.note(e)),
+        };
+        let guess = move || joined.unwrap_or_else(|| guess.and_then(|g| g.join().ok().flatten()));
 
-    let encoded = encode(name).replace("%20", "+");
-    found.links.push(Link {
-        label: "last.fm".into(),
-        url: format!("https://www.last.fm/music/{encoded}"),
+        let direct = {
+            let mbid = mbid.clone();
+            s.spawn(move || {
+                let item = item_of(&mbid);
+                let guessed = guess();
+                match item {
+                    Ok(Some(item)) => {
+                        if guessed.is_none_or(|g| g.item != item) {
+                            board.put_words(words(&item, board));
+                        }
+                        Some(true)
+                    }
+                    Ok(None) => {
+                        board.put(false, |p| p.words = None);
+                        Some(false)
+                    }
+                    Err(e) => {
+                        board.note(e);
+                        None
+                    }
+                }
+            })
+        };
+        let doc = musicbrainz(&format!(
+            "{}/{}?inc=url-rels+genres+tags+artist-rels&fmt=json",
+            musicbrainz_artist_endpoint(),
+            mbid
+        ));
+        let doc = match doc {
+            Ok(doc) => doc,
+            Err(e) => return Some(board.note(e)),
+        };
+        let mut facts = Found { mbid: doc.text("id").unwrap_or(mbid.as_str()).to_string(), ..Found::default() };
+        let linked = read_musicbrainz(&doc, &mut facts);
+        let group = doc.text("type").is_some_and(|t| t != "Person");
+        let mut ties = read_ties(&doc, group);
+        if group {
+            facts.members = ties.clone();
+        } else {
+            facts.groups = ties.clone();
+        }
+        board.put(false, |p| p.facts = Some(facts));
+        let known = direct.join().ok().flatten();
+        if known != Some(true) {
+            match linked {
+                Some(item) => board.put_words(words(&item, board)),
+                None if known == Some(false) => board.put(false, |p| {
+                    if let Some(facts) = &mut p.facts {
+                        facts.jobs = Some(Vec::new());
+                    }
+                }),
+                None => return Some(board.trouble.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()),
+            }
+        }
+        let failed = board.parts.lock().unwrap_or_else(|e| e.into_inner()).words.as_ref().and_then(|w| w.failed.clone());
+        if let Some(why) = failed {
+            return Some(why);
+        }
+
+        if group {
+            for member in ties.iter_mut().take(MEMBERS_FOLLOWED).filter(|m| !m.mbid.is_empty()) {
+                let other = musicbrainz(&format!("{}/{}?inc=artist-rels&fmt=json", musicbrainz_artist_endpoint(), member.mbid));
+                if let Ok(other) = other {
+                    member.also = read_ties(&other, false)
+                        .into_iter()
+                        .filter(|g| g.mbid != mbid && plain(&g.name) != plain(name))
+                        .map(|g| g.name)
+                        .collect();
+                }
+            }
+            board.put(false, |p| {
+                if let Some(facts) = &mut p.facts {
+                    facts.members = ties;
+                }
+            });
+        }
+        None
     });
-    if !found.mbid.is_empty() {
-        found.links.push(Link {
-            label: "musicbrainz".into(),
-            url: format!("https://musicbrainz.org/artist/{}", found.mbid),
-        });
-    }
 
+    let (found, recognised, pictures) = board.parts.lock().unwrap_or_else(|e| e.into_inner()).together(name, lang);
     if !recognised {
-        if let Some(e) = trouble {
+        if let Some(e) = board.trouble.lock().unwrap_or_else(|e| e.into_inner()).take() {
             return Err(KesslerError::Metadata(e));
         }
     }
-    if full.is_none() {
-        full = picture.clone();
-        found.full_credit = found.picture_credit.clone();
-    }
-    Ok((found, recognised, Pictures { square: picture, full }))
+    Ok(Looked { found, recognised, pictures, missing })
 }
 
-/// Who made the Wikimedia picture at `url` and under which licence, and the
-/// page it stands on — asked of the wiki it is kept in, Commons or a
-/// Wikipedia of its own. What cannot be asked leaves the source and the page.
-fn wikimedia_credit(url: &str) -> Credit {
-    let Some((project, file)) = wikimedia_file(url) else {
-        return Credit { from: "wikipedia".into(), ..Credit::default() };
+/// Look an artist up and keep what is found: everything (`whole`), or only
+/// what was never asked for — see [`ArtistInfo::wants`]. `shown` is told
+/// what is known as it comes in, for somebody waiting to see it.
+///
+/// An artist known before keeps what is there until all of the new is;
+/// one never seen is written down as it comes.
+pub fn look_into(
+    dir: &Path,
+    key: u64,
+    name: &str,
+    lang: &str,
+    lastfm_key: Option<&str>,
+    whole: bool,
+    shown: Option<&(dyn Fn(ArtistInfo, bool) + Sync)>,
+) -> Result<Taken> {
+    let before = load(dir, key).unwrap_or_default();
+    if !whole && before.wants() == Wants::Jobs {
+        let claims = match item_of(&before.found.mbid)? {
+            Some(item) => (item.clone(), entity(&item)?.1),
+            None => Default::default(),
+        };
+        let mut info = load(dir, key).unwrap_or(before);
+        (info.found.item, info.found.jobs, info.found.form) = (claims.0, Some(claims.1.jobs), claims.1.form);
+        save(dir, key, &info)?;
+        return Ok(Taken { recognised: info.recognised, summary: info.jobs().join(", "), info, pictured: false, missing: None });
+    }
+    let first = before.looked_up.is_empty();
+    let early = |found: Found, pictures: Pictures| {
+        if let (Some(shown), Ok((info, pictured))) = (shown, take_in(dir, key, name, found, true, pictures, false)) {
+            shown(info, pictured);
+        }
     };
+    let early: Option<Early> = if first && shown.is_some() { Some(&early) } else { None };
+    let Looked { mut found, recognised, pictures, missing } = look_up(name, lang, lastfm_key, early)?;
+    if let Some(why) = missing.as_ref().filter(|_| !first) {
+        return Err(KesslerError::Metadata(why.clone()));
+    }
+    if missing.is_none() && found.mbid.is_empty() {
+        found.jobs.get_or_insert_default();
+    }
+    let summary = summary(&found, pictures.is_some());
+    let drop = early.is_some() && !pictures.is_some() && !load(dir, key).is_some_and(|i| i.own.picture);
+    if drop {
+        for path in [picture_path(dir, key), full_picture_path(dir, key)] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let (info, pictured) = take_in(dir, key, name, found, recognised, pictures, missing.is_none())?;
+    Ok(Taken { info, pictured: pictured || drop, recognised, summary, missing })
+}
+
+/// A search's answer once it is on disk.
+pub struct Taken {
+    /// What is there now about the artist.
+    pub info: ArtistInfo,
+    /// Whether the picture changed.
+    pub pictured: bool,
+    /// Whether the sources knew them.
+    pub recognised: bool,
+    /// What was found in a few words, for the log.
+    pub summary: String,
+    /// Why some of it is still out — see [`Looked::missing`].
+    pub missing: Option<String>,
+}
+
+/// The one musician Wikidata knows by exactly this name — none where it
+/// knows several, or too many with the word in theirs to be sure.
+fn guessed(name: &str) -> Option<String> {
+    let words = name.replace(['"', '\\'], "");
+    let search = format!("haswbstatement:P434 inlabel:\"{words}\"");
+    let found = wikimedia(&format!(
+        "{}?action=query&list=search&srsearch={}&srlimit={GUESSED_AMONG}&srprop=&format=json",
+        wikidata_endpoint(),
+        encode(&search)
+    ))
+    .ok()?;
+    let query = found.get("query")?;
+    let total = query.get("searchinfo").and_then(|i| i.get("totalhits")).and_then(Json::as_number)?;
+    let items: Vec<&str> = query.list("search").iter().filter_map(|i| i.text("title")).collect();
+    if items.is_empty() || total > GUESSED_AMONG as f64 {
+        return None;
+    }
+    let named = wikimedia(&format!(
+        "{}?action=wbgetentities&ids={}&props=labels&format=json",
+        wikidata_endpoint(),
+        encode(&items.join("|"))
+    ))
+    .ok()?;
+    only(name, named.get("entities")?)
+}
+
+/// As many items as one question may name.
+const GUESSED_AMONG: usize = 50;
+
+/// The one of these items that bears the name in some language; nobody where
+/// none does, or several.
+fn only(name: &str, entities: &Json) -> Option<String> {
+    let Json::Object(entities) = entities else { return None };
+    let wanted = plain(name);
+    let mut bearing = entities.iter().filter(|(_, entity)| match entity.get("labels") {
+        Some(Json::Object(labels)) => labels.iter().any(|(_, l)| l.text("value").is_some_and(|v| plain(v) == wanted)),
+        _ => false,
+    });
+    let one = bearing.next()?.0.clone();
+    bearing.next().is_none().then_some(one)
+}
+
+/// The Wikidata item that names this MusicBrainz number, where exactly one
+/// does.
+fn item_of(mbid: &str) -> Result<Option<String>> {
+    let doc = wikimedia(&format!(
+        "{}?action=query&list=search&srsearch={}&srprop=&format=json",
+        wikidata_endpoint(),
+        encode(&format!("haswbstatement:P434={mbid}"))
+    ))?;
+    let query = doc.get("query").ok_or_else(|| KesslerError::Metadata("wikidata: unreadable".into()))?;
+    Ok(match query.list("search") {
+        [one] => one.text("title").map(str::to_string),
+        _ => None,
+    })
+}
+
+/// An item in one question: the articles about it, and what is claimed of it.
+fn entity(item: &str) -> Result<(Vec<(String, String)>, Claims)> {
+    let doc = wikimedia(&format!(
+        "{}?action=wbgetentities&ids={}&props=sitelinks%7Cclaims&sitefilter=dewiki%7Cenwiki%7Cjawiki&format=json",
+        wikidata_endpoint(),
+        encode(item)
+    ))?;
+    let entity = doc
+        .get("entities")
+        .and_then(|e| e.get(item))
+        .ok_or_else(|| KesslerError::Metadata("wikidata: unreadable".into()))?;
+    Ok((read_sitelinks(&doc, item), entity.get("claims").map(read_claims).unwrap_or_default()))
+}
+
+fn read_claims(all: &Json) -> Claims {
+    let value = |claim: &Json| claim.get("mainsnak").and_then(|s| s.get("datavalue")).and_then(|d| d.get("value")).cloned();
+    let items = |property: &str| -> Vec<String> {
+        all.list(property)
+            .iter()
+            .filter(|c| c.text("rank") != Some("deprecated"))
+            .filter_map(|c| value(c)?.text("id").map(str::to_string))
+            .collect()
+    };
+    let pictures = all.list("P18");
+    let picture = pictures.iter().find(|c| c.text("rank") == Some("preferred")).or(pictures.first());
+    Claims {
+        picture: picture.and_then(value).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+        jobs: items("P106"),
+        form: items("P21").first().map(|i| super::artistjob::form(i)).unwrap_or_default().to_string(),
+        brainz: all
+            .list("P434")
+            .iter()
+            .filter(|c| c.text("rank") != Some("deprecated"))
+            .filter_map(|c| value(c)?.as_str().map(str::to_string))
+            .collect(),
+    }
+}
+
+/// The paragraphs about an item, and its picture: the article's, where it is
+/// a free one, else the one Wikidata names.
+fn words(item: &str, board: &Board) -> Words {
+    let mut words = Words { item: item.to_string(), ..Words::default() };
+    let (titles, claims) = match entity(item) {
+        Ok(all) => all,
+        Err(e) => {
+            words.failed = Some(board.note(e));
+            return words;
+        }
+    };
+    let mut failed = None;
+    words.told = std::thread::scope(|s| {
+        let asked: Vec<_> = languages(board.lang)
+            .into_iter()
+            .filter_map(|lang| titles.iter().find(|(l, _)| l == lang))
+            .map(|(lang, title)| (lang, s.spawn(move || wikipedia_summary(lang, title))))
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|(lang, answer)| match answer.join().ok()? {
+                Ok(summary) => Some((lang.clone(), summary?)),
+                Err(e) => {
+                    failed.get_or_insert(board.note(e));
+                    None
+                }
+            })
+            .collect()
+    });
+    words.failed = failed.filter(|_| words.told.is_empty());
+    words.claims = Some(claims.clone());
+    if board.early.is_some() {
+        board.put_words(words.clone());
+    }
+    let article = words.told.iter().filter_map(|(_, s)| s.picture.clone()).find(|url| is_free(url));
+    let named = (!claims.picture.is_empty()).then(|| {
+        let file = encode(&claims.picture.replace(' ', "_"));
+        (format!("https://commons.wikimedia.org/wiki/Special:FilePath/{file}?width=500"), file)
+    });
+    let picture = article.map(|url| (url.clone(), wikimedia_file(&url).map(|(_, file)| file).unwrap_or_default())).or(named);
+    if let Some((url, file)) = picture {
+        WIKIMEDIA.wait();
+        std::thread::scope(|s| {
+            let credit = s.spawn(|| wikimedia_credit("commons", &file));
+            if let (Ok(bytes), Ok(credit)) = (fetch(&url), credit.join()) {
+                words.picture = Some((bytes, credit));
+            }
+        });
+    }
+    words
+}
+
+/// Whether a picture lies at Wikimedia Commons, which takes only free ones:
+/// those a Wikipedia keeps for itself are mostly quoted there, and not free
+/// to be shown elsewhere.
+fn is_free(url: &str) -> bool {
+    wikimedia_file(url).is_some_and(|(project, _)| project == "commons")
+}
+
+/// Who made this picture and under which licence, and the page it stands on
+/// — asked of the wiki it is kept in, Commons or a Wikipedia of its own. What
+/// cannot be asked leaves the source and the page.
+fn wikimedia_credit(project: &str, file: &str) -> Credit {
     let (host, from) = if project == "commons" {
         ("commons.wikimedia.org".to_string(), "wikimedia commons")
     } else {
@@ -837,18 +1283,21 @@ fn wikimedia_credit(url: &str) -> Credit {
     let mut credit = Credit { from: from.into(), page: format!("https://{host}/wiki/File:{file}"), ..Credit::default() };
     let api = std::env::var("KESSLER_WIKIMEDIA_API").unwrap_or_else(|_| format!("https://{host}/w/api.php"));
     let asked = format!("{api}?action=query&prop=imageinfo&iiprop=extmetadata&format=json&titles=File:{file}");
-    if let Some(doc) = fetch_text(&asked).ok().and_then(|text| Json::parse(&text)) {
+    if let Ok(doc) = wikimedia(&asked) {
         read_wikimedia(&doc, &mut credit);
     }
     credit
 }
 
-/// The wiki and the file name of a picture on Wikimedia's upload server:
-/// `…/wikipedia/commons/thumb/a/ab/Name.jpg/320px-Name.jpg` and
+/// The wiki and the file name of a picture on one of Wikimedia's servers for
+/// them: `…/wikipedia/commons/thumb/a/ab/Name.jpg/330px-Name.jpg` and
 /// `…/wikipedia/en/a/ab/Name.jpg` alike.
 fn wikimedia_file(url: &str) -> Option<(String, String)> {
-    let rest = url.split("upload.wikimedia.org/wikipedia/").nth(1)?;
-    let parts: Vec<&str> = rest.split('/').collect();
+    let (host, path) = url.split(['?', '#']).next()?.strip_prefix("https://")?.split_once('/')?;
+    if !host.ends_with(".wikimedia.org") {
+        return None;
+    }
+    let parts: Vec<&str> = path.strip_prefix("wikipedia/")?.split('/').collect();
     let project = parts.first()?.to_string();
     let file = if parts.get(1) == Some(&"thumb") { parts.get(4)? } else { parts.get(3)? };
     (!file.is_empty()).then(|| (project, file.to_string()))
@@ -882,25 +1331,52 @@ fn no_markup(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The id of the artist MusicBrainz means by `name`: the best-scored one
-/// whose name, or one of whose aliases, is this one.
-fn musicbrainz_search(name: &str) -> Result<Option<String>> {
-    let query = format!("artist:\"{}\"", name.replace('"', ""));
-    let url = format!(
-        "{}?query={}&fmt=json&limit=5",
-        musicbrainz_artist_endpoint(),
-        encode(&query)
-    );
-    let doc = Json::parse(&fetch_text(&url)?)
-        .ok_or_else(|| KesslerError::Metadata("musicbrainz: unreadable".into()))?;
-    Ok(best_musicbrainz_match(&doc, name))
+/// What MusicBrainz's search says of a name.
+#[derive(Debug, PartialEq)]
+enum Searched {
+    One(String),
+    /// Nobody of the name, or several it cannot tell apart.
+    Several(Vec<String>),
 }
 
-fn best_musicbrainz_match(doc: &Json, name: &str) -> Option<String> {
+fn musicbrainz_search(name: &str) -> Result<Searched> {
+    let quoted = name.replace('"', "");
+    let query = format!("artist:\"{quoted}\" OR alias:\"{quoted}\"");
+    let doc = musicbrainz(&format!("{}?query={}&fmt=json&limit=10", musicbrainz_artist_endpoint(), encode(&query)))?;
+    Ok(match best_musicbrainz_match(&doc, name) {
+        Some(one) => Searched::One(one),
+        None => Searched::Several(alike_musicbrainz_matches(&doc, name)),
+    })
+}
+
+/// Who is meant where MusicBrainz cannot tell: of several of the name, the
+/// one Wikidata names; where it found none of the name, the one Wikidata
+/// names, if only one. Never one beside those it found: another's facts are
+/// worse than none.
+fn meant(alike: &[String], named: &[String]) -> Option<String> {
+    match (alike, named) {
+        ([], [one]) => Some(one.clone()),
+        _ => alike.iter().find(|a| named.contains(a)).cloned(),
+    }
+}
+
+/// All of the name that score alike with the best of them.
+fn alike_musicbrainz_matches(doc: &Json, name: &str) -> Vec<String> {
+    let named = named_musicbrainz_matches(doc, name);
+    let score = |a: &Json| a.get("score").and_then(Json::as_number).unwrap_or(0.0);
+    let Some(best) = named.first() else { return Vec::new() };
+    named
+        .iter()
+        .filter(|a| score(best) - score(a) < AMBIGUOUS_WITHIN)
+        .filter_map(|a| a.text("id").map(str::to_string))
+        .collect()
+}
+
+/// Those found by the name or one of their aliases, scored well.
+fn named_musicbrainz_matches<'a>(doc: &'a Json, name: &str) -> Vec<&'a Json> {
     let wanted = plain(name);
     let score = |a: &Json| a.get("score").and_then(Json::as_number).unwrap_or(0.0);
-    let named: Vec<&Json> = doc
-        .list("artists")
+    doc.list("artists")
         .iter()
         .filter(|a| {
             let named = a.text("name").is_some_and(|n| plain(n) == wanted)
@@ -909,7 +1385,14 @@ fn best_musicbrainz_match(doc: &Json, name: &str) -> Option<String> {
                     .any(|alias| alias.text("name").is_some_and(|n| plain(n) == wanted));
             named && score(a) >= 80.0
         })
-        .collect();
+        .collect()
+}
+
+/// The id of the artist MusicBrainz means by `name`: the best-scored one
+/// whose name, or one of whose aliases, is this one.
+fn best_musicbrainz_match(doc: &Json, name: &str) -> Option<String> {
+    let score = |a: &Json| a.get("score").and_then(Json::as_number).unwrap_or(0.0);
+    let named = named_musicbrainz_matches(doc, name);
     let best = named.first()?;
     if named.get(1).is_some_and(|next| score(best) - score(next) < AMBIGUOUS_WITHIN) {
         return None;
@@ -1055,9 +1538,7 @@ fn wikipedia_titles(item: &str) -> Result<Vec<(String, String)>> {
         wikidata_endpoint(),
         encode(item)
     );
-    let doc = Json::parse(&fetch_text(&url)?)
-        .ok_or_else(|| KesslerError::Metadata("wikidata: unreadable".into()))?;
-    Ok(read_sitelinks(&doc, item))
+    Ok(read_sitelinks(&wikimedia(&url)?, item))
 }
 
 fn read_sitelinks(doc: &Json, item: &str) -> Vec<(String, String)> {
@@ -1076,6 +1557,7 @@ fn read_sitelinks(doc: &Json, item: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(Clone)]
 struct Summary {
     extract: String,
     page: String,
@@ -1088,9 +1570,7 @@ fn wikipedia_summary(lang: &str, title: &str) -> Result<Option<Summary>> {
         wikipedia_endpoint().replace("{lang}", lang),
         encode(&title.replace(' ', "_"))
     );
-    let doc = Json::parse(&fetch_text(&url)?)
-        .ok_or_else(|| KesslerError::Metadata("wikipedia: unreadable".into()))?;
-    Ok(read_summary(&doc, lang, title))
+    Ok(read_summary(&wikimedia(&url)?, lang, title))
 }
 
 fn read_summary(doc: &Json, lang: &str, title: &str) -> Option<Summary> {
@@ -1107,7 +1587,11 @@ fn read_summary(doc: &Json, lang: &str, title: &str) -> Option<Summary> {
         .and_then(|d| d.text("page"))
         .map(str::to_string)
         .unwrap_or_else(|| format!("https://{lang}.wikipedia.org/wiki/{}", title.replace(' ', "_")));
-    let picture = doc.get("thumbnail").and_then(|t| t.text("source")).map(str::to_string);
+    let picture = doc.get("thumbnail").and_then(|t| t.text("source")).map(|url| {
+        let url = url.split('?').next().unwrap_or(url);
+        let wide = doc.get("originalimage").and_then(|o| o.get("width")).and_then(Json::as_number).unwrap_or(0.0);
+        if wide > 500.0 { url.replace("/330px-", "/500px-") } else { url.to_string() }
+    });
     Some(Summary { extract, page, picture })
 }
 
@@ -1219,6 +1703,8 @@ fn read_deezer(doc: &Json, name: &str) -> Option<(String, String)> {
 }
 
 struct LastfmInfo {
+    /// The name its page is under: asked with autocorrect, it may be another's.
+    name: String,
     /// The MusicBrainz artist its page is about, where it names one.
     mbid: String,
     bio: String,
@@ -1239,6 +1725,12 @@ fn lastfm_info(name: &str, lang: &str, key: &str) -> Result<Option<LastfmInfo>> 
     Ok(read_lastfm(&doc))
 }
 
+/// Whether last.fm's page is under the name asked about, as names are
+/// compared here; a page that names nobody is taken as asked.
+fn is_named(info: &LastfmInfo, name: &str) -> bool {
+    info.name.is_empty() || plain(&info.name) == plain(name)
+}
+
 fn read_lastfm(doc: &Json) -> Option<LastfmInfo> {
     let artist = doc.get("artist")?;
     let names = |outer: &str, inner: &str| -> Vec<String> {
@@ -1256,6 +1748,7 @@ fn read_lastfm(doc: &Json) -> Option<LastfmInfo> {
         .map(without_markup)
         .unwrap_or_default();
     Some(LastfmInfo {
+        name: artist.text("name").unwrap_or_default().to_string(),
         mbid: artist.text("mbid").map(str::trim).unwrap_or_default().to_string(),
         bio,
         tags: names("tags", "tag"),
@@ -1369,6 +1862,10 @@ mod tests {
         assert_eq!(plain("Boards of Canada"), plain("boards of canada"));
         assert_eq!(plain("Sigur Rós"), plain("sigur rós"));
         assert_ne!(plain("Coil"), plain("Coil (band)"));
+        assert_eq!(plain("Motörhead"), plain("Motorhead"));
+        assert_ne!(plain("!!!"), plain("+/-"));
+        assert_eq!(plain("The The"), plain("the the"));
+        assert_ne!(plain("The The"), plain("!!!"));
     }
 
     /// Several of one name scored all but alike — as „hiromi" is, a singer
@@ -1383,8 +1880,23 @@ mod tests {
                 {"id":"c","name":"HIROMI","score":99}]}"#,
         );
         assert_eq!(best_musicbrainz_match(&doc, "hiromi"), None);
+        assert_eq!(alike_musicbrainz_matches(&doc, "hiromi"), ["a", "b", "c"]);
         let doc = json(r#"{"artists":[{"id":"a","name":"Coil","score":100},{"id":"b","name":"Coil","score":60}]}"#);
         assert_eq!(best_musicbrainz_match(&doc, "coil").as_deref(), Some("a"));
+        assert!(alike_musicbrainz_matches(&doc, "nobody").is_empty());
+    }
+
+    /// Where MusicBrainz cannot tell who is meant, Wikidata's number decides:
+    /// one of those of the name, or where it found nobody of the name the one
+    /// Wikidata names, if only one — never somebody else.
+    #[test]
+    fn wikidata_says_who_is_meant_where_musicbrainz_cannot() {
+        let ids = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(meant(&ids(&["a", "b"]), &ids(&["b"])).as_deref(), Some("b"));
+        assert_eq!(meant(&ids(&[]), &ids(&["c"])).as_deref(), Some("c"));
+        assert_eq!(meant(&ids(&["a", "b"]), &ids(&["c"])), None);
+        assert_eq!(meant(&ids(&["a", "b"]), &ids(&["c", "d"])), None);
+        assert_eq!(meant(&ids(&["a", "b"]), &[]), None);
     }
 
     /// last.fm's page names the MusicBrainz artist it is about.
@@ -1521,6 +2033,99 @@ mod tests {
         assert_eq!(summary.picture.as_deref(), Some("https://upload.test/boc.jpg"));
     }
 
+    /// The next size where the original has it, and nothing that counts.
+    #[test]
+    fn the_article_s_picture_is_as_large_as_it_is_shown() {
+        let page = |wide: u32| {
+            let doc = json(&format!(
+                r#"{{"extract":"x","originalimage":{{"width":{wide}}},
+                    "thumbnail":{{"source":"https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/B.png/330px-B.png?utm_source=x"}}}}"#
+            ));
+            read_summary(&doc, "de", "B").unwrap().picture.unwrap()
+        };
+        assert!(page(1047).ends_with("/B.png/500px-B.png"));
+        assert!(page(400).ends_with("/B.png/330px-B.png"));
+    }
+
+    #[test]
+    fn wikidata_says_what_somebody_does() {
+        let claims = read_claims(&json(
+            r#"{"P106":[
+                {"rank":"normal","mainsnak":{"datavalue":{"value":{"id":"Q486748"}}}},
+                {"rank":"deprecated","mainsnak":{"datavalue":{"value":{"id":"Q33999"}}}},
+                {"rank":"normal","mainsnak":{"snaktype":"somevalue"}}],
+              "P21":[{"rank":"normal","mainsnak":{"datavalue":{"value":{"id":"Q6581072"}}}}],
+              "P18":[
+                {"rank":"normal","mainsnak":{"datavalue":{"value":"Old one.jpg"}}},
+                {"rank":"preferred","mainsnak":{"datavalue":{"value":"New one.jpg"}}}],
+              "P434":[
+                {"rank":"normal","mainsnak":{"datavalue":{"value":"mb-1"}}},
+                {"rank":"deprecated","mainsnak":{"datavalue":{"value":"mb-0"}}}]}"#,
+        ));
+        let brainz = vec!["mb-1".to_string()];
+        assert_eq!(claims, Claims { picture: "New one.jpg".into(), jobs: vec!["Q486748".into()], form: "f".into(), brainz });
+        assert_eq!(read_claims(&json("{}")), Claims::default());
+    }
+
+    /// Guessed at only where one alone bears the name.
+    #[test]
+    fn only_one_of_the_name_is_guessed_at() {
+        let doc = json(
+            r#"{"Q1":{"labels":{"en":{"value":"Coil"}}},"Q2":{"labels":{"en":{"value":"Coil Spring"}}},"Q3":{"missing":""}}"#,
+        );
+        assert_eq!(only("coil", &doc).as_deref(), Some("Q1"));
+        let two = json(r#"{"Q1":{"labels":{"en":{"value":"Coil"}}},"Q2":{"labels":{"de":{"value":"coil"}}}}"#);
+        assert_eq!(only("Coil", &two), None);
+    }
+
+    /// Files from before are asked about again only for what they lack.
+    #[test]
+    fn what_is_still_to_be_asked() {
+        let mut info = ArtistInfo::default();
+        assert_eq!(info.wants(), Wants::All);
+        info.looked_up = "2026-09-26".into();
+        assert_eq!(info.wants(), Wants::All, "MusicBrainz may only have been busy");
+        info.found.mbid = "x".into();
+        info.found.kind = "person".into();
+        assert_eq!(info.wants(), Wants::All, "the words may only have met a busy source");
+        info.words_sought = true;
+        assert_eq!(info.wants(), Wants::Jobs);
+        info.found.full_credit = Credit { from: "wikipedia".into(), ..Credit::default() };
+        assert_eq!(info.wants(), Wants::All, "a picture that names nobody");
+        info.found.jobs = Some(Vec::new());
+        assert_eq!(info.wants(), Wants::Nothing);
+        info.found = Found { mbid: "x".into(), kind: "gruppe".into(), ..Found::default() };
+        assert_eq!(info.wants(), Wants::Nothing);
+    }
+
+    /// Whatever is there makes an answer, and the square picture stands
+    /// beside the article's own.
+    #[test]
+    fn the_answers_are_put_together_as_they_come() {
+        let mut parts = Parts::default();
+        assert!(!parts.together("Hania Rani", "de").1);
+        let summary = |text: &str| Summary { extract: text.into(), page: "https://w.test".into(), picture: None };
+        parts.words = Some(Words {
+            item: "Q1".into(),
+            told: vec![("de".into(), summary("Pianistin.")), ("en".into(), summary("Pianist."))],
+            picture: Some((vec![1], Credit { from: "wikimedia commons".into(), ..Credit::default() })),
+            claims: Some(Claims { jobs: vec!["Q486748".into()], form: "f".into(), ..Claims::default() }),
+            ..Words::default()
+        });
+        let (found, known, pictures) = parts.together("Hania Rani", "de");
+        assert!(known);
+        assert_eq!((found.about.as_str(), found.told.len()), ("Pianistin.", 2));
+        assert_eq!(pictures.square, Some(vec![1]));
+        let info = ArtistInfo { found, ..ArtistInfo::default() };
+        assert_eq!(info.jobs().len(), 1, "said before MusicBrainz calls them a person");
+        parts.square = Some((vec![2], "https://d.test".into()));
+        parts.facts = Some(Found { kind: "person".into(), mbid: "m".into(), ..Found::default() });
+        let (found, _, pictures) = parts.together("Hania Rani", "de");
+        assert_eq!((pictures.square, pictures.full), (Some(vec![2]), Some(vec![1])));
+        assert_eq!((found.picture_credit.from.as_str(), found.full_credit.from.as_str()), ("deezer", "wikimedia commons"));
+        assert_eq!(found.links.iter().map(|l| l.label.as_str()).collect::<Vec<_>>(), ["wikipedia", "last.fm", "musicbrainz"]);
+    }
+
     /// Only a real picture of exactly this artist.
     #[test]
     fn deezer_gives_a_picture_only_of_the_same_name() {
@@ -1549,7 +2154,12 @@ mod tests {
             wikimedia_file("https://upload.wikimedia.org/wikipedia/en/a/ab/Coil_logo.png"),
             Some(("en".to_string(), "Coil_logo.png".to_string()))
         );
+        assert_eq!(
+            wikimedia_file("https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/B.png/330px-B.png?utm_source=x"),
+            Some(("commons".to_string(), "B.png".to_string()))
+        );
         assert_eq!(wikimedia_file("https://e.test/a.jpg"), None);
+        assert!(!is_free("https://upload.wikimedia.org/wikipedia/en/a/ab/Coil_logo.png"));
         let doc = json(
             r#"{"query":{"pages":{"123":{"imageinfo":[{"extmetadata":{
                 "Artist":{"value":"<a href=\"//commons.wikimedia.org/wiki/User:X\">Jane &amp; Co</a>"},
@@ -1570,6 +2180,8 @@ mod tests {
                 "bio":{"summary":"Richard D. James &amp; friends. <a href=\"https://www.last.fm/music/Aphex+Twin\">Read more on Last.fm</a>"}}}"#,
         );
         let info = read_lastfm(&doc).unwrap();
+        assert!(is_named(&info, "aphex twin"));
+        assert!(!is_named(&info, "Aphex Twins Tribute"));
         assert_eq!(info.similar, vec!["Autechre", "Squarepusher"]);
         assert_eq!(info.tags, vec!["idm"]);
         assert_eq!(info.bio, "Richard D. James & friends.");
@@ -1685,5 +2297,33 @@ mod tests {
         assert_eq!(back.origin(), "Weston-super-Mare");
         assert_eq!(back.style(), "industrial");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    /// How long the real sources take, and what comes when:
+    /// `WHO="Hania Rani" cargo test how_long -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "asks the real sources"]
+    fn how_long() {
+        for name in std::env::var("WHO").unwrap_or("Hania Rani".into()).split(',') {
+            let began = std::time::Instant::now();
+            let told = |f: &super::Found, p: &super::Pictures| {
+                let info = super::ArtistInfo { found: f.clone(), ..Default::default() };
+                println!(
+                    "{name} {:.1} s: {} | {} | {} | text {} | mitglieder {} | bild {} {:?}",
+                    began.elapsed().as_secs_f32(), info.what(), f.origin, f.active, f.told.len(), f.members.len(), p.is_some(), f.full_credit
+                );
+            };
+            let early = |f: super::Found, p: super::Pictures| told(&f, &p);
+            match super::look_up(name, "de", None, Some(&early)) {
+                Ok(all) => {
+                    println!("= {name}: missing {:?}", all.missing);
+                    told(&all.found, &all.pictures);
+                }
+                Err(e) => println!("= {name}: {e}"),
+            }
+        }
     }
 }

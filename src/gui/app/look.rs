@@ -474,7 +474,14 @@ impl GuiApp {
     /// table, but for the parts switched on under „allgemein" and where the
     /// fonts are looked for. The music's folders, last.fm, the iPod and the
     /// player stay.
+    ///
+    /// What the window keeps of its own beside the settings is read from them
+    /// again, as it is when it opens: else it would go on showing the old, and
+    /// write that back the next time something is kept.
     pub fn reset_settings(&mut self, ctx: &egui::Context) {
+        if self.config.ui.show_lists {
+            self.close_lists();
+        }
         let old = std::mem::take(&mut self.config.ui);
         let ui = &mut self.config.ui;
         ui.radio = old.radio;
@@ -496,11 +503,45 @@ impl GuiApp {
         self.apply_theme(ctx, scheme, brightness);
         self.save_config();
         self.set_status(tr!("einstellungen zurückgesetzt"));
+        if let Err(e) = self.take_up_settings() {
+            self.set_status(format!("{e}"));
+        }
+    }
+
+    /// The columns of all three views as the settings now have them, after all
+    /// of them changed at once: what each row of the menu does for its own
+    /// when it is clicked.
+    ///
+    /// But for the podcasts' files: „archivierte löschen" clicked on throws
+    /// away what is archived, and nobody setting the menu back asked for that.
+    fn take_up_settings(&mut self) -> Result<()> {
+        if !self.to_phone_on() {
+            self.phone.wlan.clear();
+        }
+        self.leave_hidden_radio_list();
+        if let Some(radio) = self.radio.as_mut() {
+            radio.cursor = 0;
+        }
+        self.leave_hidden_podcast_view();
+        self.sides_left[View::Radio as usize] = None;
+
+        let shelf = ShelfAsSet::of(&self.config.ui);
+        self.columns = shelf.columns;
+        (self.artist_sort, self.album_sort) = (shelf.artists, shelf.albums);
+        (self.sort, self.order) = (shelf.sort, shelf.order);
+        let kept = self.selected_artist();
+        (self.album_index, self.track_index) = (0, 0);
+        if self.merged() && self.focus == Column::Albums {
+            self.focus = Column::Tracks;
+        }
+        self.forget_hearing();
+        self.leave_hidden_music_row()?;
+        self.find_the_name_again(kept)
     }
 
     /// Set the window in the family `key` names — see [`theme::the_typeface`].
     pub fn set_typeface(&mut self, ctx: &egui::Context, key: &str) {
-        let Some(chosen) = theme::the_typeface(&self.families, key) else {
+        let Some(chosen) = theme::the_typeface(&self.families, key, &self.config.ui) else {
             return;
         };
         self.config.ui.typeface = chosen.key.clone();
@@ -539,7 +580,7 @@ impl GuiApp {
     /// The alternate forms the face in use offers — see
     /// [`theme::style_sets`] — read from its file once per face.
     pub fn style_sets(&mut self) -> Vec<theme::StyleSet> {
-        let Some(chosen) = theme::the_typeface(&self.families, &self.config.ui.typeface) else {
+        let Some(chosen) = theme::the_typeface(&self.families, &self.config.ui.typeface, &self.config.ui) else {
             return Vec::new();
         };
         if !matches!(&self.sets_offered, Some((path, _)) if *path == chosen.regular) {
@@ -784,4 +825,146 @@ pub(in crate::gui) enum OnAirScrobble {
     /// minutes.
     Counts,
     Never,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(title: &str, artist: &str, album: &str, day: u32) -> Track {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 1, day).and_then(|d| d.and_hms_opt(0, 0, 0)).unwrap();
+        Track {
+            id: 0,
+            path: format!("/x/{title}.mp3").into(),
+            title: title.into(),
+            artist: artist.into(),
+            album_artist: String::new(),
+            album: album.into(),
+            genre: "g".into(),
+            year: Some(1990 + day.format("%d").to_string().parse::<i32>().unwrap()),
+            track_number: None,
+            disc_number: None,
+            duration_secs: 60.0,
+            bitrate: None,
+            sample_rate: None,
+            file_size: 1,
+            format: "mp3".into(),
+            rating: 0,
+            play_count: 0,
+            last_played: Some(day),
+            date_added: day,
+            date_modified: day,
+            file_hash: None,
+            has_artwork: false,
+        }
+    }
+
+    /// The settings with every switch the other way than on a first start,
+    /// and what is chosen by a word and kept by the window as well.
+    fn all_turned(ui: &crate::config::UiConfig) -> crate::config::UiConfig {
+        let mut said: toml::Table = toml::from_str(&toml::to_string(ui).unwrap()).unwrap();
+        for (_, value) in said.iter_mut() {
+            if let toml::Value::Boolean(on) = value {
+                *on = !*on;
+            }
+        }
+        let mut turned: crate::config::UiConfig = toml::from_str(&toml::to_string(&said).unwrap()).unwrap();
+        turned.track_columns = vec!["album".into(), "format".into()];
+        turned.artist_order = "z-a".into();
+        turned.album_order = "jahr rückwärts".into();
+        turned.track_order = "title desc".into();
+        turned.radio_order = "z-a".into();
+        turned.key_look = "zeichen".into();
+        turned.key_order = "wie ios".into();
+        turned.language = "de".into();
+        (turned.music, turned.radio, turned.podcasts) = (true, true, true);
+        (turned.show_lists, turned.show_queue) = (true, false);
+        turned
+    }
+
+    /// What the window shows that hangs on a setting, whatever is chosen.
+    fn shown(app: &GuiApp) -> String {
+        let rows: Vec<_> = PINNED.into_iter().filter(|row| app.drawn(Column::Artists, row.index())).collect();
+        let names: Vec<_> = app.artists.iter().map(|a| &a.name).collect();
+        format!(
+            "{rows:?} genres={} compilations={} {names:?} {:?} {:?}/{:?} {:?} {:?} merged={} open={} queue={} of a list={}",
+            app.genres.len(),
+            app.compilations.len(),
+            app.columns,
+            app.artist_sort,
+            app.album_sort,
+            app.sort,
+            app.order,
+            app.merged(),
+            app.lists_open(),
+            app.queue_open(),
+            app.editing.is_some(),
+        )
+    }
+
+    /// The records and the tracks listed for what is chosen.
+    fn listed(app: &GuiApp) -> (Vec<String>, Vec<String>) {
+        (app.albums.iter().map(|a| a.name.clone()).collect(), app.tracks.iter().map(|t| t.title.clone()).collect())
+    }
+
+    /// The settings set back: the window, the menu and the file say the same
+    /// at once, and the next start shows no other window — from whichever row
+    /// of the first column it was done.
+    #[test]
+    #[ignore = "moves HOME; run alone"]
+    fn set_back_the_window_is_as_the_next_start_shows_it() {
+        let home = std::env::temp_dir().join(format!("kessler-set-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        unsafe { std::env::set_var("HOME", &home) };
+        std::env::set_var("XDG_CONFIG_HOME", home.join(".config"));
+        std::env::set_var("XDG_DATA_HOME", home.join(".local"));
+        let ctx = eframe::egui::Context::default();
+        let fresh = crate::config::Config { database_path: Some(home.join("library.db")), ..Default::default() };
+        {
+            let db = crate::db::Database::open(&fresh.db_path()).unwrap();
+            for (n, (artist, album)) in [("A", "Alb"), ("A", "Alb"), ("B", "Bee"), ("B", "Ant"), ("C", "Both"), ("D", "Both")].into_iter().enumerate() {
+                let mut track = track(&format!("t{n}"), artist, album, n as u32 + 1);
+                if album == "Both" {
+                    track.album_artist = "Various Artists".into();
+                }
+                db.upsert_track(&track).unwrap();
+            }
+            db.create_playlist("abend").unwrap();
+        }
+
+        let mut rows: Vec<ArtistRow> = PINNED.to_vec();
+        rows.extend([ArtistRow::Named(0), ArtistRow::Named(1)]);
+        for row in rows {
+            let mut config = fresh.clone();
+            config.ui = all_turned(&fresh.ui);
+            let mut app = GuiApp::new(config, &ctx).unwrap();
+            assert!(app.drawn(Column::Artists, ArtistRow::Genres.index()), "the genres are on before");
+            app.open_lists();
+            app.select(Column::Lists, 0).unwrap();
+            app.select(Column::Artists, row.index()).unwrap();
+            app.focus = Column::Albums;
+            let name = app.selected_artist();
+
+            app.reset_settings(&ctx);
+            assert!(!app.drawn(Column::Artists, ArtistRow::Genres.index()), "{row:?}: the genres stayed");
+            assert_eq!(app.columns.names(), app.config.ui.track_columns, "{row:?}");
+            assert_eq!(app.selected_artist(), name, "{row:?}: another name");
+            assert!(app.drawn(Column::Artists, app.artist_index), "{row:?}: a row nobody sees");
+            assert_eq!(app.focus, Column::Tracks, "{row:?}: no records' column to be in");
+
+            let kept = crate::config::Config::load().unwrap();
+            assert_eq!(toml::to_string(&kept).unwrap(), toml::to_string(&app.config).unwrap(), "{row:?}: the file");
+            let mut next = GuiApp::new(kept, &ctx).unwrap();
+            assert_eq!(shown(&app), shown(&next), "{row:?}");
+            let at = app.artist_index;
+            next.select(Column::Artists, at).unwrap();
+            assert_eq!(listed(&app), listed(&next), "{row:?}");
+
+            app.cycle_album_order().unwrap();
+            next.cycle_album_order().unwrap();
+            assert_eq!(toml::to_string(&app.config.ui).unwrap(), toml::to_string(&next.config.ui).unwrap(), "{row:?}: written after");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

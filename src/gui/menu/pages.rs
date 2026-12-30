@@ -11,7 +11,7 @@ use eframe::egui::{self, Rect, Sense, Ui, Vec2};
 use super::super::library::FieldPicture;
 use super::super::theme::{self, Palette, Role};
 use super::super::{saver, text, GuiApp};
-use super::choices::{at_of, choices, either};
+use super::choices::{at_of, choices, choices_under_heading, either};
 use super::{heading, keyed, plate, row, row_height, set_in, toggle, with_menu_keys, Press, AN_AUS, HOVER_BLEED};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,7 +230,13 @@ pub(super) fn tile_keys(app: &mut GuiApp, ui: &mut Ui, tile: Rect, response: &eg
             }
         });
         if column == 0 && press == Press::Less {
-            leave_page(app, ui.ctx());
+            if !leave_page(app, ui.ctx()) {
+                with_menu_keys(ui.ctx(), |keys| {
+                    if keys.tabbed {
+                        (keys.on_tabs, keys.cursor) = (true, None);
+                    }
+                });
+            }
             return false;
         }
     }
@@ -334,22 +340,28 @@ fn header_page(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         super::super::library::note_key_look(LOOKS[i]);
         app.save_config();
     }
-    use super::super::library::TimelineLook;
-    let at = at_of(&TimelineLook::ALL, TimelineLook::of(&app.config.ui), 0);
-    if let Some(i) = choices(ui, tr!("zeitleiste"), &[tr!("striche"), tr!("kreise"), tr!("pfeil")], at, palette) {
-        app.config.ui.timeline = TimelineLook::ALL[i].key().to_string();
-        app.save_config();
-    }
-    let ios = app.config.ui.key_order == "wie ios";
-    if either(ui, tr!("anordnung"), [tr!("kessler|reihenfolge"), tr!("wie ios")], ios, palette) {
-        app.config.ui.key_order = if ios { "kessler" } else { "wie ios" }.to_string();
-        super::super::library::note_key_order(&app.config.ui.key_order);
-        app.save_config();
+    if app.config.ui.podcasts {
+        use super::super::library::TimelineLook;
+        let at = at_of(&TimelineLook::ALL, TimelineLook::of(&app.config.ui), 0);
+        if let Some(i) = choices(ui, tr!("zeitleiste"), &[tr!("striche"), tr!("kreise"), tr!("pfeil")], at, palette) {
+            app.config.ui.timeline = TimelineLook::ALL[i].key().to_string();
+            app.save_config();
+        }
     }
     let in_queue = app.config.ui.modes_in_queue;
     if either(ui, tr!("wiederholen, mischen"), [tr!("in der leiste oben"), tr!("über der warteschlange")], in_queue, palette) {
         app.config.ui.modes_in_queue = !in_queue;
         app.save_config();
+    }
+    if !app.config.ui.modes_in_queue {
+        set_in(ui, |ui| {
+            let ios = app.config.ui.key_order == "wie ios";
+            if either(ui, tr!("anordnung"), [tr!("kessler|reihenfolge"), tr!("wie ios")], ios, palette) {
+                app.config.ui.key_order = if ios { "kessler" } else { "wie ios" }.to_string();
+                super::super::library::note_key_order(&app.config.ui.key_order);
+                app.save_config();
+            }
+        });
     }
     use super::super::library::PlayingAt;
     let places = PlayingAt::ALL.map(|place| crate::lang::t(place.name()));
@@ -427,7 +439,7 @@ fn saver_page(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     heading(ui, tr!("zeigt"), palette);
     let pictures = saver::PICTURES;
     let at = at_of(&pictures, app.config.ui.saver_picture.as_str(), 0);
-    if let Some(i) = choices(ui, "", &pictures.map(saver::said), at, palette) {
+    if let Some(i) = choices_under_heading(ui, &pictures.map(saver::said), at, palette) {
         app.config.ui.saver_picture = pictures[i].to_string();
         app.save_config();
     }

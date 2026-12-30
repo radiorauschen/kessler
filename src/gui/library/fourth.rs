@@ -142,6 +142,8 @@ pub(super) fn list_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &P
                         arrow: false,
                         pointed: false,
                         still: false,
+                        counted: false,
+                        signals: false,
                     };
                     let response = queue_row(
                         ui,
@@ -299,7 +301,7 @@ pub(super) fn log_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pa
     ui.allocate_ui(Vec2::new(width, height), |ui| {
         ui.set_width(width);
         ui.vertical(|ui| {
-            let count = app.log.len();
+            let count = lines.iter().filter(|line| matches!(line, Line::Entry(_))).count();
             let trailing = if count == 0 {
                 String::new()
             } else {
@@ -317,7 +319,7 @@ pub(super) fn log_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &Pa
                 close = true;
             }
             ui.add_space(HEAD_AIR);
-            if app.log.is_empty() {
+            if count == 0 {
                 say(ui, width, tr!("noch nichts passiert"), Role::Content, palette.faint, m);
                 return;
             }
@@ -545,6 +547,8 @@ pub(super) fn queue_column(app: &mut GuiApp, ui: &mut Ui, m: Metrics, palette: &
                         arrow: false,
                         pointed: false,
                         still: false,
+                        counted: false,
+                        signals: false,
                     };
                     let response = queue_row(
                         ui,

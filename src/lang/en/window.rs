@@ -163,6 +163,7 @@ pub const PART: &[(&str, &str)] = &[
     ("einlesen abgebrochen", "scan canceled"),
     ("musikordner wählen", "choose music folder"),
     ("ordner wählen…", "choose a folder…"),
+    ("ordner nicht erreichbar", "folder not reachable"),
     ("kein ordner gewählt", "no folder chosen"),
     ("der ordner ist schon eingetragen", "that folder is already listed"),
     ("der ordnerdialog ließ sich nicht öffnen", "the folder dialog would not open"),

@@ -254,6 +254,7 @@ impl GuiApp {
             radio.cursor = at;
             self.radio_follow = true;
         }
+        self.station_looked = self.on_air.clone();
         self.focus = crate::gui::Column::Artists;
     }
 
@@ -320,16 +321,26 @@ impl GuiApp {
     /// ↑ ↓ in the radio's column: the keyboard's row among the stations, as in
     /// any column.
     pub(in crate::gui) fn move_radio_cursor(&mut self, delta: i32) {
-        let len = self.radio_listed().len();
-        let (doors, door) = (self.radio_doors().len(), self.radio_door());
+        let len = self.radio_rows();
+        let songs = self.songs_in_place();
+        let filters = self.filters_at.is_some() && self.radio.as_ref().is_some_and(|radio| radio.list.is_none());
+        let (doors, door) = if filters { (0, None) } else { (self.radio_doors().len(), self.radio_door()) };
+        self.nav_hand = None;
         let Some(radio) = self.radio.as_mut() else { return };
-        let fresh = std::mem::take(&mut radio.resting) && radio.list.is_some() && radio.cursor == 0 && radio.door.is_none();
+        let fresh = std::mem::take(&mut radio.resting) && (radio.list.is_some() || songs) && radio.cursor == 0 && radio.door.is_none();
         let delta = if fresh { 0 } else { delta };
         let at = door.unwrap_or(doors + radio.cursor) as i64;
         let to = (at + i64::from(delta)).clamp(0, (doors + len).saturating_sub(1) as i64) as usize;
         radio.door = (to < doors).then_some(to);
         radio.cursor = to.saturating_sub(doors);
         self.radio_follow = true;
+        let lands = matches!(radio.list, Some(List::Lands | List::Genres));
+        if lands && self.filters_at.is_some() && to < doors {
+            if let Some(Opens::List(list)) = self.radio_doors().into_iter().nth(to).map(|door| door.opens) {
+                self.choose_on_the_list(list);
+            }
+        }
+        self.look_at_the_cursor();
     }
 
     /// How many rows „gerade gehört" has for the keyboard: what was heard,
@@ -354,37 +365,65 @@ impl GuiApp {
         let rows = aired + songs;
         let right = taken(Key::ArrowRight) + taken(Key::L);
         let left = taken(Key::ArrowLeft) + taken(Key::H);
-        let on_a_filter = self.filters_at.is_some()
-            && self.radio_heard_keys.is_none()
-            && self.radio.as_ref().is_some_and(|radio| radio.list.is_none())
-            && self.radio_door().is_some();
-        if right > left && on_a_filter && !self.radio_listed().is_empty() {
-            self.off_the_filters();
-        } else if right > left {
-            if self.radio_heard_keys.is_none() && rows > 0 {
+        if let Some(before) = self.radio_list_before().filter(|_| self.radio_heard_keys.is_none() && self.side_in_hand.is_none()) {
+            if self.radio_on_the_list {
+                let by = (taken(Key::ArrowDown) + taken(Key::J)) as i32 - (taken(Key::ArrowUp) + taken(Key::K)) as i32;
+                if by != 0 {
+                    self.step_on_the_list(&before, by);
+                }
+                if right > left || pressed(Key::Enter) {
+                    self.radio_on_the_list = false;
+                    if let Some(radio) = self.radio.as_mut() {
+                        radio.door = None;
+                        radio.resting = false;
+                        radio.cursor = 0;
+                    }
+                    self.radio_follow = true;
+                } else if left > right {
+                    self.enter_the_navigation();
+                }
+                return false;
+            }
+            if left > right {
+                self.radio_on_the_list = true;
+                self.radio_follow = true;
+                return false;
+            }
+        }
+        if right > left {
+            if self.radio_heard_keys.is_none() && self.enter_the_station_page() {
+                return true;
+            } else if self.radio_heard_keys.is_none() && rows > 0 {
                 self.radio_heard_keys = Some(0);
             } else if self.enter_the_side(false) {
                 return true;
             }
-        } else if left > right && self.radio_heard_keys.take().is_none() {
-            if !self.step_back_in_radio() && self.filters_at.is_some() && !on_a_filter && !self.radio_doors().is_empty() {
-                if let Some(radio) = self.radio.as_mut() {
-                    radio.door = Some(0);
-                    radio.resting = false;
-                }
+        } else if left > right && self.radio_heard_keys.is_some() {
+            if self.enter_the_station_page() {
+                return true;
+            }
+            self.radio_heard_keys = None;
+        } else if left > right {
+            let deeper = self.radio.as_ref().is_some_and(|radio| radio.similar.is_some() || radio.list.as_ref().is_some_and(|list| list.behind().is_some()));
+            if deeper || !self.enter_the_navigation() {
+                self.step_back_in_radio();
             }
         }
         let tabs = super::keys::tabbed(ctx);
         if tabs != 0 {
             let back = tabs < 0;
             match (self.radio_heard_keys, back) {
-                (None, false) if on_a_filter && !self.radio_listed().is_empty() => self.off_the_filters(),
+                (None, false) | (Some(_), true) if self.enter_the_station_page() => return true,
                 (None, false) if rows > 0 => self.radio_heard_keys = Some(0),
                 (Some(_), true) => self.radio_heard_keys = None,
+                (None, true) if self.enter_the_navigation() => {}
                 _ if self.enter_the_side(back) => return true,
                 (None, true) if rows > 0 => self.radio_heard_keys = Some(0),
-                _ => self.radio_heard_keys = None,
+                _ => self.round_to_the_first_in_radio(),
             }
+        }
+        if self.radio_heard_keys.is_none() && self.nav_row().is_none() && self.songs_in_place() && self.radio_door().is_none() && (pressed(Key::D) || pressed(Key::Backspace) || pressed(Key::Delete)) {
+            self.forget_song_in_place();
         }
         let Some(at) = self.radio_heard_keys else { return false };
         if rows == 0 {
@@ -422,8 +461,42 @@ impl GuiApp {
         true
     }
 
+    /// The keyboard onto the station's page, where one is shown: to what can be
+    /// pressed there, „abspielen" first.
+    pub(in crate::gui) fn enter_the_station_page(&mut self) -> bool {
+        if self.station_shown().is_none() {
+            return false;
+        }
+        self.stations_take_the_keys();
+        self.radio_page_keys = true;
+        true
+    }
+
+    /// Past the end of the station's page: `on` to what was heard, or the side
+    /// where nothing was, else back to the stations. Whether there was
+    /// anywhere to go; with nothing after it the keyboard stays.
+    pub(in crate::gui) fn out_of_the_station_page(&mut self, ctx: &egui::Context, on: bool) -> bool {
+        if !on {
+            self.stations_take_the_keys();
+            return true;
+        }
+        let (aired, songs) = self.heard_len();
+        if aired + songs == 0 {
+            return self.enter_the_side(false);
+        }
+        self.heard_takes_the_keys();
+        ctx.data_mut(|d| d.insert_temp(crate::gui::library::heard_follow_id(), true));
+        true
+    }
+
+    /// Round the end to the first column: the filters' own, or the stations.
+    pub(in crate::gui) fn round_to_the_first_in_radio(&mut self) {
+        self.stations_take_the_keys();
+        self.enter_the_navigation();
+    }
+
     /// The keyboard out of the filters' column, to the stations beside it.
-    fn off_the_filters(&mut self) {
+    pub(in crate::gui) fn off_the_filters(&mut self) {
         if let Some(radio) = self.radio.as_mut() {
             radio.door = None;
             radio.resting = false;
@@ -431,18 +504,25 @@ impl GuiApp {
         }
     }
 
-    /// The keyboard to what was heard, if anything was, else the stations.
+    /// The keyboard to what was heard, if anything was, else the station's
+    /// page.
     pub(in crate::gui) fn heard_takes_the_keys(&mut self) {
         self.side_in_hand = None;
+        self.nav_hand = None;
+        self.radio_page_keys = false;
         let (aired, songs) = self.heard_len();
         if aired + songs > 0 {
             self.radio_heard_keys.get_or_insert(0);
+        } else {
+            self.enter_the_station_page();
         }
     }
 
     /// The keyboard to the stations.
     pub(in crate::gui) fn stations_take_the_keys(&mut self) {
         self.side_in_hand = None;
+        self.nav_hand = None;
+        self.radio_page_keys = false;
         self.radio_heard_keys = None;
     }
 
@@ -451,6 +531,7 @@ impl GuiApp {
     pub(in crate::gui) fn enter_in_radio(&mut self) {
         let door = self.radio_door().and_then(|at| self.radio_doors().into_iter().nth(at));
         match door.map(|door| door.opens) {
+            Some(Opens::Songs) if self.filters_at.is_some() => self.songs_in_the_stations_place(true),
             Some(Opens::Songs) => {
                 self.toggle_radio_songs();
                 if self.radio_songs_open && self.radio.as_ref().is_some_and(|r| !r.songs.is_empty()) {
@@ -459,12 +540,37 @@ impl GuiApp {
             }
             Some(Opens::List(list)) => self.open_radio_list(list, true),
             Some(Opens::All) => self.off_the_filters(),
+            None if self.songs_in_place() => {
+                if let Some(artist) = self.song_in_place().map(|song| song.artist).filter(|a| !a.is_empty()) {
+                    self.about_artist(&artist);
+                }
+            }
             None => self.play_radio_cursor(),
         }
     }
 
-    /// The station under the keyboard plays.
+    /// The song kept under the keyboard, where the songs stand in the
+    /// stations' place.
+    pub(in crate::gui) fn song_in_place(&self) -> Option<crate::radio::Song> {
+        let radio = self.radio.as_ref().filter(|_| self.songs_in_place())?;
+        radio.songs.get(radio.cursor).cloned()
+    }
+
+    /// The song kept under the keyboard forgotten, the keyboard on the next.
+    fn forget_song_in_place(&mut self) {
+        let Some(song) = self.song_in_place() else { return };
+        let Some(radio) = self.radio.as_mut() else { return };
+        radio.forget_song(&song);
+        radio.cursor = radio.cursor.min(radio.songs.len().saturating_sub(1));
+        self.radio_follow = true;
+    }
+
+    /// The station under the keyboard plays. Not over the songs kept, whose
+    /// rows are no stations.
     pub(in crate::gui) fn play_radio_cursor(&mut self) {
+        if self.songs_in_place() {
+            return;
+        }
         let listed = self.radio_listed();
         let Some(at) = self.radio.as_ref().map(|r| r.cursor) else { return };
         if let Some(station) = listed.get(at) {
@@ -472,11 +578,85 @@ impl GuiApp {
         }
     }
 
-    /// The station „sender" shows: the one on the air, else the one under
-    /// the keyboard.
+    /// The station „sender" shows: the one looked at, else the one on the
+    /// air, else the one under the keyboard.
     pub(in crate::gui) fn station_shown(&self) -> Option<crate::radio::Station> {
+        if self.songs_in_place() {
+            let song = self.song_in_place();
+            let kept = song.and_then(|song| self.radio.as_ref()?.kept.iter().find(|k| k.name == song.station).cloned());
+            return self.on_air.clone().or(kept);
+        }
         let at = self.radio.as_ref().map_or(0, |r| r.cursor);
-        self.on_air.clone().or_else(|| self.radio_listed().get(at).cloned())
+        self.station_looked_at().or_else(|| self.on_air.clone()).or_else(|| self.radio_listed().get(at).cloned())
+    }
+
+    /// The station whose page is open, as it stands now: the one on the air
+    /// or among those kept by the same address, with the name it goes by
+    /// there.
+    pub(in crate::gui) fn station_looked_at(&self) -> Option<crate::radio::Station> {
+        let looked = self.station_looked.as_ref()?;
+        if let Some(on) = self.on_air.as_ref().filter(|on| on.url == looked.url) {
+            return Some(on.clone());
+        }
+        let kept = self.radio.as_ref().and_then(|r| r.kept.iter().find(|k| k.url == looked.url).cloned());
+        Some(kept.unwrap_or_else(|| looked.clone()))
+    }
+
+    /// Open `station`'s page, without playing it.
+    pub(in crate::gui) fn look_at_station(&mut self, station: crate::radio::Station) {
+        self.station_looked = Some(station);
+    }
+
+    /// The page follows the keyboard among the stations: the one it stands on
+    /// is looked at. Not on a row over the stations or a song kept.
+    fn look_at_the_cursor(&mut self) {
+        if self.songs_in_place() || self.radio_door().is_some() {
+            return;
+        }
+        let at = self.radio.as_ref().map_or(0, |r| r.cursor);
+        if let Some(station) = self.radio_listed().get(at).cloned() {
+            self.station_looked = Some(station);
+        }
+    }
+
+    /// Whether the station the page shows is the one on the air.
+    pub(in crate::gui) fn shown_on_air(&self) -> bool {
+        let shown = self.station_shown().map(|s| s.url);
+        shown.is_some() && shown.as_deref() == self.on_air.as_ref().map(|s| s.url.as_str())
+    }
+
+    /// The programme of the station the page shows: the one on the air
+    /// keeps its own while it plays; another is asked for while its page
+    /// is open.
+    pub(in crate::gui) fn programme_shown(&self) -> Option<&crate::radio::programme::Programme> {
+        if self.shown_on_air() {
+            return self.programme.as_deref();
+        }
+        let url = self.station_shown()?.url;
+        self.looked_programme.as_deref().filter(|p| p.url == url)
+    }
+
+    /// The programme of the station whose page is open, while it is not the
+    /// one on the air and the radio is open: asked for as the one on the
+    /// air's is.
+    fn tend_the_looked_programme(&mut self, ctx: &egui::Context) {
+        let looked = self.station_shown().filter(|_| self.showing_radio() && !self.shown_on_air());
+        let Some((url, source)) = looked.and_then(|s| {
+            let source = crate::radio::programme::Source::of(&s.url, &s.name)
+                .or_else(|| crate::radio::platform::programme_of(&s.url).map(crate::radio::programme::Source::Platform));
+            source.map(|source| (s.url, source))
+        }) else {
+            self.looked_programme = None;
+            return;
+        };
+        if self.looked_programme.as_ref().is_none_or(|p| p.url != url) {
+            self.looked_programme = Some(Box::new(crate::radio::programme::Programme::for_station(&url)));
+        }
+        if let Some(programme) = self.looked_programme.as_mut() {
+            programme.tend(source);
+            let soon = if programme.waiting() { 250 } else { 30_000 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(soon));
+        }
     }
 
     /// Begin typing a new name for the kept station `station`, all of the
@@ -575,11 +755,13 @@ impl GuiApp {
         }
         if self.config.ui.radio_logos {
             crate::radio::fetch_logo(&station);
-            if let (Some(asking), Some(radio)) = (crate::radio::fetch_site_picture(&station.homepage, &station.name), self.radio.as_mut()) {
+            let homepage = if crate::net::reachable_from(&station.url, &station.homepage) { station.homepage.as_str() } else { "" };
+            if let (Some(asking), Some(radio)) = (crate::radio::fetch_site_picture(homepage, &station.name), self.radio.as_mut()) {
                 radio.site_pictures.push((station.name.clone(), asking));
             }
         }
         self.player.play_stream(&station.url);
+        self.station_looked = Some(station.clone());
         self.on_air = Some(station);
     }
 
@@ -706,6 +888,7 @@ impl GuiApp {
         }
         self.hold_the_pauses();
         self.hear_the_station(ctx);
+        self.tend_the_looked_programme(ctx);
         let query = self.query().unwrap_or_default();
         let Some(radio) = self.radio.as_mut() else { return };
         if let Some(typed) = self.radio_typed_at {
@@ -987,16 +1170,6 @@ impl GuiApp {
             (None, Some(show)) => [show, station.name.clone(), String::new()],
             (None, None) => [station.name.clone(), tr!("radio").to_string(), String::new()],
         })
-    }
-
-    /// The picture of the show on now, where the programme gives one — shown
-    /// only under „informationen"; everywhere else the station's own.
-    pub(in crate::gui) fn show_picture(&self) -> Option<std::path::PathBuf> {
-        let station = self.on_air.as_ref()?;
-        self.programme
-            .as_deref()
-            .filter(|p| p.url == station.url)
-            .and_then(|p| p.picture_now())
     }
 
     /// Who was last heard on `station`, the newest first, for the column about

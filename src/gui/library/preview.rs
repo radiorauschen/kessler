@@ -147,7 +147,8 @@ pub(in crate::gui) const HEADER_PREVIEW_TALL: f32 = 98.0;
 
 /// The transport as the header sets it, in `plate`: the keys at its right in
 /// their look and order, what plays at its left, and the timeline under them,
-/// in the middle of an episode with chapters. Only to be looked at.
+/// in the middle of an episode with chapters, or, without the podcasts, of a
+/// track. Only to be looked at.
 pub(in crate::gui) fn header_preview(app: &GuiApp, ui: &Ui, plate: Rect, palette: &Palette) {
     const PAD: f32 = 12.0;
     let modes = !app.config.ui.modes_in_queue;
@@ -173,7 +174,7 @@ pub(in crate::gui) fn header_preview(app: &GuiApp, ui: &Ui, plate: Rect, palette
     let shown = Shown {
         look: TimelineLook::of(&app.config.ui),
         whose: "menu",
-        starts: &[0.0, 0.2, 0.36, 0.62, 0.82],
+        starts: if app.config.ui.podcasts { &[0.0, 0.2, 0.36, 0.62, 0.82] } else { &[] },
         progress: 0.42,
         colour: palette.accent,
         loaded: 0.0,

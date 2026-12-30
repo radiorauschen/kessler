@@ -110,15 +110,21 @@ impl GuiApp {
             .get_tracks(Some(&name), None, SortField::Artist, SortOrder::Ascending, None)
             .ok()
             .and_then(|tracks| artist::Mine::of(&tracks));
-        let never = self.artist.info.as_ref().is_none_or(|i| i.looked_up.is_empty());
-        if never && !self.artist.asked.contains(&key) && self.artist.looking.is_none() {
-            self.look_up_artist();
+        let owed = self.artist.info.as_ref().is_none_or(|i| i.wants() != crate::library::artistinfo::Wants::Nothing);
+        if owed && !self.artist.asked.contains(&key) && self.artist.looking.is_none() {
+            self.ask_about_artist(false);
         }
     }
 
-    /// Ask the sources about the artist shown, now — the first time by
-    /// itself, and whenever „neu suchen" is clicked.
+    /// Ask the sources everything about the artist shown, now, as „neu
+    /// suchen" does.
     pub fn look_up_artist(&mut self) {
+        self.ask_about_artist(true);
+    }
+
+    /// Ask about the artist shown: everything (`whole`), or by itself the
+    /// first time, and for what an older file does not have.
+    fn ask_about_artist(&mut self, whole: bool) {
         let Some(name) = self.artist.name.clone() else {
             return;
         };
@@ -134,6 +140,7 @@ impl GuiApp {
             self.config.lastfm.api_key.clone(),
             self.config.artists_dir(),
             key,
+            whole,
         );
         self.artist.looking = Some((name, key, rx));
     }
@@ -147,38 +154,53 @@ impl GuiApp {
         if stale && self.artist.looking.is_none() && !self.artist.asked.contains(&self.artist.key) {
             self.look_up_artist();
         }
-        if let Some((name, key, rx)) = &self.artist.looking {
+        while let Some((name, key, rx)) = &self.artist.looking {
             let (name, key) = (name.clone(), *key);
-            match rx.try_recv() {
-                Ok(answer) => {
+            let answer = match rx.try_recv() {
+                Ok(answer) => answer,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
                     self.artist.looking = None;
-                    match answer {
-                        Ok(crate::gui::artist::Taken { info, pictured, recognised, summary }) => {
-                            if pictured {
-                                self.artist.stamp += 1;
-                            }
-                            if recognised {
-                                self.note(log::Kind::Artist, format!("{name}: {summary}"));
-                            }
-                            if self.artist.key == key {
-                                self.artist.info = Some(info);
-                            }
-                            self.gaps.stale = true;
-                            if !recognised {
-                                self.note(log::Kind::Artist, tr!("nichts gefunden über {}", name));
-                            }
-                        }
-                        Err(e) => {
-                            let said = match e {
-                                crate::error::KesslerError::Metadata(said) => said,
-                                other => other.to_string(),
-                            };
-                            self.artist.trouble = Some((key, said));
-                        }
-                    }
+                    break;
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => self.artist.looking = None,
+            };
+            let answer = match answer {
+                artist::Answer::SoFar(info, pictured) => {
+                    if self.artist.key == key {
+                        self.artist.info = Some(*info);
+                        self.artist.stamp += u64::from(pictured);
+                    }
+                    continue;
+                }
+                artist::Answer::Done(answer) => answer,
+            };
+            self.artist.looking = None;
+            match answer.map(|taken| *taken) {
+                Ok(artistinfo::Taken { info, pictured, recognised, summary, missing }) => {
+                    if pictured {
+                        self.artist.stamp += 1;
+                    }
+                    if let Some(why) = &missing {
+                        self.note(log::Kind::Artist, format!("{name}: {why}"));
+                    } else if !recognised {
+                        self.note(log::Kind::Artist, tr!("nichts gefunden über {}", name));
+                    } else if !summary.is_empty() {
+                        self.note(log::Kind::Artist, format!("{name}: {summary}"));
+                    }
+                    if self.artist.key == key {
+                        self.artist.info = Some(info);
+                    }
+                    self.gaps.stale = true;
+                    self.artist.trouble = missing.map(|why| (key, why, std::time::Instant::now()));
+                }
+                Err(e) => {
+                    let said = match e {
+                        crate::error::KesslerError::Metadata(said) => said,
+                        other => other.to_string(),
+                    };
+                    self.note(log::Kind::Artist, format!("{name}: {said}"));
+                    self.artist.trouble = Some((key, said, std::time::Instant::now()));
+                }
             }
         }
         if let Some((key, name, rx)) = &self.artist.picking {
@@ -262,7 +284,7 @@ impl GuiApp {
             aged.sort();
             aged.into_iter().map(|(_, name)| name).collect()
         } else {
-            everyone.filter(|name| !artistinfo::looked_up(&dir, key(name))).collect()
+            everyone.filter(|name| artistinfo::wants(&dir, key(name)) != artistinfo::Wants::Nothing).collect()
         };
         if names.is_empty() {
             self.set_status(tr!("über alle künstler:innen wurde schon gesucht"));
@@ -349,9 +371,10 @@ impl GuiApp {
     }
 
     /// `o`, for „others": the other artists into the fourth column, or
-    /// out of it again. Not in the podcasts, which have no place for them.
+    /// out of it again. Only with the library in view: they are about who is
+    /// missing from it, not about whom a station or a podcast has on.
     pub fn toggle_gaps(&mut self) {
-        if !self.showing_podcasts() {
+        if matches!(self.view_shown(), View::Music | View::Ipod) {
             self.toggle_side(Fourth::Others);
         }
     }

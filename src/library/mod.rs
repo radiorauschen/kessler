@@ -1,4 +1,5 @@
 pub mod artistinfo;
+pub mod artistjob;
 pub mod artwork;
 #[cfg(test)]
 pub mod fixtures;

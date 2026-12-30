@@ -15,16 +15,18 @@ use super::text;
 use super::columns::TrackColumn;
 use super::dither::Screen;
 use super::theme::{Brightness, Palette, Role, Theme};
+use super::app::opens_on::OpensOn;
 use super::GuiApp;
 
 mod choices;
 mod icons;
+mod navigation;
 mod pages;
 mod pictures;
 #[cfg(test)]
 mod shots;
 
-use choices::{at_of, choices, either};
+use choices::{at_of, choices, choices_under_heading, either};
 use pages::{page_row, page_row_named, saver_rows};
 pub(in crate::gui) use icons::IconPreviews;
 pub(in crate::gui) use pages::{leave_page, Page};
@@ -126,6 +128,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("[j] [k] / [↓] [↑]", "zeile hoch, runter"),
             ("[h] [l] / [←] [→]", "spalte wechseln"),
             ("[tab]", "spalte wechseln"),
+            ("[enter]", "in der navigation: element wählen, spalte öffnen"),
             ("[g] [g] / [shift] + [g]", "an den anfang, ans ende"),
             ("[shift] + [p]", "zu dem, was läuft"),
             ("[shift] + [s]", "spalte anders sortieren"),
@@ -1000,7 +1003,7 @@ fn music_folders(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
 ///
 /// Every path on a Mac starts with the same twenty characters, and they are
 /// the twenty that say the least.
-fn shorten(path: &std::path::Path) -> String {
+pub(in crate::gui) fn shorten(path: &std::path::Path) -> String {
     let text = path.display().to_string();
     let Some(home) = std::env::var_os("HOME") else {
         return text;
@@ -1055,6 +1058,8 @@ pub fn render(app: &mut GuiApp, ui: &Ui, window: Rect, m: super::theme::Metrics)
         ui.ctx().data_mut(|d| d.remove::<(Vec2, u8)>(egui::Id::unique("menu-centred-for")));
         app.forget_asked = None;
         app.backup_said = None;
+        app.report_said = None;
+        app.tidy_said = None;
         app.menu_top = None;
         if app.licenses_open || app.sets_open {
             app.licenses_open = false;
@@ -1441,7 +1446,6 @@ fn general_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
 /// after what kessler does and how it plays.
 fn sync_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     heading(ui, tr!("über cloud-ordner abgleichen"), palette);
-    explanation(ui, tr!("hält sender, podcasts, hörstand und gemerkte lieder auf dem iphone und anderen computern gleich. ohne konto, über einen ordner, den man selbst wählt."), palette);
     let sync_on = app.sync_on();
     if toggle(ui, tr!("aktivieren"), sync_on, AN_AUS, palette).clicked() {
         app.config.ui.sync_on = Some(!sync_on);
@@ -1450,13 +1454,43 @@ fn sync_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     if sync_on {
         sync_rows(app, ui, palette);
     }
+    sync_points(ui, palette);
+}
+
+/// What the abgleich takes along and what not, point by point, whether or
+/// not it is on: with more or less in the file (`crate::sync`), these words
+/// change with it, here and on the iPhone. Kept apart from „musik aufs
+/// iphone", which copies and keeps nothing alike.
+fn sync_points(ui: &mut Ui, palette: &Palette) {
+    ui.add_space(4.0);
+    point(ui, tr!("was|abgleich"), tr!("gemerkte sender in deiner reihenfolge, gefolgte podcasts, der hörstand jeder folge (stelle und ob gehört) und gemerkte lieder aus dem radio. in beide richtungen."), palette);
+    point(ui, tr!("mit wem"), tr!("jedes gerät mit kessler, das denselben ort gewählt hat: iphone, ipad und computer."), palette);
+    point(ui, tr!("wo"), tr!("jedes gerät behält seine eigene kopie. im ordner liegt nur die gemeinsame datei kessler-sync.json. kein konto, kein server."), palette);
+    point(ui, tr!("zugleich geändert"), tr!("die neueste änderung gewinnt. was entfernt ist, bleibt entfernt."), palette);
+    point(ui, tr!("nicht dabei"), tr!("musik, gemerkte und archivierte folgen, heruntergeladenes, warteschlange, hörverlauf und einstellungen."), palette);
+    point(ui, tr!("nur zum iphone"), tr!("infos über künstler:innen, wenn kessler auf dem iphone sie haben will (dort musik → künstler:innen → quelle): kessler legt sie in den ordner „künstler“ im abgleich-ordner, das iphone kopiert sie von dort. titel aufs iphone stehen unter musik. beides ist kopieren, kein abgleich."), palette);
+    ui.add_space(4.0);
+}
+
+/// One point of a short list in the menu: what it is about in the
+/// labels' tone, then the words in the faintest, wrapped under both. Closer
+/// to the next than an [`explanation`], so the points read as one block.
+fn point(ui: &mut Ui, lead: &str, words: &str, palette: &Palette) {
+    let width = ui.available_width();
+    let lead = format!("{lead}: ");
+    let (g, _) = text::prose_parts(ui, &[(&lead, palette.mid), (words, palette.faint)], Role::Label, width);
+    ui.add_space(2.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, g.size().y), egui::Sense::hover());
+    ui.painter().galley(rect.min, g, palette.faint);
+    ui.add_space(2.0);
 }
 
 /// „aufs iphone" in the right-click menu, behind its own switch: under the
 /// music, as what it sends is music, and as the iPhone keeps its side under
 /// its own music.
 fn phone_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
-    heading(ui, tr!("aufs iphone"), palette);
+    heading(ui, tr!("musik aufs iphone"), palette);
+    explanation(ui, tr!("kopiert titel von hier aufs iphone. kein abgleich, nur in eine richtung: was du auf dem iphone löschst, bleibt hier."), palette);
     let phone_on = app.to_phone_on();
     if toggle(ui, tr!("aktivieren"), phone_on, AN_AUS, palette).clicked() {
         app.config.ui.to_phone_on = Some(!phone_on);
@@ -1494,6 +1528,9 @@ fn sync_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     }
     if folder.is_some() {
         set_in(ui, |ui| {
+            if app.sync.beside.is_some() && row(ui, tr!("zu „kessler abgleich“ wechseln"), "", true, palette).clicked() {
+                app.take_sync_beside();
+            }
             let said = app.sync_said();
             if row(ui, tr!("abgleichen"), &said, !app.syncing(), palette).clicked() {
                 app.sync_now();
@@ -1503,7 +1540,10 @@ fn sync_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
             }
         });
     }
-    explanation(ui, tr!("der ordner muss sich selbst zwischen den geräten abgleichen, etwa in icloud drive oder mit syncthing."), palette);
+    if app.sync.beside.is_some() {
+        explanation(ui, tr!("in diesem ordner liegt „kessler abgleich“, dort gleicht ein anderes gerät ab. erst mit dem wechsel treffen sich beide."), palette);
+    }
+    explanation(ui, tr!("hier und auf dem iphone denselben ort wählen, der sich selbst zwischen den geräten abgleicht, etwa icloud drive oder einen ordner von syncthing. kessler legt dort den ordner „kessler abgleich“ an oder nimmt den, der schon da ist."), palette);
 
 }
 
@@ -1713,6 +1753,11 @@ fn podcasts_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.config.ui.podcast_show_archived = !app.config.ui.podcast_show_archived;
         app.save_config();
     }
+    let line = app.config.ui.podcast_heard_line;
+    if either(ui, tr!("hörstand"), [tr!("nur die zeile"), tr!("linie")], line, palette) {
+        app.config.ui.podcast_heard_line = !line;
+        app.save_config();
+    }
 
     ui.add_space(row_height());
     heading(ui, tr!("springen"), palette);
@@ -1853,6 +1898,8 @@ const SECTIONS: &[Section] = &[
     music_filters_section,
     sync_section,
     head_section,
+    navigation::navigation_section,
+    artist_info_section,
 ];
 
 /// The section „über" holds.
@@ -1886,7 +1933,7 @@ const PODCASTS: usize = 15;
 /// header's.
 const FOOT: usize = 17;
 
-/// „aufs iphone", under the music.
+/// „musik aufs iphone", under the music.
 const PHONE: usize = 18;
 
 /// „daten": what kessler keeps, and the hörverlauf.
@@ -1903,6 +1950,12 @@ const SYNC: usize = 22;
 
 /// „leiste oben", over the foot's.
 const HEAD: usize = 23;
+
+/// Where the filters stand, under „ansicht".
+const NAVIGATION: usize = 24;
+
+/// „über künstler:innen", under the music, after the library and its tags.
+const ARTIST_INFO: usize = 25;
 
 /// Whether a section has anything to say right now.
 fn shown(at: usize) -> bool {
@@ -1922,9 +1975,9 @@ fn shown(at: usize) -> bool {
 /// gone with them.
 pub(in crate::gui) const TABS: &[(&str, &[usize])] = &[
     ("allgemein", &[GENERAL, PLAYBACK, SYNC, LASTFM, 4, RESET]),
-    ("darstellung", &[2, 3, HEAD, FOOT, MENUBAR]),
+    ("darstellung", &[2, NAVIGATION, 3, HEAD, FOOT, MENUBAR]),
     ("seitenspalten", &[SIDES]),
-    ("musik", &[MUSIC_FILTERS, 0, 1, PHONE, ARTISTS, ALBUMS, TRACKS]),
+    ("musik", &[MUSIC_FILTERS, 0, 1, ARTIST_INFO, PHONE, ARTISTS, ALBUMS, TRACKS]),
     ("radio", &[RADIO]),
     ("podcasts", &[PODCASTS]),
     ("ipod", &[IPOD]),
@@ -2365,8 +2418,6 @@ fn library_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
             }
         }
     });
-
-    artist_info_rows(app, ui, palette);
 }
 
 /// Filling in what the files do not say: covers, years, genres.
@@ -2437,12 +2488,8 @@ fn look_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         let ctx = ui.ctx().clone();
         app.apply_theme(&ctx, app.theme, HALVES[i]);
     }
-    let said = if !app.config.ui.cover_dither {
-        tr!("im original")
-    } else {
-        crate::lang::t(Screen::from_name(&app.config.ui.dither_method).name())
-    };
-    page_row(app, ui, Page::Pictures, said, palette);
+    let said = pictures::said(&app.config.ui);
+    page_row(app, ui, Page::Pictures, &said, palette);
     page_row(app, ui, Page::Type, app.typeface.clone().as_deref().map_or("", crate::lang::t), palette);
     page_row(app, ui, Page::Icon, super::appicon::Motif::from_name(&app.config.ui.icon).said(), palette);
     const BARS: [&str; 3] = ["wie die liste", "leicht", "deutlich"];
@@ -2559,11 +2606,6 @@ fn motion_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     let all_columns = app.config.ui.all_columns;
     if toggle(ui, tr!("alle spalten nebeneinander"), all_columns, AN_AUS, palette).clicked() {
         app.config.ui.all_columns = !all_columns;
-        app.save_config();
-    }
-    let apart = app.config.ui.filters_apart;
-    if toggle(ui, tr!("filter in eigener spalte (beta)"), apart, AN_AUS, palette).clicked() {
-        app.config.ui.filters_apart = !apart;
         app.save_config();
     }
     let fade = app.config.ui.view_fade;
@@ -2710,8 +2752,13 @@ fn menubar_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         touch_bar_rows(app, ui, palette);
         return;
     }
-    let named = if cfg!(target_os = "linux") { tr!("systemleiste") } else { tr!("menüleiste") };
+    let (named, said) = if cfg!(target_os = "linux") {
+        (tr!("symbol in der systemleiste"), tr!("im panel deines desktops, bei den anderen symbolen"))
+    } else {
+        (tr!("symbol in der menüleiste"), tr!("oben rechts in der mac-menüleiste"))
+    };
     heading(ui, named, palette);
+    explanation(ui, said, palette);
     let mode = super::menubar::Mode::from_name(&app.config.ui.menubar);
     if toggle(ui, "anzeige", mode != super::menubar::Mode::Off, AN_AUS, palette).clicked() {
         app.config.ui.menubar = mode.next().name().to_string();
@@ -2893,33 +2940,16 @@ fn font_weight_row(app: &mut GuiApp, ui: &mut Ui, palette: &Palette, least: f32,
 /// in the tab, as the podcasts' are in theirs and as every view has them on
 /// the phone.
 fn music_filters_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
-    heading(ui, tr!("filter"), palette);
+    heading(ui, tr!("navigationselemente"), palette);
 
-    if toggle(ui, tr!("alle"), app.config.ui.show_all_artists, AN_AUS, palette).clicked() {
+    if toggle(ui, tr!("alle alben"), app.config.ui.show_all_artists, AN_AUS, palette).clicked() {
         app.config.ui.show_all_artists = !app.config.ui.show_all_artists;
         app.save_config();
     }
 
-    let recent = app.config.ui.show_recent;
-    if toggle(ui, tr!("zuletzt hinzugefügt"), recent, AN_AUS, palette).clicked() {
-        app.config.ui.show_recent = !recent;
-        app.save_config();
-        if recent && app.showing_recent() {
-            app.artist_index = app.home_row();
-            if let Err(e) = app.reload_dependent() {
-                app.set_status(format!("{e}"));
-            }
-        }
-    }
-
-    if recent {
-        set_in(ui, |ui| {
-            let on_recent = app.config.ui.start_on_recent;
-            if either(ui, tr!("beim öffnen zeigen"), [tr!("alle"), tr!("zuletzt hinzugefügt")], on_recent, palette) {
-                app.config.ui.start_on_recent = !on_recent;
-                app.save_config();
-            }
-        });
+    if toggle(ui, tr!("zuletzt hinzugefügt"), app.config.ui.show_recent, AN_AUS, palette).clicked() {
+        app.config.ui.show_recent = !app.config.ui.show_recent;
+        leave_hidden_music_row(app);
     }
 
     if toggle(ui, tr!("zuletzt gehört"), app.config.ui.show_heard, AN_AUS, palette).clicked() {
@@ -2940,28 +2970,32 @@ fn music_filters_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.config.ui.show_genres = !app.config.ui.show_genres;
         leave_hidden_music_row(app);
     }
+
+    opening_rows(app, ui, palette);
 }
 
-/// After a row over the artists was switched on or off: read the columns
-/// anew, from home where the row shown is the one that went — they would go on
-/// showing a row nobody can see.
-fn leave_hidden_music_row(app: &mut GuiApp) {
-    use crate::gui::ArtistRow;
-    app.save_config();
-    let ui = &app.config.ui;
-    let gone = match ArtistRow::at(app.artist_index) {
-        ArtistRow::Heard => !ui.show_heard,
-        ArtistRow::Unheard => !ui.show_unheard,
-        ArtistRow::Compilations => !ui.show_compilations,
-        ArtistRow::Genres => !ui.show_genres,
-        ArtistRow::All | ArtistRow::Recent | ArtistRow::Named(_) => false,
-    };
-    if gone {
-        app.artist_index = app.home_row();
-        app.album_index = 0;
-        app.track_index = 0;
+/// Where the window opens, among the rows switched on above it. A field of its
+/// own, not hung off one of them: it is about all of them. Takes effect the
+/// next time: changing where the window *is* belongs to the column itself.
+fn opening_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    let offered = OpensOn::offered(&app.config.ui);
+    if offered.len() < 2 {
+        return;
     }
-    if let Err(e) = app.reload_all() {
+    ui.add_space(row_height());
+    heading(ui, tr!("beim öffnen zeigen"), palette);
+    let words: Vec<&str> = offered.iter().map(|on| on.said()).collect();
+    let at = at_of(&offered, OpensOn::of(&app.config.ui), 0);
+    if let Some(i) = choices_under_heading(ui, &words, at, palette) {
+        offered[i].keep(&mut app.config.ui);
+        app.save_config();
+    }
+}
+
+/// After a row over the artists was switched on or off.
+fn leave_hidden_music_row(app: &mut GuiApp) {
+    app.save_config();
+    if let Err(e) = app.leave_hidden_music_row() {
         app.set_status(format!("{e}"));
     }
 }
@@ -2969,7 +3003,7 @@ fn leave_hidden_music_row(app: &mut GuiApp) {
 /// The views over the podcasts, each on or off. One switched off while it is
 /// the one shown gives way to the newest.
 fn podcast_filters(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
-    heading(ui, tr!("filter"), palette);
+    heading(ui, tr!("navigationselemente"), palette);
     if toggle(ui, tr!("neueste"), app.config.ui.podcast_newest, AN_AUS, palette).clicked() {
         app.config.ui.podcast_newest = !app.config.ui.podcast_newest;
         app.save_config();
@@ -2995,7 +3029,7 @@ fn podcast_filters(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
 /// The rows over the stations, each on or off, first in the tab as the other
 /// views have theirs.
 fn radio_filters(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
-    heading(ui, tr!("filter"), palette);
+    heading(ui, tr!("navigationselemente"), palette);
     let set = &mut app.config.ui;
     let mut turned = false;
     for (name, on) in [
@@ -3027,7 +3061,7 @@ fn artists_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
         app.save_config();
     }
     let bar = app.config.ui.artist_letter_bar;
-    if toggle(ui, tr!("buchstabenleiste (beta)"), bar, AN_AUS, palette).clicked() {
+    if toggle(ui, tr!("buchstabenleiste"), bar, AN_AUS, palette).clicked() {
         app.config.ui.artist_letter_bar = !bar;
         app.save_config();
     }
@@ -3158,6 +3192,8 @@ fn track_column_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
 fn ipod_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
     let refusal = app.attached.as_ref().map(|a| a.refusal.clone());
     if refusal.is_none() {
+        app.report_said = None;
+        app.tidy_said = None;
         heading(ui, "ipod", palette);
         row(ui, tr!("gerät"), tr!("nicht angeschlossen"), false, palette);
         connect_row(app, ui, palette);
@@ -3200,7 +3236,14 @@ fn ipod_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
                 {
                     app.backup_device();
                 }
+                tidy_row(app, ui, palette);
             }
+        }
+        if row(ui, tr!("bericht"), tr!("speichern"), true, palette).clicked() {
+            app.save_device_report();
+        }
+        if let Some(said) = &app.report_said {
+            explanation(ui, said, palette);
         }
 
         if row(ui, tr!("auswerfen"), tr!("jetzt"), true, palette).clicked() {
@@ -3210,6 +3253,30 @@ fn ipod_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
                 Err(e) => app.set_status(format!("{e}")),
             }
         }
+    }
+}
+
+/// The files on the iPod its database does not list, taken off. It deletes, so
+/// the first click asks and the second, soon after, does it.
+fn tidy_row(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    let asking = egui::Id::unique("menu-tidy-asking");
+    let now = ui.input(|i| i.time);
+    let asked = ui.data(|d| d.get_temp::<f64>(asking)).is_some_and(|at| now - at < 5.0);
+    if asked {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    let word = if asked { tr!("sicher? noch einmal klicken") } else { tr!("jetzt") };
+    if row(ui, tr!("aufräumen"), word, true, palette).clicked() {
+        if asked {
+            ui.data_mut(|d| d.remove::<f64>(asking));
+            app.tidy_device();
+        } else {
+            ui.data_mut(|d| d.insert_temp(asking, now));
+            app.tidy_said = None;
+        }
+    }
+    if let Some(said) = &app.tidy_said {
+        explanation(ui, said, palette);
     }
 }
 
@@ -3605,19 +3672,21 @@ const CARET_ROOM: f32 = 3.0;
 /// run that gathers it for everyone, and the way out as pages. Not under
 /// „über", which is about the program, not the people in it.
 ///
-/// Under „bibliothek", as three rows rather than a section of their own: what
-/// is gathered about the artists is part of the library. The first names what it is about; the two after it are set in under it. The
+/// A section of its own after „idtags ergänzen": gathered from the same
+/// sources as the years and genres, but kept beside the files, not written
+/// into them, so it is neither quite the library nor its tags. Named as the
+/// data's row is, not „künstler:innen", which heads the column's settings
+/// further down the same tab. The
 /// other artists column has no row: it opens with `o` as the queue opens with
 /// `w`, and the menu is not where columns are opened.
-fn artist_info_rows(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+fn artist_info_section(app: &mut GuiApp, ui: &mut Ui, palette: &Palette) {
+    heading(ui, tr!("über künstler:innen"), palette);
     let running = app.artist_hunt.as_ref().map(|h| (h.asked, h.total, h.again));
     artist_hunt_row(app, ui, palette, running, false);
-    set_in(ui, |ui| {
-        artist_hunt_row(app, ui, palette, running, true);
-        if row(ui, tr!("exportieren"), tr!("als markdown…"), app.exporting_artists.is_none(), palette).clicked() {
-            app.export_artists();
-        }
-    });
+    artist_hunt_row(app, ui, palette, running, true);
+    if row(ui, tr!("exportieren"), tr!("als markdown…"), app.exporting_artists.is_none(), palette).clicked() {
+        app.export_artists();
+    }
 }
 
 /// One of the two searches for what is known about the artists: those never
@@ -3632,7 +3701,7 @@ fn artist_hunt_row(
     let (label, idle) = if again {
         (tr!("aktualisieren"), tr!("alle neu suchen…"))
     } else {
-        (tr!("über künstler:innen"), tr!("fehlende suchen…"))
+        (tr!("ergänzen"), tr!("fehlende suchen…"))
     };
     let (said, open) = match running {
         Some((asked, total, which)) if which == again => (
@@ -4580,7 +4649,7 @@ pub fn data_sheet(app: &mut GuiApp, ui: &Ui, window: Rect, m: super::theme::Metr
         ui.ctx().data_mut(|d| d.remove::<f32>(tallest_id));
         return;
     };
-    use super::data::{asked_words, heard_lines, known_lines, song_lines, DataSheet};
+    use super::data::{heard_lines, known_lines, song_lines, DataSheet};
     let palette = app.palette;
     let ctx = ui.ctx().clone();
 
@@ -4609,8 +4678,8 @@ pub fn data_sheet(app: &mut GuiApp, ui: &Ui, window: Rect, m: super::theme::Metr
             DataSheet::Songs => app.weighed.as_ref().map(|w| song_lines(&w.songs, today)).unwrap_or_default(),
             DataSheet::Artists => app.weighed.as_ref().map(|w| known_lines(&w.known)).unwrap_or_default(),
         };
-        let words = asked_words(&query);
-        let answers: Vec<bool> = all.iter().map(|l| l.answers(&words)).collect();
+        let sought = crate::db::sought::Sought::new(&query);
+        let answers: Vec<bool> = all.iter().map(|l| l.answers(&sought)).collect();
         app.data_shown = Some(super::data::Shown {
             sheet: which,
             asked: query.clone(),

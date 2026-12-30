@@ -493,15 +493,15 @@ pub fn usb_trace(mount_point: &Path) -> Vec<String> {
     said.push(match found {
         Some(Usb { vendor, product, serial }) => {
             let serial = match serial {
-                Some(serial) => format!(" · seriennummer {serial}"),
+                Some(serial) => format!(" · serial number {serial}"),
                 None => String::new(),
             };
             match (vendor, generation_for_usb(product)) {
                 (0x05AC, Some(generation)) => format!("usb {vendor:04x}:{product:04x} → {}{serial}", generation.label()),
-                _ => format!("usb {vendor:04x}:{product:04x} — keine generation dazu bekannt{serial}"),
+                _ => format!("usb {vendor:04x}:{product:04x} — no generation known for it{serial}"),
             }
         }
-        None => "keine usb-kennung gefunden".into(),
+        None => "no usb numbers found".into(),
     });
     said
 }
@@ -518,7 +518,7 @@ fn usb_lookup(mount_point: &Path, said: &mut Vec<String>) -> Option<Usb> {
         let at = parts.next()?.replace("\\040", " ");
         (at.trim_end_matches('/') == wanted.trim_end_matches('/')).then(|| device.to_string())
     });
-    said.push(format!("eingehängt von: {}", device.as_deref().unwrap_or("nicht in /proc/mounts")));
+    said.push(format!("mounted from: {}", device.as_deref().unwrap_or("not in /proc/mounts")));
     let name = Path::new(&device?).file_name()?.to_owned();
     let mut at = std::fs::canonicalize(Path::new("/sys/class/block").join(name)).ok()?;
     said.push(format!("in /sys: {}", at.display()));
@@ -531,7 +531,7 @@ fn usb_lookup(mount_point: &Path, said: &mut Vec<String>) -> Option<Usb> {
             return Some(Usb { vendor, product, serial });
         }
         if !at.pop() || at.as_os_str().len() <= "/sys".len() {
-            said.push("kein usb-gerät darüber".into());
+            said.push("no usb device above it".into());
             return None;
         }
     }
@@ -548,17 +548,17 @@ fn usb_lookup(mount_point: &Path, said: &mut Vec<String>) -> Option<Usb> {
     let bus = plist_string_after_key(&plist, "BusProtocol");
     said.push(format!(
         "diskutil: {} · {}",
-        disk.as_deref().unwrap_or("keine platte"),
-        bus.as_deref().unwrap_or("bus unbekannt")
+        disk.as_deref().unwrap_or("no disk"),
+        bus.as_deref().unwrap_or("bus unknown")
     ));
     let disk = disk?;
     let tree = std::process::Command::new("/usr/sbin/ioreg").args(["-r", "-c", "IOUSBHostDevice", "-l", "-w0"]).output().ok()?;
     let tree = String::from_utf8_lossy(&tree.stdout);
     let found = usb_in_ioreg(&tree, &disk);
     said.push(match found {
-        Some(_) => format!("in ioreg: {disk} gefunden"),
-        None if tree.contains(&format!("\"BSD Name\" = \"{disk}\"")) => format!("in ioreg: {disk} ohne usb-kennung davor"),
-        None => format!("in ioreg: kein usb-gerät mit {disk}"),
+        Some(_) => format!("in ioreg: {disk} found"),
+        None if tree.contains(&format!("\"BSD Name\" = \"{disk}\"")) => format!("in ioreg: {disk} without usb numbers before it"),
+        None => format!("in ioreg: no usb device with {disk}"),
     });
     found
 }
@@ -594,7 +594,7 @@ fn usb_in_ioreg(tree: &str, disk: &str) -> Option<Usb> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn usb_lookup(_mount_point: &Path, said: &mut Vec<String>) -> Option<Usb> {
-    said.push("auf diesem system nicht gefragt".into());
+    said.push("not asked on this system".into());
     None
 }
 
@@ -606,9 +606,9 @@ pub fn device_files(mount_point: &Path) -> String {
         Ok(entries) => {
             let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             names.sort();
-            if names.is_empty() { "leer".into() } else { names.join(", ") }
+            if names.is_empty() { "empty".into() } else { names.join(", ") }
         }
-        Err(_) => "kein ordner iPod_Control/Device".into(),
+        Err(_) => "no folder iPod_Control/Device".into(),
     }
 }
 

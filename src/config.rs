@@ -118,7 +118,9 @@ pub struct UiConfig {
     pub artist_letters: bool,
     /// The letter bar: the register's letters in the gap beside the artist
     /// column, while the pointer is there; a letter brings its names to the
-    /// top. A beta, off.
+    /// top. On for a first start; unsaid in an older file, off, as it was
+    /// then.
+    #[serde(default)]
     pub artist_letter_bar: bool,
     /// Whether the head of the artists' column says how many artists there
     /// are, at its right — as the podcasts' column says how many it holds.
@@ -209,6 +211,10 @@ pub struct UiConfig {
     /// Whether the episodes archived stand in the lists, greyed, or are left
     /// out; and whether archiving one lets go of its file.
     pub podcast_show_archived: bool,
+    /// How far an episode was heard as a thin line under its picture in the
+    /// lists, besides the words under its title — or only
+    /// the words. On.
+    pub podcast_heard_line: bool,
     /// Which of the views stand over the podcasts in their first column:
     /// „neueste", „offen", „heruntergeladen" and „gemerkt". All of them; the
     /// last only once something is kept.
@@ -294,8 +300,14 @@ pub struct UiConfig {
     pub show_all_artists: bool,
     /// Whether the window opens on „zuletzt" — the newest records — rather
     /// than on the whole library. On by default: what came in last is what
-    /// somebody opening the program most often wants to hear.
+    /// somebody opening the program most often wants to hear. Read only while
+    /// `opens_on` says nothing, and written beside it, so that a kessler that
+    /// knows only this one opens as near to the choice as it can.
     pub start_on_recent: bool,
+    /// Which row over the names the window opens on, by its word — see
+    /// `gui::app::opens_on::OpensOn`. Empty, or a word nobody knows:
+    /// `start_on_recent` decides.
+    pub opens_on: String,
     /// Whether the lists have the fourth column, in place of the queue.
     /// `u` swaps them in, `w` swaps the queue back.
     pub show_lists: bool,
@@ -401,6 +413,10 @@ pub struct UiConfig {
     /// podcasts — stand in a column of their own before every other, in a
     /// window wide enough for one more. A beta, off.
     pub filters_apart: bool,
+    /// Whether they stand over the head of the list they belong to, where they
+    /// have no column of their own, rather than between it and the names: then
+    /// they scroll away, and the head stays at the top. Off.
+    pub filters_over_head: bool,
     /// How wide that column is, as a share of the row; none for its own
     /// width.
     pub filters_share: Option<f32>,
@@ -716,7 +732,7 @@ impl Default for UiConfig {
             track_columns: vec!["nr".into(), "jahr".into(), "genre".into(), "bitrate".into(), "länge".into()],
             artist_counts: false,
             artist_letters: true,
-            artist_letter_bar: false,
+            artist_letter_bar: true,
             artist_total: false,
             albums_in_tracks: true,
             compilations_whole: true,
@@ -744,6 +760,7 @@ impl Default for UiConfig {
             podcast_ahead: 10,
             podcast_keep: "gehört".into(),
             podcast_show_archived: true,
+            podcast_heard_line: true,
             podcast_newest: true,
             podcast_open: true,
             podcast_fetched: true,
@@ -777,9 +794,11 @@ impl Default for UiConfig {
             show_recent: true,
             show_all_artists: true,
             start_on_recent: true,
+            opens_on: String::new(),
             show_lists: false,
             all_columns: false,
             filters_apart: false,
+            filters_over_head: false,
             filters_share: None,
             genres_share: None,
             playing_at: "kompakt".to_string(),
@@ -1136,6 +1155,15 @@ mod tests {
         assert_eq!(old.ui.to_phone_on, None);
     }
 
+    /// A config that still names a row over the artists there is no more, the
+    /// lists', reads with everything else said in it kept.
+    #[test]
+    fn a_config_with_the_lists_row_still_reads() {
+        let old: Config = toml::from_str("[ui]\nshow_genres = true\nshow_list_row = true\nshow_lists = true\n").unwrap();
+        assert!(old.ui.show_genres && old.ui.show_lists);
+        assert!(!toml::to_string(&old).unwrap().contains("show_list_row"));
+    }
+
     /// What a first start looks like.
     #[test]
     fn a_first_start_has_the_chosen_defaults() {
@@ -1182,6 +1210,21 @@ mod tests {
         assert_eq!((unsaid.ui.muto_cuts.as_str(), unsaid.ui.one_cut), ("regular", false));
         let screen: Config = toml::from_str("[ui]\nmuto_cuts = \"screen\"\n").unwrap();
         assert_eq!((screen.ui.muto_cuts.as_str(), screen.ui.one_cut), ("screen", false));
+    }
+
+    /// The letter bar is there on a first start. A file from before it says
+    /// nothing about it and keeps it off, as it was; one that says either
+    /// keeps what it says, also once written again.
+    #[test]
+    fn the_letter_bar_is_on_at_first_and_off_in_old_files() {
+        let read = |file: &str| toml::from_str::<Config>(file).unwrap();
+        let again = |config: &Config| read(&toml::to_string(config).unwrap());
+        assert!(again(&Config::default()).ui.artist_letter_bar);
+        let unsaid = read("[ui]\nradio = true\n");
+        assert!(!unsaid.ui.artist_letter_bar && !again(&unsaid).ui.artist_letter_bar);
+        assert!(unsaid.ui.artist_letters, "the register stays as it was");
+        assert!(!read("[ui]\nartist_letter_bar = false\n").ui.artist_letter_bar);
+        assert!(read("[ui]\nartist_letter_bar = true\n").ui.artist_letter_bar);
     }
 
     /// A key the settings no longer have is passed over, not refused: an

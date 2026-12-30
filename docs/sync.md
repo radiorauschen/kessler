@@ -14,8 +14,33 @@ Radio.
 
 - mac/linux: `sync_folder` in den Einstellungen (menü → allgemein → über cloud-ordner abgleichen),
   z. B. `~/Library/Mobile Documents/com~apple~CloudDocs/kessler`.
-- iphone: menü → kessler → über cloud-ordner abgleichen → ordner wählen (über die Dateien-App,
+- iphone: menü → kessler → über cloud-ordner abgleichen → abgleich-ordner wählen (über die Dateien-App,
   derselbe Ordner in iCloud Drive). Die App merkt ihn sich als Lesezeichen.
+
+Gewählt wird nur der **Ort** (etwa iCloud Drive), auf allen Geräten derselbe;
+den Ordner darin findet kessler selbst, überall nach denselben Regeln
+(`SyncPlace` auf dem iPhone, `sync::settle` auf mac/linux), die erste gilt:
+
+1. Heisst der gewählte Ordner „kessler abgleich“ (gross oder klein), ist er
+   es selbst.
+2. Ein Unterordner „kessler abgleich“, in dem `kessler-sync.json` liegt (auch
+   als `.kessler-sync.json.icloud`, noch in der Cloud). Er geht einer Datei im
+   Ort selbst vor: die stammt von einem kessler desktop bis 1.5.595, das den
+   gewählten Ordner nahm, wie er war.
+3. Liegt die Datei im gewählten Ordner, ist er es selbst.
+4. Ein anderer Unterordner mit der Datei, der erste nach dem Namen, gleich wie
+   er heisst. Links zählen nicht.
+5. Der Unterordner „kessler abgleich“, auch ohne Datei.
+6. Ist der gewählte Ordner leer (ausser Verstecktem) und nicht iCloud Drive
+   selbst (`com~apple~CloudDocs`) oder „Auf meinem iPhone“ (`File Provider
+   Storage`), ist er es selbst.
+7. Sonst legt kessler „kessler abgleich“ darin an, in jeder Sprache so.
+
+Ein schon gewählter Ordner bleibt, wie er ist. Liegt darin ein „kessler
+abgleich“ mit einer Datei (das iPhone war zuerst da, ein älteres kessler
+desktop nahm danach denselben Ort), bietet mac/linux im Menü an, dorthin zu
+wechseln; die alte Datei bleibt liegen. Auf dem iPhone wird der Ordner
+der App selbst nicht genommen: ihn sieht kein anderes Gerät.
 
 Im selben Ordner liegen neben `kessler-sync.json` der Ordner `zum iphone`
 (siehe „Musik aufs iPhone“), der Ordner `künstler` (siehe „Künstler:innen
@@ -189,6 +214,12 @@ Reihenfolge der Sender, wann sie zuletzt geändert wurde.
 3. Gewinnt ein „da“ aus der Datei über einen eigenen Eintrag, werden seine
    Felder übernommen — leere oder fehlende Felder der Datei überschreiben aber
    nichts, was man selbst weiss (das iPhone kennt z. B. `codec` nicht).
+   Heisst ein **Podcast** auf beiden Seiten bei gleichem `changed` anders
+   (Titel, Autor, Bild), gilt die Datei: umbenennen kann ihn niemand, und
+   behielte jede Seite ihre Worte, schrieben sie die Datei ewig abwechselnd.
+   Titel und Autor werden beim Lesen von Zeichen wie `&amp;` befreit, die
+   ältere Ausgaben stehen liessen; nur deshalb wird die Datei nicht neu
+   geschrieben.
 4. Folgen: je `audio` gewinnt der Eintrag mit dem größeren `changed`, ganz
    (Stelle und gehört zusammen). Grabsteine gibt es hier nicht: eine Folge
    von vorn und ungehört ist `place: 0, heard: false`. Einträge, deren
@@ -295,8 +326,9 @@ eigenen Ordner; die Bilder darin stammen, woher kessler desktop sie hat
 gezeigt, nie weitergegeben. Ist es auf dem iPhone aus (Vorgabe), fragt das
 iPhone wie bisher selbst MusicBrainz und Wikipedia und nennt die Quelle.
 
-Eingeschaltet wird es auf dem iPhone (menü → kessler → über cloud-ordner abgleichen →
-künstler:innen). Das iPhone sagt es in der Datei:
+Eingeschaltet wird es auf dem iPhone (menü → musik → künstler:innen →
+quelle: aus kessler desktop; das Menü sagt dort, wie es herkommt). Das iPhone
+sagt es in der Datei:
 
 ```json
 "iphone": { "changed": 1764230000, "has": { … }, "artists": true }
@@ -322,6 +354,8 @@ Sammlung etwas geändert hat). Das iPhone schreibt in diesen Ordner nie.
     {
       "name": "Coil",
       "kind": "gruppe",
+      "jobs": [ "Q486748" ],
+      "form": "f",
       "origin": "london",
       "active": "1982–2004",
       "disambiguation": "",
@@ -341,6 +375,11 @@ Sammlung etwas geändert hat). Das iPhone schreibt in diesen Ordner nie.
   findet die Künstler:in ohne Gross-/Kleinschreibung und Akzente.
 - `kind`, `origin`, `active`, `style`: das eigene Wort aus kessler desktop,
   wo eins eingetragen ist, sonst das gefundene. `note` die eigene Notiz.
+- `jobs`, `form` nur bei Personen: was sie machen, als Nummern der Berufe
+  bei Wikidata (P106, höchstens 60, auch die ohne Musik), und wie sie
+  angesprochen werden (`f`, `m`, sonst nicht da). Das iPhone hat die Worte
+  selbst, in seiner Sprache, und sagt sie statt „person“; es nimmt nur `Q`
+  und Ziffern.
 - `about` je Sprache ein Text und woher er ist (`wikipedia`, `last.fm`);
   das iPhone zeigt den in seiner Sprache, sonst den ersten. Ist er aus der
   Wikipedia, steht darunter weiter „aus der wikipedia · cc by-sa 4.0“.
@@ -375,7 +414,7 @@ und Bilder, nie etwas, das ausgeführt oder als Pfad genommen würde:
 ## Musik im WLAN (beta)
 
 Statt über den Ordner geht „aufs iphone“ auch direkt im Heimnetz (Mac/Linux:
-menü → musik → aufs iphone → weg: wlan (beta); iPhone: menü → musik →
+menü → musik → musik aufs iphone → weg: wlan (beta); iPhone: menü → musik →
 im wlan). Dann wird nichts kopiert. Seit **Format 3** (TXT `v=3`):
 
 - **Verschlüsselt.** Jede Verbindung läuft über TLS 1.3. Wer im WLAN mithört,

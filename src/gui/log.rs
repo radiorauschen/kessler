@@ -50,10 +50,15 @@ pub enum Kind {
     /// The podcasts: followed, fetched, let go of, archived, new episodes, a
     /// feed that would not answer.
     Podcast,
+    /// The iPhone: titles made ready for it or fetched by it, one paired.
+    Phone,
+    /// The abgleich with kessler on other machines: what it brought and took
+    /// away, and why it could not be done.
+    Sync,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Scrobble,
         Kind::Lastfm,
         Kind::Tag,
@@ -66,6 +71,8 @@ impl Kind {
         Kind::Artist,
         Kind::Radio,
         Kind::Podcast,
+        Kind::Phone,
+        Kind::Sync,
     ];
 
     /// The word, in the window and in the file.
@@ -83,6 +90,8 @@ impl Kind {
             Kind::Artist => "künstler:in",
             Kind::Radio => "radio",
             Kind::Podcast => "podcast",
+            Kind::Phone => "iphone",
+            Kind::Sync => "abgleich",
         }
     }
 
@@ -104,7 +113,7 @@ pub struct Entry {
 pub struct Log {
     entries: VecDeque<Entry>,
     path: Option<PathBuf>,
-    /// Lines written to the file since it was last cut back.
+    /// Lines the file holds beyond those kept.
     appended: usize,
 }
 
@@ -132,20 +141,20 @@ fn parse(line: &str) -> Option<Entry> {
 
 impl Log {
     /// The log kept at `path`, read back — the last [`KEEP`] of it. A file
-    /// that is not there, or cannot be read, is an empty log.
+    /// that is not there, or cannot be read, is an empty log; one with a
+    /// broken character in it loses that character and nothing else.
     pub fn open(path: &Path) -> Self {
-        let mut entries: VecDeque<Entry> = std::fs::read_to_string(path)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(parse)
-            .collect();
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        let lines = text.lines().count();
+        let mut entries: VecDeque<Entry> = text.lines().filter_map(parse).collect();
         while entries.len() > KEEP {
             entries.pop_front();
         }
         Self {
+            appended: lines - entries.len(),
             entries,
             path: Some(path.to_path_buf()),
-            appended: 0,
         }
     }
 
@@ -183,7 +192,10 @@ impl Log {
             all.push_str(&line(entry));
             all.push('\n');
         }
-        let _ = std::fs::write(path, all);
+        let part = path.with_extension("part");
+        if std::fs::write(&part, all).is_err() || std::fs::rename(&part, path).is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -195,10 +207,6 @@ impl Log {
         self.entries.clear();
         self.appended = 0;
         self.rewrite();
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     /// The whole log as Markdown, to be sent or kept: a heading, then a day to
@@ -214,7 +222,7 @@ impl Log {
                 day = Some(date);
             }
             let text = entry.text.replace(['\n', '\r'], " ");
-            out.push_str(&format!("- {} `{}` {}\n", time(entry.at).trim_start(), entry.kind.word(), text));
+            out.push_str(&format!("- {} `{}` {}\n", time(entry.at).trim_start(), crate::lang::t(entry.kind.word()), text));
         }
         out
     }
@@ -266,8 +274,8 @@ mod tests {
         log.add(Kind::Scrobble, "cluster — rosa");
         assert_eq!(Log::open(&path).len(), 1);
         log.clear();
-        assert!(log.is_empty());
-        assert!(Log::open(&path).is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(Log::open(&path).len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -310,6 +318,33 @@ mod tests {
         let lines = std::fs::read_to_string(&path).unwrap().lines().count();
         assert!(lines <= KEEP * 2, "the file grew to {lines} lines");
         assert_eq!(Log::open(&path).len(), KEEP);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file is cut back over many short sessions as over one long one, and
+    /// a broken character in it costs no other line.
+    #[test]
+    fn the_file_does_not_grow_from_session_to_session() {
+        let dir = std::env::temp_dir().join(format!("kessler-log-sessions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("log.txt");
+        for session in 0..12 {
+            let mut log = Log::open(&path);
+            for n in 0..(KEEP / 3) {
+                log.add(Kind::Podcast, format!("{session} {n}"));
+            }
+        }
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert!(lines <= KEEP * 2, "the file grew to {lines} lines");
+        assert_eq!(Log::open(&path).len(), KEEP);
+
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend(b"2026-09-25 14:02:11\tradio\tnts \xff 1\n");
+        std::fs::write(&path, bytes).unwrap();
+        let log = Log::open(&path);
+        assert_eq!(log.len(), KEEP);
+        assert_eq!(log.nth_newest(0).unwrap().kind, Kind::Radio);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

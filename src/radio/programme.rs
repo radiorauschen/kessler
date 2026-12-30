@@ -427,9 +427,9 @@ pub fn picture_path(url: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Fetch a show's picture on a thread of its own, unless it is kept.
-fn fetch_picture(url: &str) {
+fn fetch_picture(url: &str, station: &str) {
     let Some(path) = picture_path(url) else { return };
-    if path.exists() {
+    if path.exists() || !crate::net::reachable_from(station, url) {
         return;
     }
     let url = url.to_string();
@@ -538,7 +538,7 @@ impl Programme {
         }
         self.coming = shows.into_iter().filter(|s| s.end > now).collect();
         for show in self.coming.iter().take(2) {
-            fetch_picture(&show.picture);
+            fetch_picture(&show.picture, &self.url);
         }
     }
 

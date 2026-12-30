@@ -7,6 +7,9 @@
 //! missing or left over — and, with the library beside it, what the next sync
 //! would do about it. Names of artists and albums are in it; nothing else of
 //! the library, and no paths outside the device.
+//!
+//! In English whatever language the window speaks: whoever sends it along
+//! should be able to read what they send, and so should whoever gets it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -20,11 +23,11 @@ use super::IpodDevice;
 /// The index fields a master playlist should carry, with what the menu
 /// built from each is called.
 const INDICES: [(u32, &str); 5] = [
-    (0x03, "titel"),
-    (0x04, "alben"),
-    (0x05, "künstler:innen"),
+    (0x03, "titles"),
+    (0x04, "albums"),
+    (0x05, "artists"),
     (0x07, "genres"),
-    (0x12, "komponist:innen"),
+    (0x12, "composers"),
 ];
 
 /// How many names a list in the report shows before it says how many more.
@@ -34,33 +37,33 @@ const SHOWN: usize = 40;
 /// would do now, where there is a library to plan with.
 pub fn write(device: &IpodDevice, info: &DeviceInfo, db: &ItunesDb, plan: Option<&SyncPlan>) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "kessler {} — ipod-bericht", crate::VERSION_SHOWN);
-    let _ = writeln!(out, "geschrieben: {}", now());
+    let _ = writeln!(out, "kessler {} — ipod report", crate::VERSION_SHOWN);
+    let _ = writeln!(out, "written: {}", now());
     out.push('\n');
 
-    let _ = writeln!(out, "## gerät");
-    let _ = writeln!(out, "laufwerk: {}", device.name);
-    let _ = writeln!(out, "modell: {} ({})", info.generation.label(), info.model_number.as_deref().unwrap_or("ohne nummer"));
+    let _ = writeln!(out, "## device");
+    let _ = writeln!(out, "drive: {}", device.name);
+    let _ = writeln!(out, "model: {} ({})", info.generation.label(), info.model_number.as_deref().unwrap_or("no number"));
     let _ = writeln!(
         out,
-        "schreiben: {}",
+        "writing: {}",
         match info.writable() {
-            Ok(()) => "ja".to_string(),
-            Err(why) => format!("nein — {why}"),
+            Ok(()) => "yes".to_string(),
+            Err(why) => format!("no — {why}"),
         }
     );
     if info.checksum() == super::device_info::Checksum::Hash58 {
         let _ = writeln!(
             out,
-            "signatur: hash58 (beta) — firewire-guid {}",
+            "signature: hash58 (beta) — firewire-guid {}",
             match info.guid {
-                Some((guid, from)) => format!("{} aus {from}", guid.iter().map(|b| format!("{b:02X}")).collect::<String>()),
-                None => "nicht gefunden".into(),
+                Some((guid, from)) => format!("{} from {from}", guid.iter().map(|b| format!("{b:02X}")).collect::<String>()),
+                None => "not found".into(),
             }
         );
     }
     if let Some((total, free)) = device.capacity() {
-        let _ = writeln!(out, "platz: {} von {} frei", super::format_bytes(free), super::format_bytes(total));
+        let _ = writeln!(out, "room: {} of {} free", super::format_bytes(free), super::format_bytes(total));
     }
     let _ = writeln!(out, "iPod_Control/Device: {}", super::device_info::device_files(&device.mount_point));
     for step in super::device_info::usb_trace(&device.mount_point) {
@@ -80,46 +83,46 @@ pub fn write(device: &IpodDevice, info: &DeviceInfo, db: &ItunesDb, plan: Option
 }
 
 fn section_database(out: &mut String, device: &IpodDevice, db: &ItunesDb) {
-    let _ = writeln!(out, "## datenbank");
+    let _ = writeln!(out, "## database");
     if !device.has_database() {
-        let _ = writeln!(out, "noch keine (die erste synchronisierung legt sie an)");
+        let _ = writeln!(out, "none yet (the first sync makes it)");
     }
     let size = std::fs::metadata(device.itunesdb_path()).map(|m| m.len()).unwrap_or(0);
     let _ = writeln!(out, "version: 0x{:x}, {}", db.version, super::format_bytes(size));
-    let _ = writeln!(out, "titel: {}", db.tracks.len());
+    let _ = writeln!(out, "tracks: {}", db.tracks.len());
     let unchecked = db.tracks.iter().filter(|t| t.unchecked).count();
-    let _ = writeln!(out, "nicht angehakt: {unchecked}");
+    let _ = writeln!(out, "not ticked: {unchecked}");
     let by_kessler = db.tracks.iter().filter(|t| t.dbid >> 32 == super::sync::KESSLER_MARK >> 32).count();
-    let _ = writeln!(out, "von kessler geschrieben: {by_kessler}");
+    let _ = writeln!(out, "written by kessler: {by_kessler}");
     match db.master_playlist() {
         Some(master) => {
-            let _ = writeln!(out, "name (hauptliste): {}", master.name);
-            let _ = writeln!(out, "hauptliste: {} titel", master.track_ids.len());
+            let _ = writeln!(out, "name (master playlist): {}", master.name);
+            let _ = writeln!(out, "master playlist: {} tracks", master.track_ids.len());
             let missing: Vec<&str> =
                 INDICES.iter().filter(|(f, _)| !master.indexed.contains(f)).map(|(_, n)| *n).collect();
             let listed: Vec<u32> = db.tracks.iter().map(|t| t.id).collect();
             let same = listed.len() == master.track_ids.len() && listed == master.track_ids;
-            let _ = writeln!(out, "titelliste wie die hauptliste geordnet: {}", if same { "ja" } else { "nein" });
+            let _ = writeln!(out, "track list in the master playlist's order: {}", if same { "yes" } else { "no" });
             let rising = listed.windows(2).all(|w| w[0] < w[1]);
-            let _ = writeln!(out, "titelnummern steigen: {}", if rising { "ja" } else { "nein" });
+            let _ = writeln!(out, "track numbers rise: {}", if rising { "yes" } else { "no" });
             if missing.is_empty() && master.indexed != super::itunesdb::writer::INDEX_FIELDS {
-                let _ = writeln!(out, "indizes: alle fünf, nicht in libgpods reihenfolge");
+                let _ = writeln!(out, "indices: all five, not in libgpod's order");
             } else if missing.is_empty() {
-                let _ = writeln!(out, "indizes: alle fünf");
+                let _ = writeln!(out, "indices: all five");
             } else {
-                let _ = writeln!(out, "indizes fehlen für: {}", missing.join(", "));
+                let _ = writeln!(out, "indices missing for: {}", missing.join(", "));
             }
             if master.jumps > 0 {
-                let _ = writeln!(out, "sprungtabellen: {} (apple schreibt keine)", master.jumps);
+                let _ = writeln!(out, "jump tables: {} (apple writes none)", master.jumps);
             }
         }
         None => {
-            let _ = writeln!(out, "hauptliste: keine");
+            let _ = writeln!(out, "master playlist: none");
         }
     }
     let lists: Vec<String> =
         db.user_playlists().map(|p| format!("{} ({})", p.name, p.track_ids.len())).collect();
-    let _ = writeln!(out, "playlists: {}", if lists.is_empty() { "keine".to_string() } else { lists.join(", ") });
+    let _ = writeln!(out, "playlists: {}", if lists.is_empty() { "none".to_string() } else { lists.join(", ") });
     let backups = device
         .itunesdb_path()
         .parent()
@@ -131,9 +134,9 @@ fn section_database(out: &mut String, device: &IpodDevice, db: &ItunesDb) {
                 .count()
         })
         .unwrap_or(0);
-    let _ = writeln!(out, "sicherungen: {backups}");
+    let _ = writeln!(out, "backups: {backups}");
     let plays = super::playcounts::read(device).map(|p| p.len()).unwrap_or(0);
-    let _ = writeln!(out, "play counts: {}", if plays == 0 { "keine".to_string() } else { format!("{plays} einträge") });
+    let _ = writeln!(out, "play counts: {}", if plays == 0 { "none".to_string() } else { format!("{plays} entries") });
     out.push('\n');
 }
 
@@ -141,7 +144,7 @@ fn section_database(out: &mut String, device: &IpodDevice, db: &ItunesDb) {
 /// does it: walking the master playlist and starting a new entry whenever
 /// the name changes. A name that comes back later stands in the menu twice.
 fn section_menus(out: &mut String, db: &ItunesDb) {
-    let _ = writeln!(out, "## menüs");
+    let _ = writeln!(out, "## menus");
     let Some(master) = db.master_playlist() else {
         out.push('\n');
         return;
@@ -149,7 +152,7 @@ fn section_menus(out: &mut String, db: &ItunesDb) {
     let by_id: BTreeMap<u32, &IpodTrack> = db.tracks.iter().map(|t| (t.id, t)).collect();
     let walked: Vec<&IpodTrack> = master.track_ids.iter().filter_map(|id| by_id.get(id).copied()).collect();
     let indexed = INDICES.iter().all(|(f, _)| master.indexed.contains(f));
-    for (word, name) in [("künstler:innen", (|t: &IpodTrack| t.artist.clone()) as fn(&IpodTrack) -> String), ("alben", |t: &IpodTrack| t.album.clone())] {
+    for (word, name) in [("artists", (|t: &IpodTrack| t.artist.clone()) as fn(&IpodTrack) -> String), ("albums", |t: &IpodTrack| t.album.clone())] {
         let mut runs: BTreeMap<String, usize> = BTreeMap::new();
         let mut last: Option<String> = None;
         for track in &walked {
@@ -161,13 +164,13 @@ fn section_menus(out: &mut String, db: &ItunesDb) {
         }
         let split: Vec<String> =
             runs.iter().filter(|(_, n)| **n > 1).map(|(name, n)| format!("{name} ({n}×)")).collect();
-        let _ = writeln!(out, "{word}: {} verschiedene", runs.len());
+        let _ = writeln!(out, "{word}: {} different", runs.len());
         if split.is_empty() {
-            let _ = writeln!(out, "  in der hauptliste alle am stück");
+            let _ = writeln!(out, "  all in one piece in the master playlist");
         } else {
-            let _ = writeln!(out, "  ohne indizes mehrfach (nicht am stück): {}", split.len());
+            let _ = writeln!(out, "  more than once without the indices (not in one piece): {}", split.len());
             if indexed {
-                let _ = writeln!(out, "  (die indizes sind da: das menü zeigt jede einmal)");
+                let _ = writeln!(out, "  (the indices are there: the menu shows each once)");
             }
             list(out, &split);
         }
@@ -181,10 +184,10 @@ fn section_menus(out: &mut String, db: &ItunesDb) {
 /// only tracks the library does not have use is marked: a sync leaves those
 /// tracks as they are.
 fn section_names(out: &mut String, tracks: &[IpodTrack], only_here: &BTreeSet<u32>) {
-    let _ = writeln!(out, "## schreibweisen");
+    let _ = writeln!(out, "## spellings");
     for (word, name) in [
-        ("künstler:innen", (|t: &IpodTrack| t.artist.as_str()) as fn(&IpodTrack) -> &str),
-        ("alben", |t: &IpodTrack| t.album.as_str()),
+        ("artists", (|t: &IpodTrack| t.artist.as_str()) as fn(&IpodTrack) -> &str),
+        ("albums", |t: &IpodTrack| t.album.as_str()),
         ("genres", |t: &IpodTrack| t.genre.as_str()),
     ] {
         let mut spellings: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
@@ -198,9 +201,9 @@ fn section_names(out: &mut String, tracks: &[IpodTrack], only_here: &BTreeSet<u3
         }
         let said = |n: &str| {
             if only_here.is_empty() || matched.contains(n) {
-                format!("„{n}“")
+                format!("\"{n}\"")
             } else {
-                format!("„{n}“ (nur auf dem ipod)")
+                format!("\"{n}\" (only on the ipod)")
             }
         };
         let twice: Vec<String> = spellings
@@ -209,18 +212,18 @@ fn section_names(out: &mut String, tracks: &[IpodTrack], only_here: &BTreeSet<u3
             .map(|s| s.iter().map(|n| said(n)).collect::<Vec<_>>().join(" / "))
             .collect();
         let untidy = tracks.iter().map(name).filter(|n| n.trim() != *n || n.contains("  ")).collect::<BTreeSet<_>>();
-        let _ = writeln!(out, "{word}: {} in mehreren schreibweisen, {} mit leerzeichen zu viel", twice.len(), untidy.len());
+        let _ = writeln!(out, "{word}: {} in several spellings, {} with spaces too many", twice.len(), untidy.len());
         list(out, &twice);
         let untidy: Vec<String> = untidy.into_iter().map(said).collect();
         list(out, &untidy);
     }
     let empty = tracks.iter().filter(|t| t.artist.trim().is_empty()).count();
-    let _ = writeln!(out, "ohne künstler:in: {empty}");
+    let _ = writeln!(out, "without an artist: {empty}");
     out.push('\n');
 }
 
 fn section_files(out: &mut String, device: &IpodDevice, db: &ItunesDb) {
-    let _ = writeln!(out, "## dateien");
+    let _ = writeln!(out, "## files");
     let mut named = BTreeSet::new();
     let mut missing = 0;
     for track in &db.tracks {
@@ -242,17 +245,17 @@ fn section_files(out: &mut String, device: &IpodDevice, db: &ItunesDb) {
             left_over += 1;
         }
     });
-    let _ = writeln!(out, "titel ohne datei: {missing}");
-    let _ = writeln!(out, "dateien ohne titel: {left_over}");
+    let _ = writeln!(out, "tracks without a file: {missing}");
+    let _ = writeln!(out, "files without a track: {left_over}");
     out.push('\n');
 }
 
 fn section_plan(out: &mut String, plan: &SyncPlan, db: &ItunesDb) {
-    let _ = writeln!(out, "## nächster abgleich der ganzen bibliothek");
-    let _ = writeln!(out, "schon drauf: {}", plan.already_present);
-    let _ = writeln!(out, "zu kopieren: {} ({})", plan.to_copy.len(), super::format_bytes(plan.bytes_to_copy));
-    let _ = writeln!(out, "nicht abspielbar: {}", plan.incompatible.len());
-    let _ = writeln!(out, "tags nachziehen: {}", plan.retag.len());
+    let _ = writeln!(out, "## next sync of the whole library");
+    let _ = writeln!(out, "already there: {}", plan.already_present);
+    let _ = writeln!(out, "to copy: {} ({})", plan.to_copy.len(), super::format_bytes(plan.bytes_to_copy));
+    let _ = writeln!(out, "not playable: {}", plan.incompatible.len());
+    let _ = writeln!(out, "tags to update: {}", plan.retag.len());
     let by_id: BTreeMap<u32, &IpodTrack> = db.tracks.iter().map(|t| (t.id, t)).collect();
     let changes: Vec<String> = plan
         .retag
@@ -262,17 +265,17 @@ fn section_plan(out: &mut String, plan: &SyncPlan, db: &ItunesDb) {
             let fields = super::sync::tag_changes(device, track);
             (!fields.is_empty()).then(|| {
                 let fields: Vec<String> =
-                    fields.iter().map(|(f, was, will)| format!("{f} „{was}“ → „{will}“")).collect();
+                    fields.iter().map(|(f, was, will)| format!("{f} \"{was}\" → \"{will}\"")).collect();
                 format!("{} — {}: {}", track.artist, track.display_title(), fields.join(", "))
             })
         })
         .collect();
     list(out, &changes);
-    let _ = writeln!(out, "nur sound check: {}", plan.sound_only);
-    let _ = writeln!(out, "nur auf dem ipod: {}", plan.device_only);
-    let _ = writeln!(out, "davon schreibweisen angleichen: {}", plan.respell.len());
-    let _ = writeln!(out, "dateien fehlen in der bibliothek: {}", plan.missing_files.len());
-    let _ = writeln!(out, "menüs neu ordnen: {}", if plan.reorder { "ja" } else { "nein" });
+    let _ = writeln!(out, "sound check only: {}", plan.sound_only);
+    let _ = writeln!(out, "only on the ipod: {}", plan.device_only);
+    let _ = writeln!(out, "of these, spellings to match: {}", plan.respell.len());
+    let _ = writeln!(out, "files missing in the library: {}", plan.missing_files.len());
+    let _ = writeln!(out, "menus to put in order: {}", if plan.reorder { "yes" } else { "no" });
     out.push('\n');
 }
 
@@ -282,7 +285,7 @@ fn list(out: &mut String, entries: &[String]) {
         let _ = writeln!(out, "    {entry}");
     }
     if entries.len() > SHOWN {
-        let _ = writeln!(out, "    … und {} weitere", entries.len() - SHOWN);
+        let _ = writeln!(out, "    … and {} more", entries.len() - SHOWN);
     }
 }
 
@@ -385,16 +388,16 @@ mod tests {
         let read = device.read_database().unwrap();
         let said = write(&device, &info, &read, None);
         assert!(said.contains("Qluster (2×)"), "{said}");
-        assert!(said.contains("„Qluster“ / „qluster “") || said.contains("„qluster “ / „Qluster“"), "{said}");
-        assert!(said.contains("titel ohne datei: 1"), "{said}");
-        assert!(said.contains("dateien ohne titel: 1"), "{said}");
-        assert!(said.contains("name (hauptliste): iPod"), "{said}");
+        assert!(said.contains("\"Qluster\" / \"qluster \"") || said.contains("\"qluster \" / \"Qluster\""), "{said}");
+        assert!(said.contains("tracks without a file: 1"), "{said}");
+        assert!(said.contains("files without a track: 1"), "{said}");
+        assert!(said.contains("name (master playlist): iPod"), "{said}");
 
         let mut db = read.clone();
         db.playlists = vec![writer::master_playlist("iPod", &db)];
         std::fs::write(itunes.join("iTunesDB"), writer::write(&db)).unwrap();
         let said = write(&device, &info, &device.read_database().unwrap(), None);
-        assert!(said.contains("indizes: alle fünf"), "{said}");
+        assert!(said.contains("indices: all five"), "{said}");
         assert!(!said.contains("(2×)"), "{said}");
 
         let read = device.read_database().unwrap();
@@ -402,9 +405,9 @@ mod tests {
         let library = library("Qluster", "Echtzeit", "", None);
         let plan = SyncPlan { device_only_ids: vec![id("t3")], retag: vec![(id("t1"), library)], ..Default::default() };
         let said = write(&device, &info, &read, Some(&plan));
-        assert!(said.contains("„qluster “ (nur auf dem ipod)"), "{said}");
-        assert!(said.contains("„Qluster“ /") || said.contains("/ „Qluster“"), "{said}");
-        assert!(!said.contains("„Qluster“ (nur"), "{said}");
+        assert!(said.contains("\"qluster \" (only on the ipod)"), "{said}");
+        assert!(said.contains("\"Qluster\" /") || said.contains("/ \"Qluster\""), "{said}");
+        assert!(!said.contains("\"Qluster\" (only"), "{said}");
     }
 
     /// A retag names its fields: the device's and the library's.
@@ -414,7 +417,7 @@ mod tests {
         let library = library("Qluster", "Echtzeit ", "Ambient", Some(1980));
         let changes = crate::ipod::sync::tag_changes(&device, &library);
         let fields: Vec<&str> = changes.iter().map(|(f, _, _)| *f).collect();
-        assert_eq!(fields, ["genre", "jahr"], "{changes:?}");
-        assert_eq!(changes[1], ("jahr", "0".to_string(), "1980".to_string()));
+        assert_eq!(fields, ["genre", "year"], "{changes:?}");
+        assert_eq!(changes[1], ("year", "0".to_string(), "1980".to_string()));
     }
 }
